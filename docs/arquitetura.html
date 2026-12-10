@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arquitetura ride-matching</title>
+<meta name="claude:search" content="Diagrama de arquitetura de um sistema de corridas estilo Uber para estudo: ingestão de GPS, matching de motoristas e um painel de controle em tempo real para pedir corridas e responder ofertas. Mostra Kafka, Temporal, Valkey, Postgres e Kubernetes com botões que destacam cada fluxo. Inclui tabelas de tópicos e serviços e a estratégia contra double matching com lock distribuído e fencing token.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Text:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: technical architecture for the engineer building it
+   IDEA a central-bank-style technical bulletin: one large system plate, ruled tables beneath
+   PICTURE the full architecture as a plate, Kafka as the teal spine, flows highlighted on demand
+   COLOUR white / ink #14161a, deep teal #0b5d63 for Kafka and the active flow, rule grey
+   TYPE Libre Caslon Text headings + Inter body and labels
+   LAYOUT title across the top, full-width diagram with flow buttons, then ruled sections */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e4ecee);--mut:light-dark(#5b636b,#93a3a8);--rule:light-dark(#d9dde0,#26363a);--teal:light-dark(#0b5d63,#4fb3ba);--on:light-dark(#ffffff,#062a2d);--tint:light-dark(#e8f2f2,#122326);--card:light-dark(#ffffff,#111c1f);--store:light-dark(#f3f5f6,#162427)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:700;letter-spacing:-.02em;line-height:1.1;text-wrap:balance;margin:0}
+h1{font-size:clamp(30px,4vw,46px);max-width:22ch}
+h2{font-size:clamp(24px,2.6vw,32px);margin-bottom:16px}
+.lead{font-size:17px;max-width:68ch;color:var(--mut);margin:14px 0 0}
+.flows{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 14px}
+.flows button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--rule);background:var(--card);color:var(--ink);border-radius:999px;cursor:pointer}
+.flows button:hover{border-color:var(--teal)}
+.flows button:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.flows button[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:var(--on)}
+.scroll{overflow-x:auto;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);padding:8px 0}
+#dia{display:block;width:100%;min-width:900px;height:auto}
+.hint{display:none;font-size:13px;color:var(--mut);margin:6px 0 0}
+@media(max-width:940px){.hint{display:block}}
+#dia text{font-family:Inter,sans-serif;fill:var(--ink)}
+#dia .t{font-weight:600;font-size:15px}
+#dia .s{font-size:12.5px;fill:var(--mut)}
+#dia .g{font-size:11.5px;fill:var(--teal);font-weight:600}
+#dia .l{font-size:12px;fill:var(--mut);paint-order:stroke;stroke:var(--bg);stroke-width:5px}
+#dia .z{font-size:13px;font-weight:600;fill:var(--mut)}
+#dia .box{fill:var(--card);stroke:var(--rule);stroke-width:1.2}
+#dia .db{fill:var(--store);stroke:var(--rule);stroke-width:1.2}
+#dia .pill{fill:var(--teal)}
+#dia .pt{fill:var(--on);font-weight:600;font-size:13.5px}
+#dia .ps{fill:var(--on);font-size:12px;opacity:.85}
+#dia .edge{stroke:var(--mut);stroke-width:1.4;fill:none}
+#dia .hot .edge{stroke:var(--teal);stroke-width:2.6;stroke-dasharray:7 5;animation:flow 1s linear infinite}
+#dia .hot .box,#dia .hot .db{stroke:var(--teal);stroke-width:2.2}
+#dia .dim{opacity:.16}
+#dia [data-f]{transition:opacity .25s}
+@keyframes flow{to{stroke-dashoffset:-12}}
+@media(prefers-reduced-motion:reduce){#dia .hot .edge{animation:none}#dia [data-f]{transition:none}}
+.panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:28px;margin-top:20px;align-items:start}
+.panel .fh{font:600 19px/1.3 Inter,sans-serif;letter-spacing:0;margin:0 0 6px}
+.panel p{margin:0;color:var(--mut)}
+.steps{margin:0;padding-left:22px}
+.steps li{margin-bottom:8px}
+.steps li::marker{color:var(--teal);font-weight:700}
+code{font:13.5px/1.4 ui-monospace,Consolas,monospace;background:var(--tint);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.alt{background:var(--tint)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.ops{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.ops b{display:block;font-size:17px;padding-bottom:8px;margin-bottom:8px;border-bottom:2px solid var(--teal)}
+.ops ul{margin:0;padding-left:18px;font-size:15px}
+.ops li{margin-bottom:6px}
+@media(max-width:900px){.ops{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.ops{grid-template-columns:minmax(0,1fr)}}
+.layers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-top:2px solid var(--teal)}
+.layers div{padding:14px 16px 6px 0;border-right:1px solid var(--rule);margin-right:16px}
+.layers div:last-child{border-right:0}
+.layers b{display:block;font-size:17px;margin-bottom:4px}
+.layers p{margin:0;font-size:15px;color:var(--mut)}
+.states{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:4px solid var(--teal)}
+.states li{position:relative;padding:14px 12px 0 0}
+.states li::before{content:"";position:absolute;top:-10px;left:0;width:16px;height:16px;border-radius:50%;background:var(--teal);border:3px solid var(--bg)}
+.states b{display:block;font:600 14px ui-monospace,Consolas,monospace;margin-top:4px}
+.states span{display:block;font-size:14px;color:var(--mut)}
+.states em{display:block;font-style:normal;font-size:13px;color:var(--teal);font-weight:600;margin-top:6px}
+@media(max-width:760px){.states{grid-template-columns:minmax(0,1fr);border-top:0;border-left:4px solid var(--teal);padding-left:18px}.states li{padding:6px 0 10px}.states li::before{top:10px;left:-28px}}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-weight:600;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--rule);padding:9px 10px 9px 0;vertical-align:top}
+td:first-child{font-weight:600;white-space:nowrap}
+.cmp h3{font:600 19px Inter,sans-serif;margin:0 0 8px;padding-bottom:8px;border-bottom:2px solid var(--teal)}
+.cmp ul{margin:0;padding-left:20px}
+.stack-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:4px 28px;margin:0;padding:0;list-style:none}
+.stack-list li{padding:10px 0;border-bottom:1px solid var(--rule)}
+.stack-list b{display:inline-block;min-width:7.5em}
+@media(max-width:760px){.panel,.grid2{grid-template-columns:minmax(0,1fr)}.layers{grid-template-columns:repeat(2,minmax(0,1fr))}.layers div:nth-child(2){border-right:0}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right;white-space:normal}.stack td::before{content:attr(data-l);font-weight:600;text-align:left;color:var(--mut)}.layers{grid-template-columns:minmax(0,1fr)}.layers div{border-right:0;border-bottom:1px solid var(--rule)}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>Kafka leva os fatos, Temporal conduz a corrida, Postgres decide quem fica com o motorista</h1>
+<p class="lead">Arquitetura do projeto de estudo de ride matching: ingestão de GPS, busca geoespacial, matching sem double booking e um painel de controle onde você faz o papel de passageiro e motorista, tudo rodando num cluster Kubernetes local.</p>
+</div></header>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<div class="flows" role="group" aria-label="Destacar fluxo">
+<button data-k="all" aria-pressed="true">Visão geral</button>
+<button data-k="gps" aria-pressed="false">Posição GPS</button>
+<button data-k="ride" aria-pressed="false">Pedido de corrida</button>
+<button data-k="lock" aria-pressed="false">Anti double-match</button>
+<button data-k="acc" aria-pressed="false">Aceite do motorista</button>
+<button data-k="trip" aria-pressed="false">Ciclo da corrida</button>
+<button data-k="rt" aria-pressed="false">Tempo real</button>
+</div>
+<figure style="margin:0">
+<div class="scroll"><svg id="dia" viewBox="0 0 1280 780" role="img" aria-label="O simulador (no cluster, com rotas do OSRM) envia posições e o painel envia pedidos e aceites para serviços no Kubernetes, que publicam no Kafka; consumidores atualizam Valkey, conduzem o matching via Temporal e gravam no Postgres; o gateway WebSocket devolve tudo ao painel."></svg></div>
+<p class="hint">Arraste o diagrama para o lado para ver tudo.</p>
+<div class="panel">
+<div><h2 id="ft" class="fh"></h2><p id="fd"></p></div>
+<ol class="steps" id="fs"></ol>
+</div>
+</figure>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Carros andando nas ruas reais do Rio, dentro do cluster</h2>
+<div class="grid2">
+<div>
+<p style="margin-top:0">O simulador é um <b>StatefulSet</b> em Go. Cada pod cuida dos motoristas cujo <code>id % réplicas</code> é igual ao seu ordinal (<code>simulator-0</code>, <code>simulator-1</code>…). Mude o número de réplicas com a simulação pausada, porque os carros trocam de dono.</p>
+<ol class="steps">
+<li>No início, sorteia pontos em ruas com <code>/nearest</code> do OSRM, com peso maior nos hotspots: Centro, Copacabana, Barra, Galeão, Maracanã.</li>
+<li>Carro livre: pede <code>/route</code> até um ponto aleatório próximo e circula. Carro com corrida: rota até o embarque e, depois de <code>TripStarted</code>, até o destino.</li>
+<li>A cada tick de 2 s avança <code>v × 2 s × time_warp</code> e envia <code>seq</code>, <code>sim_ts</code>, <code>speed_kmh</code>, posição com ruído de GPS e, em corrida, <code>ride_id</code> e <code>phase</code>.</li>
+<li>Cada pod lê <b>todas</b> as partições de <code>ride-events</code> com offsets próprios, sem consumer group compartilhado, e filtra os seus carros.</li>
+<li>Ao reiniciar: posições com <code>GEOPOS drivers:all</code> (que inclui carros ocupados) e corridas ativas por <code>GET /rides?status=active</code>; depois segue <code>ride-events</code> a partir do fim.</li>
+</ol>
+<p style="color:var(--mut);font-size:15px">O simulador nunca envia comandos à Ride API; só faz essa leitura no restart.</p>
+</div>
+<div>
+<p style="margin-top:0"><b>OSRM</b> (Open Source Routing Machine) é um Deployment com o grafo de ruas pré-processado num volume:</p>
+<ol class="steps">
+<li>Baixar <code>brazil/sudeste-latest.osm.pbf</code> da Geofabrik.</li>
+<li>Recortar o município: <code>osmium extract -b -43.80,-23.08,-43.09,-22.74</code>.</li>
+<li><code>osrm-extract -p car.lua</code>, <code>osrm-partition</code>, <code>osrm-customize</code>, num Job que grava num PVC.</li>
+<li><code>osrm-routed --algorithm mld</code> serve <code>/route</code> e <code>/nearest</code> na porta 5000 para o simulador.</li>
+</ol>
+<p style="color:var(--mut);font-size:15px">O painel abre o MapLibre centrado em <code>-22.9068, -43.1729</code> com tiles OSM, então carros e ruas batem.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>No painel, você é o passageiro e o motorista</h2>
+<p class="lead" style="margin:0 0 20px">O simulador só cuida de posições. Toda decisão vem de um clique seu, e cada clique chama a mesma API que um app real chamaria.</p>
+<div class="ops">
+<div><b>Mapa</b><ul><li>Carros coloridos pelo status que vem de <code>ride-events</code>, com snapshot da API ao abrir</li><li>Passageiros parados, com pedido aberto ou em viagem</li><li>Clique num passageiro e depois no destino para pedir corrida</li></ul></div>
+<div><b>Ofertas</b><ul><li>Cartão por oferta: motorista, distância ao embarque, contagem de 10 s</li><li>Aceitar ou Recusar em nome daquele motorista</li><li>Deixar expirar para ver o próximo candidato</li></ul></div>
+<div><b>Corridas</b><ul><li>Lista com o estado de cada <code>RideWorkflow</code> e link para a UI do Temporal</li><li>Modo Auto (o Processor chega e finaliza) ou Manual por corrida</li><li>No Manual, Cheguei e Finalizar se habilitam quando o carro está perto do alvo no mapa; a Ride API anexa a última posição ao Update</li></ul></div>
+<div><b>Simulador e testes</b><ul><li>Carros, passageiros, velocidade em km/h, <code>time_warp</code></li><li>Dois pedidos no mesmo ponto com um só carro por perto</li><li>Aceitar duas vezes, aceitar no segundo 9,9, pausar o Ride Worker 20 s, reiniciar o Valkey</li></ul></div>
+</div>
+<p style="color:var(--mut);font-size:15px;margin-top:16px">O token de dev diz em nome de qual motorista o painel age. A Ride API confere que ele é o motorista da oferta, e o modo dev fica desligado por flag fora do cluster local.</p>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Quatro camadas impedem que um motorista receba duas corridas</h2>
+<div class="layers">
+<div><b>Idempotência</b><p><code>WorkflowID = ride_id</code> com <code>REJECT_DUPLICATE</code>. Um retry do <code>POST /rides</code>, mesmo após o fim da corrida, não cria outro workflow.</p></div>
+<div><b>Lock no Valkey</b><p><code>SET NX PX</code>, solto por Lua que confere o dono. Só evita disputa inútil; se o Valkey reiniciar, nada fica incorreto.</p></div>
+<div><b>Fence no Postgres</b><p><code>fence=fence+1 … WHERE status='AVAILABLE' RETURNING fence</code>. O token nasce no mesmo banco que decide, então sobrevive a qualquer restart.</p></div>
+<div><b>Escritas condicionadas</b><p>Confirmar, soltar e expirar exigem <code>fence=$t AND offer_ride=$r</code>. Uma escrita atrasada de outra corrida afeta 0 linhas.</p></div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Um workflow por corrida, do pedido ao pagamento</h2>
+<p class="lead" style="margin:0 0 20px">O <code>RideWorkflow</code> é dono do estado. O workflow só decide; todo I/O (Valkey, Postgres, outbox) acontece em activities idempotentes.</p>
+<ol class="states">
+<li><b>REQUESTED</b><span>CreateRide (upsert)</span></li>
+<li><b>MATCHING</b><span>ofertas de 10 s</span><em>→ NO_DRIVER após 5 rodadas</em></li>
+<li><b>ASSIGNED</b><span>motorista a caminho</span><em>→ CANCELLED pelo passageiro</em></li>
+<li><b>ARRIVED</b><span>espera configurável</span><em>→ NO_SHOW pelo timer</em></li>
+<li><b>IN_PROGRESS</b><span>em viagem</span></li>
+<li><b>COMPLETED</b><span>soltar, cobrar</span></li>
+</ol>
+<div class="scroll" style="margin-top:24px;border:0;padding:0">
+<table><thead><tr><th>Transição</th><th>Quem dispara</th><th>Como chega</th><th>Evento</th><th>Proteção</th></tr></thead><tbody>
+<tr><td>→ MATCHING</td><td>você: pedir corrida</td><td>Ride API inicia o workflow</td><td>RideCreated</td><td><code>REJECT_DUPLICATE</code>, upsert</td></tr>
+<tr><td>→ ASSIGNED</td><td>você: Aceitar</td><td>Update <code>answer-offer</code>, ID = <code>offer_id</code></td><td>DriverAssigned</td><td>validator: oferta atual; activity com fence</td></tr>
+<tr><td>→ ARRIVED</td><td>Processor ou você (Manual)</td><td>Update <code>arrived</code> com posição</td><td>DriverArrived</td><td>validator: posição a menos de 50 m</td></tr>
+<tr><td>→ IN_PROGRESS</td><td>você: Iniciar</td><td>Update <code>start</code></td><td>TripStarted</td><td>só a partir de ARRIVED</td></tr>
+<tr><td>→ COMPLETED</td><td>Processor ou você (Manual)</td><td>Update <code>complete</code> com <code>dist_m</code></td><td>TripCompleted</td><td>motorista solto antes de cobrar</td></tr>
+<tr><td>→ CANCELLED</td><td>você: Cancelar</td><td>Update <code>cancel</code></td><td>RideCancelled</td><td>antes de IN_PROGRESS; compensação</td></tr>
+<tr><td>→ NO_SHOW</td><td>timer configurável</td><td>dentro do workflow</td><td>PassengerNoShow</td><td>só se ainda ARRIVED</td></tr>
+<tr><td>→ NO_DRIVER</td><td>fim das tentativas</td><td>dentro do workflow</td><td>NoDriverFound</td><td>solta oferta pendente com fence</td></tr>
+</tbody></table>
+</div>
+<div class="grid2" style="margin-top:20px">
+<div><p style="margin:0"><b>Timer e aceite não brigam.</b> Handlers de Update rodam intercalados com o loop principal. O handler marca <code>CONFIRMING</code> de forma síncrona, antes de chamar qualquer activity; o loop espera <code>workflow.Await(timerFired || state != OFFERING)</code> e só expira a oferta se ela ainda estiver <code>OFFERING</code>.</p></div>
+<div><p style="margin:0"><b>Activities idempotentes.</b> <code>offer_id = ride_id:rodada</code> com <code>UNIQUE</code>; ofertas e outbox usam <code>ON CONFLICT DO NOTHING</code>. <code>UpdateID</code> é o <code>offer_id</code> no aceite e <code>ride_id:etapa</code> em chegada e fim. O TTL do lock (30 s) cobre a oferta mais o <code>ScheduleToClose</code> do <code>ConfirmRide</code>.</p></div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>A corrida termina pelo GPS, a X km/h</h2>
+<div class="grid2">
+<div>
+<p style="margin-top:0"><b>O carro anda</b> sobre a geometria da rota do OSRM. A cada tick de 2 s, avança <code>v × 2 s × time_warp</code> metros pela distância acumulada e interpola a posição entre dois pontos.</p>
+<table><thead><tr><th>Ajuste</th><th>Efeito</th></tr></thead><tbody>
+<tr><td><code>speed_kmh: 40</code></td><td>velocidade fixa, com variação de ±15%</td></tr>
+<tr><td><code>speed: osrm</code></td><td>velocidade de cada trecho pelas anotações do OSRM</td></tr>
+<tr><td><code>time_warp: 10</code></td><td>8 km a 40 km/h levam 72 s; <code>sim_ts</code> avança 20 s por tick</td></tr>
+<tr><td><code>stops: true</code></td><td>paradas curtas aleatórias, como semáforos</td></tr>
+</tbody></table>
+<p style="color:var(--mut);font-size:15px">Timers do Temporal correm em tempo real: oferta, espera no embarque e no-show são parâmetros do workflow, divididos pelo mesmo <code>time_warp</code> em dev.</p>
+</div>
+<div>
+<p style="margin-top:0"><b>O Location Processor decide</b> quando o carro chegou, só com o que vem em cada posição, sem depender da ordem entre tópicos:</p>
+<pre style="margin:0;padding:14px 16px;background:var(--tint);border-radius:8px;font:13px/1.5 ui-monospace,Consolas,monospace;overflow-x:auto">sim_ts  posição                     estado
+0s      phase=trip seq=361          alvo = destino (do PG)
+20s     38 km/h                     dist=211 m
+...
+7180s   34 m do alvo, 3 km/h        1ª leitura na geofence
+7200s   12 m do alvo, 0 km/h        2ª → complete
+        {dist_m: 8143, dur_s: 720 simulados}
+        ReleaseDriver → CalculateFare → ChargePayment</pre>
+<p style="color:var(--mut);font-size:15px">Velocidade e duração usam <code>sim_ts</code>; a geofence usa a <code>speed_kmh</code> reportada, porque o ruído de GPS sozinho já pareceria 9 km/h. O estado fica no Valkey e o script Lua com <code>seq</code> deixa outro pod continuar a soma sem duplicar.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Casos de borda que o projeto precisa cobrir</h2>
+<div class="grid2">
+<div>
+<table class="stack"><thead><tr><th>Caso</th><th>O que acontece</th></tr></thead><tbody>
+<tr><td>Cancelar com aceite em voo</td><td>Os dois Updates passam pelo mesmo workflow; o primeiro a mudar o estado vence e o outro é recusado pelo validator</td></tr>
+<tr><td>Cancelar em ASSIGNED</td><td>Compensação: <code>ReleaseDriver</code> com fence e <code>RideCancelled</code>; o simulador volta a circular com o carro</td></tr>
+<tr><td>Carro some</td><td><code>FindCandidates</code> ignora carros sem <code>last_seen</code> nos últimos 30 s</td></tr>
+<tr><td>Pagamento falha</td><td>O motorista já foi solto; o pagamento fica em retry com <code>ride_id</code> como chave idempotente</td></tr>
+<tr><td>Relay cai após publicar</td><td>Republica ao voltar; consumidores descartam por <code>event_id</code> no header</td></tr>
+<tr><td>Dois Relays</td><td>Impossível: só quem segura <code>pg_try_advisory_lock</code> numa sessão dedicada publica</td></tr>
+<tr><td>Valkey reinicia</td><td>Perde locks e GEO; o fence continua no Postgres e o GEO se refaz em 2 s</td></tr>
+</tbody></table>
+</div>
+<div>
+<p style="margin-top:0"><b>Schema mínimo</b></p>
+<pre style="margin:0;padding:14px 16px;background:var(--tint);border-radius:8px;font:13px/1.5 ui-monospace,Consolas,monospace;overflow-x:auto">drivers(id, status, fence bigint,
+        offer_ride uuid, updated_at)
+rides(id, passenger_id, driver_id, status,
+      pickup, dest, dist_m, fare, version)
+offers(id text PK,          -- ride_id:rodada
+       ride_id, driver_id, fence,
+       expires_at, status)
+outbox(event_id uuid PK, aggregate_id,
+       type, payload jsonb, created_at,
+       published_at NULL)   -- índice parcial</pre>
+<p style="color:var(--mut);font-size:15px">O Relay lê <code>WHERE published_at IS NULL ORDER BY created_at, event_id</code>, sem watermark por id, porque ids não seguem a ordem de commit.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap grid2">
+<div>
+<h2>Tópicos Kafka</h2>
+<table class="stack"><thead><tr><th>Tópico</th><th>Chave</th><th>Produz</th><th>Consome</th></tr></thead><tbody>
+<tr><td>locations</td><td>entity_id</td><td>Location Ingest</td><td>Processor; Gateway (group por pod)</td></tr>
+<tr><td>ride-events</td><td>ride_id</td><td>Outbox Relay</td><td>Gateway (group por pod), Simulador</td></tr>
+<tr><td colspan="4" style="font-weight:400;white-space:normal;color:var(--mut)"><code>ride-events</code> leva <code>RideCreated</code>, <code>DriverOffered</code>, <code>OfferExpired</code>, <code>DriverAssigned</code>, <code>DriverArrived</code>, <code>TripStarted</code>, <code>TripCompleted</code>, <code>RideCancelled</code>, <code>PassengerNoShow</code> e <code>NoDriverFound</code>, cada um com <code>event_id</code> e <code>version</code>.</td></tr>
+<tr><td>ride-events.dlq</td><td>ride_id</td><td>consumidores</td><td>inspeção manual</td></tr>
+</tbody></table>
+<p style="color:var(--mut);font-size:15px">Pedidos e aceites não passam pelo Kafka: são comandos e vão direto ao Temporal. 12 partições por tópico, e <code>maxReplicaCount</code> do KEDA igual a 12. <code>locations</code> não tem DLQ: uma posição perdida é substituída pela próxima em 2 s.</p>
+</div>
+<div>
+<h2>Serviços e escala</h2>
+<table class="stack"><thead><tr><th>Serviço</th><th>Estado</th><th>Escala por</th></tr></thead><tbody>
+<tr><td>Location Ingest</td><td>nenhum</td><td>HPA (CPU, req/s)</td></tr>
+<tr><td>Ride API</td><td>nenhum</td><td>HPA (CPU)</td></tr>
+<tr><td>Realtime Gateway</td><td>conexões WS</td><td>2 réplicas fixas, group por pod</td></tr>
+<tr><td>Location Processor</td><td>Valkey (<code>drivers:all</code>, <code>trip:{ride}</code>)</td><td>KEDA (lag), até 12</td></tr>
+<tr><td>Ride Worker</td><td>Temporal</td><td>KEDA (backlog da task queue)</td></tr>
+<tr><td>Outbox Relay</td><td>Postgres</td><td>2 réplicas, 1 líder (advisory lock)</td></tr>
+<tr><td>Simulador</td><td>memória + <code>drivers:all</code></td><td>réplicas do StatefulSet</td></tr>
+<tr><td>OSRM</td><td>grafo em PVC</td><td>réplicas fixas</td></tr>
+</tbody></table>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Kafka para o que aconteceu, Temporal para o que ainda vai acontecer</h2>
+<div class="grid2 cmp">
+<div><h3>Kafka</h3><ul>
+<li>Fatos imutáveis: posição recebida, oferta feita, motorista atribuído</li>
+<li>Alto volume: 10 mil motoristas a cada 2 s são 5 mil msg/s</li>
+<li>Vários consumidores independentes e replay</li>
+</ul></div>
+<div><h3>Temporal</h3><ul>
+<li>Processo com estado: ofertar, esperar, tentar o próximo, desistir</li>
+<li>Timers duráveis (oferta de 10 s) sem cron nem tabela de expiração</li>
+<li>Comandos entram direto: start para pedir corrida, Updates síncronos para aceitar, chegar, iniciar e finalizar</li>
+<li>Retries e compensação</li>
+</ul></div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>Stack</h2>
+<ul class="stack-list">
+<li><b>Linguagem</b>Go (<code>franz-go</code>, <code>valkey-go</code>, <code>pgx</code>, Temporal SDK)</li>
+<li><b>Eventos</b>Kafka (Redpanda em ambiente local)</li>
+<li><b>Estado quente</b>Valkey: GEO, locks de otimização e estado das corridas</li>
+<li><b>Workflows</b>Temporal</li>
+<li><b>Persistência</b>Postgres (corridas, fence, ofertas, outbox, Temporal)</li>
+<li><b>Painel</b>TanStack Start (React) e MapLibre com tiles OSM; WebSocket direto no Gateway Go</li><li><b>Simulador</b>Go, StatefulSet no cluster: posições de carros e passageiros</li><li><b>Rotas</b>OSRM com o extrato OpenStreetMap do Rio de Janeiro</li>
+<li><b>Cluster</b>kind, Tilt, Helm, HPA, KEDA</li>
+<li><b>Observabilidade</b>Prometheus, Grafana, OpenTelemetry, Tempo</li>
+<li><b>Carga</b>k6 contra a Ride API e o Ingest</li>
+</ul>
+</div></section>
+
+<script>
+{
+const svg=document.getElementById('dia');
+const X={A:24,B:290,D:790,E:1060},BW=190,BH=100,R=[90,290,490];
+const cy=r=>R[r]+50;
+const nodes=[
+['A',0,'Simulador GPS','carros e passageiros','lê ride-events','gps trip'],
+['A',220,'OSRM','rotas nas ruas do Rio','','gps trip',0,76],
+['A',330,'Painel de controle','mapa ao vivo','TanStack Start','gps ride rt acc',0,260,['· pedir corrida no mapa','· aceitar ou recusar','· chegada, início, fim','· ajustes do simulador']],
+['B',0,'Location Ingest','valida e publica','escala: HPA','gps'],
+['B',1,'Ride API','start e Updates','escala: HPA','ride acc'],
+['B',2,'Realtime Gateway','WebSocket · 2 pods','group Kafka por pod','gps ride rt acc'],
+['D',0,'Location Processor','GEO + geofence','KEDA: lag (até 12)','gps trip'],
+['D',1,'Ride Worker','workflow + activities','KEDA: task queue','ride lock acc'],
+['D',2,'Outbox Relay','outbox → ride-events','líder: advisory lock','ride acc'],
+['E',0,'Valkey','GEO · locks · trips','','gps ride lock trip',1],
+['E',1,'Temporal','timers · updates','','ride lock acc'],
+['E',2,'Postgres','fence · ofertas · outbox','','ride lock acc',1]
+];
+const topics=[[0,'locations','key: entity_id','gps rt'],[2,'ride-events','key: ride_id','ride rt acc']];
+const edges=[
+[214,140,290,140,'GPS','','gps'],[480,140,560,140,'produce','','gps'],[700,140,790,140,'consume','','gps trip'],[980,140,1060,140,'GEO · trip','','gps trip'],
+[214,345,290,345,'pedido','','ride'],[214,377,290,377,'aceite','','acc'],[119,190,119,220,'rota','','gps trip'],
+[980,340,1060,340,'poll','','ride lock acc'],[980,305,1060,182,'lock','','ride lock',[1052,224]],[980,375,1060,502,'commit','','ride lock acc'],
+[1060,540,980,540,'outbox','','ride acc'],[790,540,700,540,'produce','','ride acc'],[560,540,480,540,'consume','group por pod','gps ride rt acc'],[290,540,214,540,'WS','','gps ride rt acc']
+];
+const paths=[['M410 290V246H1155V290',640,238,'start da corrida e Updates do painel','ride acc'],['M885 190V246H1155V290',955,238,'arrived · complete','trip']];
+for(const [arr,i] of [[nodes,5],[topics,3],[edges,6],[paths,4]])for(const x of arr)if(x[i].includes('acc'))x[i]+=' trip';
+const cyl=(x,y,w,h)=>`<path class="db" d="M${x} ${y+10}a${w/2} 10 0 0 1 ${w} 0v${h-20}a${w/2} 10 0 0 1 ${-w} 0z"/><path class="edge" style="stroke:var(--rule)" d="M${x} ${y+10}a${w/2} 10 0 0 0 ${w} 0"/>`;
+let o=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--mut)"/></marker><marker id="ahh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--teal)"/></marker></defs>`;
+o+=`<path d="M10 24H1266V766H258V314H10Z" fill="none" style="stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="6 6"/>`;
+o+=`<text class="z" x="24" y="54">Cluster Kubernetes (kind)</text><text class="z" x="24" y="616">Fora do cluster: navegador</text>`;
+o+=`<g data-f="gps ride rt lock acc trip"><rect x="546" y="70" width="168" height="540" rx="14" style="fill:var(--tint)"/><text class="t" x="630" y="96" text-anchor="middle">Kafka</text><text class="s" x="630" y="588" text-anchor="middle">ride-events também</text><text class="s" x="630" y="604" text-anchor="middle">→ Simulador (todas partições)</text></g>`;
+for(const [r,n,k,f] of topics){const y=cy(r)-30;o+=`<g data-f="${f}"><rect class="pill" x="560" y="${y}" width="140" height="60" rx="10"/><text class="pt" x="630" y="${y+26}" text-anchor="middle">${n}</text><text class="ps" x="630" y="${y+45}" text-anchor="middle">${k}</text></g>`}
+for(const [x1,y1,x2,y2,l,l2,f,lp] of edges){const vert=x1===x2,diag=y1!==y2,mx=lp?lp[0]-(vert?10:0):(x1+x2)/2,my=lp?lp[1]-(diag?4:-8):(y1+y2)/2;o+=`<g data-f="${f}"><line class="edge" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#ah)"/><text class="l" x="${vert?mx+10:mx}" y="${diag?my+4:my-8}" text-anchor="${vert?'start':'middle'}">${l}</text>${l2?`<text class="l" x="${mx}" y="${my+18}" text-anchor="middle">${l2}</text>`:''}</g>`}
+for(const [d,lx,ly,l,f] of paths){o+=`<g data-f="${f}"><path d="${d}" fill="none" style="stroke:var(--bg)" stroke-width="8"/><path class="edge" d="${d}" marker-end="url(#ah)"/><text class="l" x="${lx}" y="${ly}" text-anchor="middle">${l}</text></g>`}
+for(const [c,r,t,s,g,f,db,h=BH,ex=[]] of nodes){const x=X[c],y=r<10?R[r]:r;o+=`<g data-f="${f}">${db?cyl(x,y,BW,BH):`<rect class="box" x="${x}" y="${y}" width="${BW}" height="${h}" rx="10"/>`}<text class="t" x="${x+16}" y="${y+(h<90?26:db?40:32)}">${t}</text><text class="s" x="${x+16}" y="${y+(h<90?46:db?62:54)}">${s}</text>${g?`<text class="g" x="${x+16}" y="${y+(h<90?64:82)}">${g}</text>`:''}${ex.map((e,i)=>`<text class="s" style="fill:var(--ink)" x="${x+16}" y="${y+124+i*26}">${e}</text>`).join('')}</g>`}
+const chips=['Prometheus','Grafana','OTel Collector → Tempo','Temporal UI','HPA','KEDA'];
+let cx=298;o+=`<g data-f="obs"><rect class="box" x="278" y="640" width="972" height="110" rx="12"/><text class="t" x="298" y="670">Observabilidade e escala</text>`;
+for(const c of chips){const w=c.length*7.4+24;o+=`<rect x="${cx}" y="684" width="${w}" height="28" rx="14" style="fill:var(--tint)"/><text class="s" style="fill:var(--ink)" x="${cx+w/2}" y="703" text-anchor="middle">${c}</text>`;cx+=w+10}
+o+=`<text class="s" x="298" y="736">lag por consumer group, p99 do matching, conexões WS abertas, locks negados por segundo</text></g>`;
+svg.innerHTML=o;
+const info={
+all:['Visão geral','Você opera tudo pelo painel; o simulador só move carros e passageiros. Escolha um botão para seguir cada caminho.',['O simulador manda posições ao Ingest; o painel pede corridas e responde ofertas pela Ride API.','Fatos viram eventos no Kafka; consumidores escalam pelo lag via KEDA, com no máximo uma réplica por partição.','Valkey guarda o estado quente e acelera (GEO, locks, estado das corridas); o Postgres decide (fence, ofertas, outbox); o Temporal guarda o progresso de cada corrida.']],
+gps:['Posição GPS','Volume alto e descartável: o histórico não vai para o Postgres.',['O simulador pede rotas ao OSRM e envia, a cada 2 s, a posição de carros e passageiros com <code>seq</code>, <code>sim_ts</code>, <code>speed_kmh</code> e, em corrida, <code>ride_id</code> e <code>phase</code>.','Cada carro envia seus POSTs em sequência e o Ingest só responde depois do produce, então a ordem por carro chega intacta em <code>locations</code> (chave <code>entity_id</code>).','O Location Processor faz <code>GEOADD drivers:all</code> e grava <code>last_seen</code> em toda posição; disponibilidade não vem do GPS, e sim do status que as activities mantêm.','Se a posição traz <code>ride_id</code>, o mesmo Processor soma a distância e testa a geofence da corrida.','Cada pod do Gateway lê <code>locations</code> com um consumer group próprio, agrega por área e envia ao painel no máximo 1 vez por segundo.']],
+ride:['Pedido de corrida','Você escolhe o passageiro e o destino no mapa; o resto é automático.',['No painel, você clica num passageiro e depois no destino; o painel chama <code>POST /rides</code> com uma <code>Idempotency-Key</code>.','O pedido é um comando, então não passa pelo Kafka: a Ride API inicia o workflow direto com <code>WorkflowID = ride_id</code> e <code>REJECT_DUPLICATE</code>, e devolve o <code>ride_id</code> na hora. <code>AlreadyStarted</code> num retry conta como sucesso.','A primeira activity, <code>CreateRide</code>, faz upsert da corrida no Postgres. Não há escrita dupla na Ride API.','A activity <code>FindCandidates</code> faz <code>GEOSEARCH drivers:all</code> e filtra por status e <code>last_seen</code>; <code>ReserveDriver</code> grava a oferta (<code>offer_id = ride_id:rodada</code>) e o <code>DriverOffered</code> na outbox numa transação, com <code>ON CONFLICT DO NOTHING</code>.','O Relay publica em <code>ride-events</code>; o Gateway leva a oferta ao painel. Sem resposta em 10 s, o workflow expira a oferta e tenta o próximo.']],
+lock:['Anti double-match','O Valkey evita a disputa; o Postgres decide quem ganha.',['<code>SET lock:driver:{id} {ride_id} NX PX 30000</code>. Se falhar mas <code>GET</code> já devolver o mesmo <code>ride_id</code>, é um retry: o lock já é seu.','<code>UPDATE drivers SET status=\'OFFERED\', fence=fence+1, offer_ride=$r WHERE id=$d AND status=\'AVAILABLE\' RETURNING fence</code>: o token nasce no banco que decide.','Toda escrita seguinte (<code>ConfirmRide</code>, <code>ReleaseDriver</code>, expiração) exige <code>WHERE fence=$t AND offer_ride=$r</code>. Um release atrasado de outra corrida afeta 0 linhas.','O lock é solto por script Lua que só faz <code>DEL</code> se o valor ainda for o <code>ride_id</code>. Se o Valkey reiniciar, perde-se só a otimização, nunca a correção.','Para provocar: "Dois pedidos no mesmo ponto" e "Pausar Ride Worker 20 s" no painel.']],
+acc:['Aceite do motorista','Você responde a oferta no lugar do motorista; a resposta é síncrona.',['O painel recebe <code>DriverOffered</code> e mostra motorista, distância e contagem até <code>expires_at</code>.','Aceitar chama <code>POST /offers/{id}/accept</code>. A Ride API confere que o motorista do token de dev é o da oferta.','A Ride API chama <code>UpdateWorkflow("answer-offer")</code> com <code>UpdateID = offer_id</code>. O validator, sem I/O, só confere que a oferta é a atual e o estado é <code>OFFERING</code>; senão, 409.','O handler marca <code>CONFIRMING</code> antes de qualquer activity, então o timer de 10 s não expira essa oferta. <code>ConfirmRide</code> grava corrida e motorista com o fence e o <code>DriverAssigned</code> na outbox.','O Update responde 200; o Relay publica <code>DriverAssigned</code> e o simulador começa a levar o carro até o embarque.']],
+trip:['Ciclo da corrida','O GPS conduz a corrida: o Location Processor detecta chegada e fim; você só dispara o início.',['Com <code>DriverAssigned</code>, o simulador leva o carro ao embarque e carimba <code>ride_id</code> e <code>phase=pickup</code> nas posições. O Processor busca o alvo no Postgres na primeira posição e guarda em <code>trip:{ride}</code>.','Um script Lua só aplica a posição se <code>seq</code> for maior que o último visto: reentregas e rebalance não somam em dobro.','Geofence: a menos de 50 m do alvo com <code>speed_kmh</code> reportada abaixo de 5 em 2 leituras. O Processor envia <code>arrived</code> com a posição; o validator compara a distância sem I/O.','Iniciar chama <code>start</code>; as posições passam a <code>phase=trip</code> e a distância é somada com tempos de <code>sim_ts</code>, então o <code>time_warp</code> não dispara o filtro de 150 km/h.','No destino, <code>complete</code> com <code>dist_m</code> e <code>dur_s</code> simulados. O workflow roda <code>ReleaseDriver</code> primeiro e só então <code>CalculateFare</code> e <code>ChargePayment</code>.']],
+rt:['Tempo real','Cada pod do Gateway vê todos os eventos, então qualquer um atende o painel.',['O Gateway roda com 2 réplicas fixas: com um operador só, HPA por conexões não teria efeito.','Cada pod consome <code>ride-events</code> e <code>locations</code> com um consumer group próprio (o nome inclui o pod), lê todas as partições e entrega direto aos seus WebSockets, sem salto pelo Valkey.','Cada evento de corrida carrega <code>version</code>. Ao (re)conectar, o painel abre o WebSocket primeiro, depois busca o snapshot pela API e descarta eventos com <code>version</code> menor ou igual.','Um pod novo começa do fim dos tópicos; a ordem assinar-depois-snapshot fecha a lacuna da reconexão. Isso não escala para dezenas de pods, o que não é cenário deste projeto.','O Ingress precisa de timeout longo para WebSocket.']]
+};
+const btns=[...document.querySelectorAll('.flows button')];
+const show=k=>{
+for(const b of btns)b.setAttribute('aria-pressed',String(b.dataset.k===k));
+for(const g of svg.querySelectorAll('[data-f]')){const on=k==='all'||g.dataset.f.split(' ').includes(k);g.classList.toggle('dim',!on);g.classList.toggle('hot',k!=='all'&&on)}
+for(const l of svg.querySelectorAll('line.edge'))l.setAttribute('marker-end',l.closest('.hot')?'url(#ahh)':'url(#ah)');
+const [t,d,s]=info[k];document.getElementById('ft').textContent=t;document.getElementById('fd').textContent=d;
+document.getElementById('fs').innerHTML=s.map(x=>`<li>${x}</li>`).join('');
+};
+for(const b of btns)b.addEventListener('click',()=>show(b.dataset.k));
+show('all');
+}
+</script>
+</body>
+</html>
