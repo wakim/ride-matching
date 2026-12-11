@@ -2,7 +2,7 @@
 id: W01
 title: "Panel: scaffold, server-side API, live map"
 track: web
-status: review
+status: done
 assignee: W01-worker
 depends_on: [F01]
 contracts: [http-api.md, events.md, config.md]

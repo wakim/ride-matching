@@ -2,7 +2,7 @@
 id: F01
 title: Repository scaffold, Makefile, lint, Dockerfile, basic platform
 track: foundation
-status: review
+status: done
 assignee: F01-worker
 depends_on: []
 contracts: [config.md]
