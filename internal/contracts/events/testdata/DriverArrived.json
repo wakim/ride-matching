@@ -1,0 +1,14 @@
+{
+  "event_id": "5d0e0006-1b2c-4d3e-8f90-001122334455",
+  "type": "DriverArrived",
+  "ride_id": "0b7c4b18-5b9a-4f2e-9c31-7a6d8e4f1a20",
+  "version": 6,
+  "occurred_at": "2026-12-10T21:00:00.123Z",
+  "payload": {
+    "driver_id": 42,
+    "at": {
+      "lat": -22.9712,
+      "lng": -43.1823
+    }
+  }
+}

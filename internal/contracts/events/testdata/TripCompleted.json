@@ -1,0 +1,13 @@
+{
+  "event_id": "5d0e0008-1b2c-4d3e-8f90-001122334455",
+  "type": "TripCompleted",
+  "ride_id": "0b7c4b18-5b9a-4f2e-9c31-7a6d8e4f1a20",
+  "version": 8,
+  "occurred_at": "2026-12-10T21:00:00.123Z",
+  "payload": {
+    "driver_id": 42,
+    "dist_m": 5230.4,
+    "dur_s": 612,
+    "fare_cents": 2150
+  }
+}

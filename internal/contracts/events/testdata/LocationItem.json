@@ -1,0 +1,13 @@
+{
+  "entity_id": "driver:42",
+  "kind": "driver",
+  "seq": 1832,
+  "lat": -22.97112,
+  "lng": -43.18221,
+  "speed_kmh": 38.5,
+  "heading": 174,
+  "sim_ts_ms": 1765400000000,
+  "sent_at_ms": 1765399990000,
+  "ride_id": "0b7c4b18-5b9a-4f2e-9c31-7a6d8e4f1a20",
+  "phase": "trip"
+}

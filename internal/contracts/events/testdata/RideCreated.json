@@ -1,0 +1,18 @@
+{
+  "event_id": "5d0e0001-1b2c-4d3e-8f90-001122334455",
+  "type": "RideCreated",
+  "ride_id": "0b7c4b18-5b9a-4f2e-9c31-7a6d8e4f1a20",
+  "version": 1,
+  "occurred_at": "2026-12-10T21:00:00.123Z",
+  "payload": {
+    "passenger_id": 7,
+    "pickup": {
+      "lat": -22.97112,
+      "lng": -43.18221
+    },
+    "dest": {
+      "lat": -22.9035,
+      "lng": -43.178
+    }
+  }
+}
