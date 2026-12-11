@@ -2,7 +2,7 @@
 id: F02
 title: Contract types, infrastructure clients, geo, outbox, devauth
 track: foundation
-status: review
+status: done
 assignee: F02-worker
 depends_on: [F01]
 contracts: [events.md, http-api.md, temporal.md, kafka.md, valkey.md, database.md, config.md]

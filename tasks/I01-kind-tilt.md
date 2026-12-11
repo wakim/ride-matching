@@ -2,7 +2,7 @@
 id: I01
 title: kind cluster, namespaces, base Tiltfile, make up/down targets
 track: infra
-status: review
+status: done
 assignee: I01-worker
 depends_on: [F01]
 contracts: [config.md]
