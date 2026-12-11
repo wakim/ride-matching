@@ -1,6 +1,6 @@
 ---
 id: W03
-title: "Painel: controles do simulador e aba de testes"
+title: "Panel: simulator controls and tests tab"
 track: web
 status: todo
 assignee: ""
@@ -8,208 +8,208 @@ depends_on: [W01]
 contracts: [http-api.md, temporal.md, events.md, config.md, database.md]
 ---
 
-## Contexto
+## Context
 
-O projeto existe para estudar contenção e falhas: dois pedidos disputando o mesmo carro, aceite duplicado, aceite no limite do timer, reserva congelada pela pausa de debug com lock expirado, Valkey reiniciando. Esta tarefa dá ao painel duas abas para provocar e observar isso:
+The project exists to study contention and failures: two requests competing for the same car, duplicate accept, accept at the timer edge, reservation frozen by the debug pause with an expired lock, Valkey restarting. This task gives the panel two tabs to provoke and observe this:
 
-- **Simulador**: lê e altera `SimConfig` (`GET/PUT /v1/sim/config`) e mostra `GET /v1/sim/stats` de cada pod.
-- **Testes**: cenários de um clique que chamam a mesma API do painel (Ride API, simulador, admin do worker), registram uma linha do tempo dos eventos e dão um veredito sobre o invariante "nenhum motorista em duas corridas", além de mostrar os comandos `make chaos-*` (definidos pela Q01, CHANGES.md C26).
+- **Simulator**: reads and changes `SimConfig` (`GET/PUT /v1/sim/config`) and shows `GET /v1/sim/stats` from each pod.
+- **Tests**: one-click scenarios that call the same panel API (Ride API, simulator, worker admin), record an event timeline, and give a verdict on the invariant "no driver in two rides", in addition to showing the `make chaos-*` commands (defined by Q01, CHANGES.md C26).
 
-Base: W01 (store, cliente WS, `rideApi`, `getToken`, `internalFetch`, contexto do mapa). Os cenários que aceitam ofertas reutilizam a lógica de aceite — mas os arquivos de W02 não são compartilhados: esta tarefa tem suas próprias server functions.
+Base: W01 (store, WS client, `rideApi`, `getToken`, `internalFetch`, map context). The scenarios that accept offers reuse the accept logic — but W02's files are not shared: this task has its own server functions.
 
-Marco: M5 (Qualidade).
+Milestone: M5 (Quality).
 
-## Objetivo
+## Objective
 
-Ajustar a simulação ao vivo e rodar, pelo painel, os quatro cenários de contenção com resultado verificável na tela, sem precisar de terminal (exceto os comandos de caos, exibidos para copiar).
+Adjust the live simulation and run, from the panel, the four contention scenarios with a verifiable result on screen, without needing a terminal (except the chaos commands, displayed for copying).
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Formulário de `SimConfig` com validação e envio parcial; atalhos (Pausar/Retomar, "Poucos carros").
-- Painel de stats por pod (poll).
-- Motor de cenários (passos, log, timeout, cancelamento, veredito) e os cenários: "Dois pedidos no mesmo ponto", "Aceitar duas vezes", "Aceitar no segundo 9,9", "Pausar reservas 35 s" (pausa de debug global, C05).
-- Verificador contínuo de invariantes no estado do painel.
-- Cartões com `make chaos-valkey`, `make chaos-worker`, `make chaos-relay` (copiar, o que esperar).
-- Server functions próprias: `getSimConfig`, `putSimConfig`, `getSimStats`, `pauseWorker`, `scenarioRequestRide`, `scenarioAccept`, `scenarioCancel`.
+- `SimConfig` form with validation and partial submission; shortcuts (Pause/Resume, "Few cars").
+- Per-pod stats panel (poll).
+- Scenario engine (steps, log, timeout, cancellation, verdict) and the scenarios: "Two requests at the same point", "Accept twice", "Accept at second 9,9", "Pause reservations 35 s" (global debug pause, C05).
+- Continuous invariant checker on the panel state.
+- Cards with `make chaos-valkey`, `make chaos-worker`, `make chaos-relay` (copy, what to expect).
+- Own server functions: `getSimConfig`, `putSimConfig`, `getSimStats`, `pauseWorker`, `scenarioRequestRide`, `scenarioAccept`, `scenarioCancel`.
 
-**Fora**
+**Out of scope**
 
-- Executar comandos `make`/`kubectl` a partir do painel (só exibir).
-- Corridas manuais e ofertas (W02).
+- Running `make`/`kubectl` commands from the panel (display only).
+- Manual rides and offers (W02).
 
-## Arquivos
+## Files
 
-- `web/panel/src/features/sim/**` (substitui o stub da W01). Sugestão:
-  - `index.tsx` — exporta `SimTab`, `TestsTab`
+- `web/panel/src/features/sim/**` (replaces the W01 stub). Suggestion:
+  - `index.tsx` — exports `SimTab`, `TestsTab`
   - `server.ts` — server functions
   - `sim-config-form.tsx`, `sim-stats.tsx`
-  - `scenarios/engine.ts` — tipos `Scenario`, `StepLog`, runner
+  - `scenarios/engine.ts` — types `Scenario`, `StepLog`, runner
   - `scenarios/two-requests.ts`, `scenarios/double-accept.ts`, `scenarios/accept-at-edge.ts`, `scenarios/pause-worker.ts`
-  - `scenarios/pick.ts` — escolha de carro isolado, passageiros livres, pontos
-  - `invariants.ts` — checagens sobre o store
+  - `scenarios/pick.ts` — choosing an isolated car, free passengers, points
+  - `invariants.ts` — checks on the store
   - `chaos.tsx`
   - `*.test.ts`
 
-## Especificação
+## Specification
 
 ### 1. Server functions (`server.ts`)
 
-| Função | Chamada | Observações |
+| Function | Call | Notes |
 |---|---|---|
 | `getSimConfig()` | `GET {SIMULATOR_URL}/v1/sim/config` | `internalFetch('simulator', …)` |
-| `putSimConfig(patch)` | `PUT {SIMULATOR_URL}/v1/sim/config` com o **patch** (só campos alterados) | resposta `200 SimConfig` completo |
-| `getSimStats()` | `GET {SIMULATOR_URL}/v1/sim/stats` | responde **um** pod por chamada (Service ClusterIP balanceia); o painel agrega (C24) |
-| `pauseWorker({seconds})` | `POST {WORKER_ADMIN_URL}/debug/pause` com `{"seconds": n}` (padrão 35, 1–60) | `204`; `404` se `DEV_MODE=false`. A pausa é global (grava `debug:pause_until_ms` no Valkey), então chamar um pod qualquer pelo Service basta |
-| `scenarioRequestRide({passenger_id, pickup, dest, idempotencyKey})` | `POST /v1/rides` (`ops`, `Idempotency-Key`) | igual à W02 |
-| `scenarioAccept({offerId, driverId})` | `POST /v1/offers/{encodeURIComponent(offerId)}/accept` (token do motorista) | devolve também `server_ms` medido (`Date.now()` no servidor antes e depois) |
-| `scenarioAcceptTwice({offerId, driverId})` | duas chamadas de accept **disparadas juntas no servidor** (`Promise.all`) | evita que a latência navegador→servidor serialize as duas |
-| `scenarioCancel({rideId})` | `POST /v1/rides/{id}/cancel` `{reason:"cenario de teste"}` | limpeza |
+| `putSimConfig(patch)` | `PUT {SIMULATOR_URL}/v1/sim/config` with the **patch** (only changed fields) | complete `200 SimConfig` response |
+| `getSimStats()` | `GET {SIMULATOR_URL}/v1/sim/stats` | returns **one** pod per call (Service ClusterIP balances); the panel aggregates (C24) |
+| `pauseWorker({seconds})` | `POST {WORKER_ADMIN_URL}/debug/pause` with `{"seconds": n}` (default 35, 1–60) | `204`; `404` if `DEV_MODE=false`. The pause is global (writes `debug:pause_until_ms` to Valkey), so calling any pod through the Service is enough |
+| `scenarioRequestRide({passenger_id, pickup, dest, idempotencyKey})` | `POST /v1/rides` (`ops`, `Idempotency-Key`) | same as W02 |
+| `scenarioAccept({offerId, driverId})` | `POST /v1/offers/{encodeURIComponent(offerId)}/accept` (driver token) | also returns measured `server_ms` (`Date.now()` on the server before and after) |
+| `scenarioAcceptTwice({offerId, driverId})` | two accept calls **fired together on the server** (`Promise.all`) | prevents browser→server latency from serializing the two calls |
+| `scenarioCancel({rideId})` | `POST /v1/rides/{id}/cancel` `{reason:"cenario de teste"}` | cleanup |
 
-Todas devolvem `ApiResult` (W01), nunca lançam.
+All return `ApiResult` (W01), never throw.
 
-### 2. Aba Simulador
+### 2. Simulator tab
 
-- Carrega `getSimConfig()` ao abrir; formulário:
+- Loads `getSimConfig()` on open; form:
 
-| Campo | Controle | Limites (iguais aos da B11) |
+| Field | Control | Limits (same as B11) |
 |---|---|---|
-| `paused` | switch + botão grande "Pausar/Retomar" | — |
-| `speed_kmh` | slider + número | 5–120 |
+| `paused` | switch + large "Pause/Resume" button | — |
+| `speed_kmh` | slider + number | 5–120 |
 | `speed_mode` | select `fixed` / `osrm` | — |
 | `speed_jitter` | slider | 0–0,5 |
 | `stops` | switch | — |
-| `gps_noise_m` | número | 0–50 |
-| `active_drivers` | número | 0–`SIM_DRIVERS` (máximo desconhecido no painel: aceitar e mostrar o `400 invalid_body` da API) |
-| `active_passengers` | número | idem |
+| `gps_noise_m` | number | 0–50 |
+| `active_drivers` | number | 0–`SIM_DRIVERS` (maximum unknown in the panel: accept and show the API's `400 invalid_body`) |
+| `active_passengers` | number | same |
 
-- "Aplicar" envia só os campos alterados (diff contra o último `SimConfig` recebido). Sucesso → toast "Aplicado; todos os pods em ≤ 1 s" e o formulário recebe o `SimConfig` devolvido. Erro → toast com `message`.
-- Atalhos: "Pausar" (`{paused:true}`), "Retomar", "Poucos carros (20)" (`{active_drivers:20}`), "Frota cheia" (restaura o valor anterior guardado em `localStorage`).
-- `TIME_WARP` não está em `SimConfig` (é env de vários serviços): só leitura no painel (C24); mostrar texto fixo "TIME_WARP é definido no deploy (Tilt/Helm) e exige restart" — não editar.
-- **Stats**: poll de `getSimStats()` a cada 2 s; como cada chamada cai num pod, manter uma tabela por `pod` com a última resposta e a idade dela (`drivers`, `passengers`, `on_trip`, `ticks`, `last_tick_ms` — instante Unix em ms — como "há 1,2 s"). Pod sem resposta há > 30 s fica cinza. Total somado no rodapé (aproximado; explicar no tooltip).
-- Contadores do próprio painel ao lado (carros no viewport, corridas ativas por status, ofertas pendentes).
+- "Apply" sends only the changed fields (diff against the last received `SimConfig`). Success → toast "Applied; all pods in ≤ 1 s" and the form receives the returned `SimConfig`. Error → toast with `message`.
+- Shortcuts: "Pause" (`{paused:true}`), "Resume", "Few cars (20)" (`{active_drivers:20}`), "Full fleet" (restores the previous value stored in `localStorage`).
+- `TIME_WARP` is not in `SimConfig` (it is an env of several services): read-only in the panel (C24); show fixed text "TIME_WARP is set in the deploy (Tilt/Helm) and requires a restart" — do not edit.
+- **Stats**: poll `getSimStats()` every 2 s; since each call lands on a pod, keep a table per `pod` with the last response and its age (`drivers`, `passengers`, `on_trip`, `ticks`, `last_tick_ms` — Unix timestamp in ms — as "1,2 s ago"). A pod with no response for > 30 s is grayed out. Total summed in the footer (approximate; explain in the tooltip).
+- The panel's own counters alongside (cars in the viewport, active rides by status, pending offers).
 
-### 3. Motor de cenários (`scenarios/engine.ts`)
+### 3. Scenario engine (`scenarios/engine.ts`)
 
 ```ts
 interface ScenarioCtx {
-  store: PanelStoreApi;                                 // store da W01 (leitura + subscribe)
+  store: PanelStoreApi;                                 // W01 store (read + subscribe)
   waitForEvent(pred: (e: Envelope) => boolean, timeoutMs: number): Promise<Envelope>;
   log(level: 'info' | 'ok' | 'warn' | 'fail', msg: string, data?: unknown): void;
-  signal: AbortSignal;                                  // botão "Parar"
+  signal: AbortSignal;                                  // "Stop" button
   serverNow(): number;
 }
 interface Scenario { id: string; title: string; description: string; expected: string;
                      run(ctx: ScenarioCtx): Promise<'pass' | 'fail' | 'inconclusive'> }
 ```
 
-- `waitForEvent` assina os `ride_event` do store da W01 (adicionar à W01, de forma retrocompatível, um `subscribeEvents(cb)` se não existir) e resolve com o primeiro que satisfaz o predicado, ou rejeita no timeout.
-- Um cenário por vez. Cada cenário mostra: descrição, o que se espera, botão Rodar/Parar, log com horário relativo (ms) e veredito colorido.
-- **Limpeza** obrigatória no `finally`: cancelar corridas criadas pelo cenário que ainda estejam em `REQUESTED`/`MATCHING`/`ASSIGNED`/`ARRIVED`; restaurar `SimConfig` alterado.
-- Idempotency-Keys dos cenários com prefixo `scenario-<id>-` + UUID (facilita achar no banco e no Temporal).
-- Timeouts escalados: o painel não conhece `TIME_WARP`; usar timeouts generosos (60 s para oferta, 5 min para ciclo) e mostrar o tempo decorrido.
+- `waitForEvent` subscribes to the `ride_event` events from the W01 store (add a `subscribeEvents(cb)` to W01 in a backward-compatible way if it does not exist) and resolves with the first one that satisfies the predicate, or rejects on timeout.
+- One scenario at a time. Each scenario shows: description, what is expected, Run/Stop button, log with relative time (ms), and colored verdict.
+- Mandatory **cleanup** in `finally`: cancel rides created by the scenario that are still in `REQUESTED`/`MATCHING`/`ASSIGNED`/`ARRIVED`; restore changed `SimConfig`.
+- Scenario Idempotency-Keys with prefix `scenario-<id>-` + UUID (makes them easier to find in the database and in Temporal).
+- Scaled timeouts: the panel does not know `TIME_WARP`; use generous timeouts (60 s for offer, 5 min for cycle) and show elapsed time.
 
-### 4. Cenários
+### 4. Scenarios
 
-**4.1 Dois pedidos no mesmo ponto** (`two-requests`)
+**4.1 Two requests at the same point** (`two-requests`)
 
-Objetivo: dois pedidos simultâneos com embarques quase idênticos ao lado de **um único** carro disponível. Demonstra lock + fence: só um pedido recebe aquele carro.
+Objective: two simultaneous requests with nearly identical pickups next to **a single** available car. Demonstrates lock + fence: only one request gets that car.
 
-1. Escolher (`pick.ts`) um carro `d` disponível (sem `driverStatus`, com posição) cujo vizinho disponível mais próximo esteja a > 1000 m (raio da 1ª rodada, `SEARCH_RADII_M`). Se não existir, oferecer o botão "Reduzir para 20 carros e tentar" (`putSimConfig({active_drivers:20})`, esperar 35 s — `DRIVER_STALE_S` = 30 — e procurar de novo).
-2. Escolher dois passageiros sem corrida ativa. `P` = posição de `d` deslocada 30 m; `P2` = `P` deslocado 5 m. Destino de ambos: ponto a ~2 km (outro passageiro).
-3. Disparar os dois `scenarioRequestRide` com `Promise.all`.
-4. Política de aceite durante o cenário: aceitar automaticamente qualquer `DriverOffered` dessas duas corridas (via `scenarioAccept`), registrando cada oferta (`driver_id`, `seq`, `round`).
-5. Esperar as duas corridas chegarem a `ASSIGNED` ou `NO_DRIVER` (timeout 3 min).
-6. Veredito `pass` se: exatamente uma corrida termina com `driver_id == d`; a outra ficou com outro motorista ou `NO_DRIVER`; **em nenhum momento** houve duas ofertas pendentes simultâneas para `d` (calculado pela linha do tempo de `DriverOffered`/`OfferExpired`/`OfferRejected`/`DriverAssigned`); o verificador de invariantes (§5) não disparou. Caso contrário `fail`, com o trecho da linha do tempo.
+1. Choose (`pick.ts`) an available car `d` (without `driverStatus`, with a position) whose nearest available neighbor is > 1000 m away (first-round radius, `SEARCH_RADII_M`). If none exists, offer the button "Reduce to 20 cars and try" (`putSimConfig({active_drivers:20})`, wait 35 s — `DRIVER_STALE_S` = 30 — and search again).
+2. Choose two passengers without an active ride. `P` = position of `d` shifted 30 m; `P2` = `P` shifted 5 m. Destination for both: a point ~2 km away (another passenger).
+3. Fire the two `scenarioRequestRide` calls with `Promise.all`.
+4. Accept policy during the scenario: automatically accept any `DriverOffered` for these two rides (via `scenarioAccept`), recording each offer (`driver_id`, `seq`, `round`).
+5. Wait for both rides to reach `ASSIGNED` or `NO_DRIVER` (timeout 3 min).
+6. Verdict `pass` if: exactly one ride ends with `driver_id == d`; the other got another driver or `NO_DRIVER`; **at no point** were there two simultaneous pending offers for `d` (calculated from the timeline of `DriverOffered`/`OfferExpired`/`OfferRejected`/`DriverAssigned`); the invariant checker (§5) did not fire. Otherwise `fail`, with the excerpt from the timeline.
 
-**4.2 Aceitar duas vezes** (`double-accept`)
+**4.2 Accept twice** (`double-accept`)
 
-1. Criar uma corrida (passageiro livre, destino a ~2 km) e esperar o primeiro `DriverOffered`.
+1. Create a ride (free passenger, destination ~2 km away) and wait for the first `DriverOffered`.
 2. `scenarioAcceptTwice({offerId, driverId})`.
-3. Resultados aceitáveis: ambas `200 {status:"ASSIGNED"}` (o Temporal deduplica o Update pelo `UpdateID = offer_id`) **ou** uma `200` e outra `409 offer_not_current`. Nunca 5xx, nunca duas `200` com status diferentes.
-4. Esperar 3 s e contar eventos `DriverAssigned` dessa corrida vistos pelo painel (deduplicados por `event_id`): deve ser exatamente 1.
-5. Limpeza: cancelar a corrida.
+3. Acceptable results: both `200 {status:"ASSIGNED"}` (Temporal deduplicates the Update by `UpdateID = offer_id`) **or** one `200` and the other `409 offer_not_current`. Never 5xx, never two `200` responses with different statuses.
+4. Wait 3 s and count `DriverAssigned` events for that ride seen by the panel (deduplicated by `event_id`): it must be exactly 1.
+5. Cleanup: cancel the ride.
 
-**4.3 Aceitar no segundo 9,9** (`accept-at-edge`)
+**4.3 Accept at 9.9 seconds** (`accept-at-edge`)
 
-1. Criar corrida e esperar `DriverOffered`.
-2. Calcular `alvo = Date.parse(expires_at) - 100 ms` no relógio do servidor; agendar o clique para `alvo - rttEstimado/2` (estimar o RTT com uma chamada leve antes, ex.: `getSimConfig`). Mostrar quanto faltava no envio e o `server_ms` de chegada.
-3. Resultados aceitáveis, mutuamente exclusivos:
-   - `200 ASSIGNED` → depois deve vir `DriverAssigned` e **nunca** `OfferExpired` dessa oferta;
-   - `409 offer_not_current` → deve vir `OfferExpired` (ou já ter vindo) e a corrida segue para outro candidato;
-   - `409 offer_lost` → aceitável (fence perdido); a oferta não pode virar `ASSIGNED` e recebe `OfferExpired` (o workflow chama `ExpireOffer` no `LOST`, C04).
-   O `409 offer_not_current` também cobre o aceite que chega enquanto o loop já está expirando a oferta (subestado `EXPIRING`, C03).
-4. `fail` se aparecerem `DriverAssigned` **e** `OfferExpired` para a mesma oferta, ou se o carro ficar `ON_TRIP` sem corrida `ASSIGNED` (verificador §5).
-5. Repetir N vezes (campo, default 5) e mostrar a contagem de cada desfecho. Com `TIME_WARP > 1` a janela é proporcionalmente menor: mostrar a duração real da oferta observada.
+1. Create a ride and wait for `DriverOffered`.
+2. Calculate `alvo = Date.parse(expires_at) - 100 ms` on the server clock; schedule the click for `alvo - rttEstimado/2` (estimate RTT with a lightweight call beforehand, e.g. `getSimConfig`). Show how much time remained at send and the arrival `server_ms`.
+3. Acceptable, mutually exclusive outcomes:
+   - `200 ASSIGNED` → then `DriverAssigned` must follow and **never** `OfferExpired` for that offer;
+   - `409 offer_not_current` → `OfferExpired` must arrive (or have already arrived) and the ride proceeds to another candidate;
+   - `409 offer_lost` → acceptable (lost fence); the offer must not become `ASSIGNED` and receives `OfferExpired` (the workflow calls `ExpireOffer` on `LOST`, C04).
+   `409 offer_not_current` also covers an accept that arrives while the loop is already expiring the offer (substate `EXPIRING`, C03).
+4. `fail` if `DriverAssigned` **and** `OfferExpired` appear for the same offer, or if the car becomes `ON_TRIP` without an `ASSIGNED` ride (checker §5).
+5. Repeat N times (field, default 5) and show the count of each outcome. With `TIME_WARP > 1` the window is proportionally shorter: show the actual observed offer duration.
 
-**4.4 Pausar reservas 35 s** (`pause-worker`)
+**4.4 Pause reservations for 35 s** (`pause-worker`)
 
-Reproduz a demonstração de `temporal.md#pausa-de-debug` (CHANGES.md C05): o lock no Valkey falha (expira), o Postgres decide e a escrita atrasada recebe `ErrDriverTaken`.
+Reproduces the demonstration from `temporal.md#debug-pause` (CHANGES.md C05): the lock in Valkey fails (expires), Postgres decides, and the delayed write receives `ErrDriverTaken`.
 
-1. Escolher carro isolado `d` (como em 4.1) e dois passageiros livres.
-2. `pauseWorker({seconds: 35})` (mostrar `204`, ou o erro `404` explicando que exige `DEV_MODE=true`). A pausa é global: todo `ReserveDriver`, em qualquer pod, que esteja entre adquirir o lock e o `UPDATE` no Postgres espera até o fim.
-3. Criar a corrida A ao lado de `d`. O `ReserveDriver` de A pega `lock:driver:{d}` e congela: **nenhum** `DriverOffered` chega (mostrar contagem regressiva da pausa).
-4. Aos ~31 s da pausa (o lock de 30 s de A expirou), criar a corrida B no mesmo ponto e aceitar automaticamente ofertas de B. B pega o lock de `d` e chega ao ponto de pausa.
-5. Esperar o fim da pausa + 15 s. Veredito `pass` se: exatamente uma das duas corridas recebeu `DriverOffered` para `d` (o `ReserveDriver` da outra devolveu `ErrDriverTaken` e ela seguiu para outro candidato, outra rodada ou `NO_DRIVER`); nunca houve duas ofertas pendentes para `d`; `d` está em no máximo uma corrida ativa; o verificador (§5) não disparou. Mostrar a sequência real de eventos para estudo.
-6. Texto do cenário: o desfecho narrado no contrato é "B reserva, A recebe `ErrDriverTaken`"; como B também passa pelo ponto de pausa enquanto ela está ativa, A e B acordam juntas e qualquer uma pode vencer. O cenário avalia o invariante (um só vencedor), não qual corrida venceu.
-7. Não há mais pausa por pod: não sugerir reduzir réplicas do worker.
+1. Choose an isolated car `d` (as in 4.1) and two free passengers.
+2. `pauseWorker({seconds: 35})` (show `204`, or the `404` error explaining that it requires `DEV_MODE=true`). The pause is global: every `ReserveDriver`, in any pod, that is between acquiring the lock and the `UPDATE` in Postgres waits until it ends.
+3. Create ride A next to `d`. A's `ReserveDriver` acquires `lock:driver:{d}` and freezes: **no** `DriverOffered` arrives (show pause countdown).
+4. At ~31 s into the pause (A's 30 s lock has expired), create ride B at the same point and automatically accept B's offers. B acquires `d`'s lock and reaches the pause point.
+5. Wait for the end of the pause + 15 s. Verdict `pass` if: exactly one of the two rides received `DriverOffered` for `d` (the other's `ReserveDriver` returned `ErrDriverTaken` and it proceeded to another candidate, another round, or `NO_DRIVER`); there were never two pending offers for `d`; `d` is in at most one active ride; the checker (§5) did not trigger. Show the actual event sequence for study.
+6. Scenario text: the outcome narrated in the contract is "B reserves, A receives `ErrDriverTaken`"; since B also passes through the pause point while it is active, A and B wake together and either can win. The scenario evaluates the invariant (a single winner), not which ride won.
+7. There is no longer a per-pod pause: do not suggest reducing worker replicas.
 
-### 5. Verificador de invariantes (`invariants.ts`)
+### 5. Invariant checker (`invariants.ts`)
 
-Função pura sobre o estado do store, reavaliada a cada mudança (throttle 500 ms) e mostrada no topo da aba Testes:
+Pure function over the store state, re-evaluated on every change (500 ms throttle) and shown at the top of the Tests tab:
 
-- **I1** nenhum `driver_id` aparece em mais de uma corrida ativa com status `ASSIGNED`/`ARRIVED`/`IN_PROGRESS`;
-- **I2** nenhum motorista com duas ofertas pendentes;
-- **I3** toda corrida `ASSIGNED`/`ARRIVED`/`IN_PROGRESS` tem `driverStatus[driver_id] == 'ON_TRIP'`.
+- **I1** no `driver_id` appears in more than one active ride with status `ASSIGNED`/`ARRIVED`/`IN_PROGRESS`;
+- **I2** no driver with two pending offers;
+- **I3** every `ASSIGNED`/`ARRIVED`/`IN_PROGRESS` ride has `driverStatus[driver_id] == 'ON_TRIP'`.
 
-Violação → banner vermelho com os ids e horário; fica registrada até "limpar". (É uma visão do painel, sujeita a atraso de eventos: uma violação que some em < 2 s aparece como "transitória".)
+Violation → red banner with the ids and timestamp; it remains recorded until "clear". (It is a panel view, subject to event delay: a violation that disappears in < 2 s appears as "transient".)
 
-### 6. Caos (`chaos.tsx`)
+### 6. Chaos (`chaos.tsx`)
 
-Cartões com comando (botão copiar), o que acontece e o que observar. Os alvos `make chaos-*` são da Q01 (C26); o painel só exibe.
+Cards with the command (copy button), what happens, and what to observe. The `make chaos-*` targets are from Q01 (C26); the panel only displays.
 
-| Comando | Efeito | O que observar |
+| Command | Effect | What to observe |
 |---|---|---|
-| `make chaos-valkey` | reinicia o Valkey: perde locks, GEO, `trip:*`, `sim:config`, `ride:*:mode`, `debug:pause_until_ms` | carros somem do matching por ~2 s; corridas em andamento terminam (trips recriados); `SimConfig` volta aos defaults das env vars |
-| `make chaos-worker` | mata um pod do worker | workflows continuam em outro pod; ofertas/aceites em voo completam por retry |
-| `make chaos-relay` | mata o líder do relay | outro pod assume o advisory lock; eventos podem chegar duplicados ao gateway (dedupe por `event_id`) mas nenhum se perde |
+| `make chaos-valkey` | restarts Valkey: loses locks, GEO, `trip:*`, `sim:config`, `ride:*:mode`, `debug:pause_until_ms` | cars disappear from matching for ~2 s; in-progress rides finish (trips recreated); `SimConfig` returns to the env var defaults |
+| `make chaos-worker` | kills a worker pod | workflows continue in another pod; in-flight offers/accepts complete via retry |
+| `make chaos-relay` | kills the relay leader | another pod takes over the advisory lock; events may arrive duplicated at the gateway (dedupe by `event_id`) but none are lost |
 
-## Métricas e logs
+## Metrics and logs
 
-Sem métricas no painel. O log de cada cenário pode ser exportado como JSON (botão "copiar log") para anexar em issues.
+No metrics in the panel. Each scenario's log can be exported as JSON (the "copy log" button) to attach to issues.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] Formulário carrega o `SimConfig`, envia só o diff, mostra erros `400 invalid_body`; Pausar/Retomar funcionam e os carros param/voltam em ≤ 1 s em todos os pods.
-- [ ] Stats agregadas por `pod` com idade de cada resposta.
-- [ ] Teste de `pick.ts`: escolhe carro isolado corretamente (fixture de posições), retorna nada quando não há; desloca pontos em metros corretamente.
-- [ ] Teste de `invariants.ts` para I1, I2, I3 com estados fixos.
-- [ ] Teste do motor de cenários: `waitForEvent` resolve/expira; `finally` executa limpeza mesmo com `Parar`.
-- [ ] Testes dos vereditos (funções puras de avaliação) de cada cenário com linhas do tempo fixas: casos `pass` e `fail` da especificação.
-- [ ] "Dois pedidos no mesmo ponto", "Aceitar duas vezes", "Aceitar no segundo 9,9" e "Pausar reservas 35 s" rodam contra o cluster (M4) e mostram veredito.
-- [ ] Teste do veredito de "Pausar reservas 35 s" com linhas do tempo fixas: `pass` com B vencendo, `pass` com A vencendo, `fail` com `DriverOffered` para `d` nas duas corridas.
-- [ ] Stats agregadas por pod; `TIME_WARP` exibido só como texto (C24).
-- [ ] Comandos de caos exibidos com botão copiar.
-- [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm build` passam.
+- [ ] The form loads `SimConfig`, sends only the diff, shows `400 invalid_body` errors; Pause/Resume work and cars stop/resume in ≤ 1 s across all pods.
+- [ ] Stats aggregated by `pod` with the age of each response.
+- [ ] Test for `pick.ts`: correctly chooses an isolated car (position fixture), returns nothing when there is none; correctly offsets points in meters.
+- [ ] Test for `invariants.ts` for I1, I2, I3 with fixed states.
+- [ ] Scenario engine test: `waitForEvent` resolves/expires; `finally` runs cleanup even with `Parar`.
+- [ ] Tests for the verdicts (pure evaluation functions) of each scenario with fixed timelines: `pass` and `fail` cases from the specification.
+- [ ] "Two requests at the same point", "Accept twice", "Accept at 9.9 seconds", and "Pause reservations for 35 s" run against the cluster (M4) and show a verdict.
+- [ ] Test for the "Pause reservations for 35 s" verdict with fixed timelines: `pass` with B winning, `pass` with A winning, `fail` with `DriverOffered` for `d` in both rides.
+- [ ] Stats aggregated by pod; `TIME_WARP` shown only as text (C24).
+- [ ] Chaos commands displayed with a copy button.
+- [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm build` pass.
 
-## Como testar
+## How to test
 
 ```bash
 cd web/panel && pnpm test -- features/sim
 RIDEAPI_URL=http://localhost:18082 GATEWAY_WS_URL=ws://localhost:18083/ws \
 SIMULATOR_URL=http://localhost:18084 WORKER_ADMIN_URL=http://localhost:18085 pnpm dev
-# aba Simulador: pausar, mudar velocidade; aba Testes: rodar cada cenário
+# Simulator tab: pause, change speed; Tests tab: run each scenario
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Dois accepts serializados pelo navegador**: dois `fetch` do navegador para a mesma origem podem sair juntos, mas a server function de cada um adiciona latência variável. Dispare as duas chamadas à Ride API **no servidor** (`scenarioAcceptTwice`).
-- **"Carro isolado" com carros parados mas ainda frescos**: ao reduzir `active_drivers`, os carros desativados continuam no GEO e com `last_seen` válido por até 30 s; espere esse tempo antes de escolher.
-- **Pausa é global** (C05): durante os 35 s nenhuma corrida do cluster recebe oferta nova (todas as reservas congelam). Avise na UI e não rode outros cenários em paralelo.
-- **Esquecer de restaurar `SimConfig`**: o próximo usuário do painel encontra 20 carros. Restaure no `finally` e guarde o valor anterior.
-- **Passageiro "teleportado"**: nos cenários o embarque é ao lado do carro, não na posição do passageiro; o passageiro salta para o carro no `TripStarted`. É aceitável para teste; explicar no texto do cenário.
-- **Veredito com eventos atrasados**: o gateway entrega ao vivo, mas não há ordem entre corridas; avalie por corrida e por `version`, não pela ordem global de chegada.
+- **Two accepts serialized by the browser**: two browser `fetch` calls to the same origin can go out together, but each one's server function adds variable latency. Fire the two Ride API calls **on the server** (`scenarioAcceptTwice`).
+- **"Isolated car" with stopped but still fresh cars**: when reducing `active_drivers`, deactivated cars remain in GEO and with a valid `last_seen` for up to 30 s; wait that long before choosing.
+- **Pause is global** (C05): during the 35 s no ride in the cluster receives a new offer (all reservations freeze). Warn in the UI and do not run other scenarios in parallel.
+- **Forgetting to restore `SimConfig`**: the next panel user finds 20 cars. Restore in `finally` and save the previous value.
+- **"Teleported" passenger**: in the scenarios boarding is next to the car, not at the passenger's position; the passenger jumps to the car on `TripStarted`. This is acceptable for testing; explain it in the scenario text.
+- **Verdict with delayed events**: the gateway delivers live, but there is no ordering between rides; evaluate per ride and by `version`, not by global arrival order.
 
-## Notas do implementador
+## Implementer notes
 

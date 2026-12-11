@@ -1,113 +1,112 @@
 ---
 id: Q02
-title: "Testes de carga com k6"
-track: qualidade
+title: "Load testing with k6"
+track: quality
 status: todo
 assignee: ""
 depends_on: [B01, B08]
 contracts: [http-api.md, events.md, config.md, kafka.md]
 ---
 
-## Contexto
+## Context
 
-O projeto promete "escalabilidade de verdade": HPA no Ingest e na Ride API, KEDA no Processor (lag) e no Worker (backlog). Isso só se vê com carga. Esta tarefa cria scripts **k6** para dois caminhos:
+The project promises "real scalability": HPA in Ingest and Ride API, KEDA in Processor (lag) and Worker (backlog). That can only be seen under load. This task creates **k6** scripts for two paths:
 
-1. **Ingestão de GPS** (`POST /v1/locations`, B01) com lotes de 500 itens — exercita Ingest → `locations` → Processor e o escalonamento por lag.
-2. **Pedidos de corrida** (`POST /v1/rides`, B08) com aceite automatizado pela API — exercita Temporal, Worker, locks, fence e outbox.
+1. **GPS ingestion** (`POST /v1/locations`, B01) with batches of 500 items — exercises Ingest → `locations` → Processor and lag-based scaling.
+2. **Ride requests** (`POST /v1/rides`, B08) with automated acceptance via the API — exercises Temporal, Worker, locks, fence and outbox.
 
-Os scripts rodam do notebook contra os port-forwards do Tilt (rápido de usar, mas o port-forward é gargalo) ou dentro do cluster como Job (números reais).
+The scripts run from the laptop against Tilt port-forwards (quick to use, but the port-forward is a bottleneck) or inside the cluster as a Job (real numbers).
 
-## Objetivo
+## Objective
+`k6 run loadtest/ingest.js` and `k6 run loadtest/rides.js` produce results with thresholds that pass on a laptop with the cluster up, and the documentation in the task itself says what to watch in Grafana while they run.
 
-`k6 run loadtest/ingest.js` e `k6 run loadtest/rides.js` produzem resultados com thresholds que passam num notebook com o cluster de pé, e a documentação na própria tarefa diz o que observar no Grafana enquanto rodam.
+## Scope
 
-## Escopo
+**In scope**
 
-**Dentro**
+- `loadtest/ingest.js`, `loadtest/rides.js`, common library in `loadtest/lib/`.
+- Generation of valid items (`events.md`) without interfering with the simulator and matching.
+- Automated acceptance of offers via API (snapshot + driver token).
+- Thresholds, custom metrics, profiles (`smoke`, `load`, `stress`).
+- Local execution (port-forward) and in the cluster (Job + ConfigMap in `loadtest/k8s/`).
 
-- `loadtest/ingest.js`, `loadtest/rides.js`, biblioteca comum em `loadtest/lib/`.
-- Geração de itens válidos (`events.md`) sem interferir com o simulador e o matching.
-- Aceite automatizado de ofertas via API (snapshot + token de motorista).
-- Thresholds, métricas customizadas, perfis (`smoke`, `load`, `stress`).
-- Execução local (port-forward) e no cluster (Job + ConfigMap em `loadtest/k8s/`).
+**Out of scope**
 
-**Fora**
+- Dashboards (Q03). HPA/KEDA tuning (I06/I08) — only report what was observed.
 
-- Dashboards (Q03). Ajuste de HPA/KEDA (I06/I08) — apenas reportar o que se observou.
-
-## Arquivos
+## Files
 
 ```
 loadtest/
   ingest.js
   rides.js
-  lib/config.js        leitura de __ENV com defaults
-  lib/geo.js           bbox do Rio, hotspots, ponto aleatório
-  lib/auth.js          POST /v1/dev/token e cache de tokens
-  lib/items.js         geração de LocationItem
-  k8s/job.yaml         Job do k6 (imagem grafana/k6) montando os scripts por ConfigMap
-  k8s/kustomization.yaml  configMapGenerator com ingest.js, rides.js e lib/*
+  lib/config.js        reads __ENV with defaults
+  lib/geo.js           Rio bbox, hotspots, random point
+  lib/auth.js          POST /v1/dev/token and token cache
+  lib/items.js         LocationItem generation
+  k8s/job.yaml         k6 Job (grafana/k6 image) mounting the scripts via ConfigMap
+  k8s/kustomization.yaml  configMapGenerator with ingest.js, rides.js and lib/*
 ```
 
-(Opcional e mínimo: alvos `load-ingest` e `load-rides` no `Makefile` da raiz.)
+(Optional and minimal: `load-ingest` and `load-rides` targets in the root `Makefile`.)
 
-## Especificação
+## Specification
 
-### 1. Configuração comum (`lib/config.js`)
+### 1. Common configuration (`lib/config.js`)
 
-| `__ENV` | Default | Uso |
+| `__ENV` | Default | Usage |
 |---|---|---|
 | `INGEST_URL` | `http://localhost:18081` | Ingest |
 | `RIDEAPI_URL` | `http://localhost:18082` | Ride API |
 | `PROFILE` | `smoke` | `smoke` / `load` / `stress` |
-| `BATCH` | `500` | itens por lote (≤ `INGEST_MAX_BATCH`) |
-| `ENTITY_BASE` | `100000` | primeiro id sintético |
-| `ENTITIES` | `20000` | quantidade de entidades sintéticas |
-| `SIM_DRIVERS` | `500` | ids reais dos carros (para aceite) |
-| `SIM_PASSENGERS` | `200` | ids reais dos passageiros |
-| `RIDE_FLOW` | `cancel` | `cancel` (cancela após `ASSIGNED`) ou `full` (deixa completar) |
-| `TIME_WARP` | `1` | mesmo valor do cluster; usado em `sim_ts_ms` e nos thresholds |
-| `SIM_EPOCH_MS` | `1767225600000` | época do relógio simulado (`config.md`, CHANGES.md C23) |
+| `BATCH` | `500` | items per batch (≤ `INGEST_MAX_BATCH`) |
+| `ENTITY_BASE` | `100000` | first synthetic id |
+| `ENTITIES` | `20000` | number of synthetic entities |
+| `SIM_DRIVERS` | `500` | real car ids (for acceptance) |
+| `SIM_PASSENGERS` | `200` | real passenger ids |
+| `RIDE_FLOW` | `cancel` | `cancel` (cancels after `ASSIGNED`) or `full` (lets it complete) |
+| `TIME_WARP` | `1` | same value as the cluster; used in `sim_ts_ms` and in the thresholds |
+| `SIM_EPOCH_MS` | `1767225600000` | epoch of the simulated clock (`config.md`, CHANGES.md C23) |
 
 ### 2. `ingest.js`
 
-- **Entidades sintéticas**: `driver:<ENTITY_BASE + i>` e `passenger:<ENTITY_BASE + i>`. Ids acima do seed (2000/1000) não existem em `drivers`, então o `FindCandidates` os descarta pelo filtro de status no Postgres e o simulador não é afetado. Nunca usar ids 1..2000.
-- Cada VU é dono de uma faixa disjunta de entidades (`ENTITIES / VUs`), o que mantém `seq` crescente por entidade sem coordenação: `seq = Date.now() * 1000 + contador local` (sempre crescente para a mesma entidade dentro do VU).
-- Item (`events.md`): `entity_id`, `kind`, `seq`, `lat`/`lng` dentro da bbox (perto de um hotspot, com pequeno deslocamento a cada envio para simular movimento), `speed_kmh` 0–60, `heading` 0–360, `sim_ts_ms = SIM_EPOCH_MS + (Date.now() − SIM_EPOCH_MS) × TIME_WARP` (fórmula do contrato, C23), `sent_at_ms = Date.now()`; **sem** `ride_id`/`phase` (não queremos acionar o caminho de corrida do Processor).
-- Requisição: `POST {INGEST_URL}/v1/locations` com `{"items":[...BATCH]}`; checks: status 200, `accepted == BATCH`, `rejected.length == 0`. Tag `name: ingest_batch`.
-- Cenário `constant-arrival-rate` (lotes/s):
+- **Synthetic entities**: `driver:<ENTITY_BASE + i>` and `passenger:<ENTITY_BASE + i>`. Ids above the seed (2000/1000) do not exist in `drivers`, so `FindCandidates` discards them by the status filter in Postgres and the simulator is not affected. Never use ids 1..2000.
+- Each VU owns a disjoint range of entities (`ENTITIES / VUs`), which keeps `seq` increasing per entity without coordination: `seq = Date.now() * 1000 + contador local` (always increasing for the same entity within the VU).
+- Item (`events.md`): `entity_id`, `kind`, `seq`, `lat`/`lng` inside the bbox (near a hotspot, with a small offset on each send to simulate movement), `speed_kmh` 0–60, `heading` 0–360, `sim_ts_ms = SIM_EPOCH_MS + (Date.now() − SIM_EPOCH_MS) × TIME_WARP` (contract formula, C23), `sent_at_ms = Date.now()`; **without** `ride_id`/`phase` (we do not want to trigger the Processor's ride path).
+- Request: `POST {INGEST_URL}/v1/locations` with `{"items":[...BATCH]}`; checks: status 200, `accepted == BATCH`, `rejected.length == 0`. Tag `name: ingest_batch`.
+- `constant-arrival-rate` scenario (batches/s):
 
-| Perfil | Lotes/s | Itens/s | Duração | VUs pré-alocados |
+| Profile | Batches/s | Items/s | Duration | Pre-allocated VUs |
 |---|---|---|---|---|
 | `smoke` | 2 | 1 000 | 1 min | 5 |
 | `load` | 20 | 10 000 | 10 min | 50 |
-| `stress` | `ramping-arrival-rate` 10 → 100 em 10 min | até 50 000 | 12 min | 200 |
+| `stress` | `ramping-arrival-rate` 10 → 100 over 10 min | up to 50 000 | 12 min | 200 |
 
-- Métricas customizadas: `items_accepted` (Counter), `items_rejected` (Counter), `batch_503` (Counter — `kafka_unavailable`), `batch_413` (Counter — `batch_too_large`/`body_too_large`, não deve ocorrer com `BATCH ≤ INGEST_MAX_BATCH`).
+- Custom metrics: `items_accepted` (Counter), `items_rejected` (Counter), `batch_503` (Counter — `kafka_unavailable`), `batch_413` (Counter — `batch_too_large`/`body_too_large`, should not occur with `BATCH ≤ INGEST_MAX_BATCH`).
 - Thresholds (`load`):
   - `http_req_failed{name:ingest_batch} < 0.01`
   - `http_req_duration{name:ingest_batch}`: `p(95) < 300`, `p(99) < 800` (ms)
   - `items_rejected` count `< 1`
   - `checks > 0.99`
-- `stress` não tem thresholds de latência (objetivo é achar o joelho); registrar o lote/s em que p95 passa de 1 s.
+- `stress` has no latency thresholds (the goal is to find the knee); record the batch/s at which p95 exceeds 1 s.
 
 ### 3. `rides.js`
 
-Dois cenários simultâneos:
+Two simultaneous scenarios:
 
-- **`requesters`** (`ramping-arrival-rate`): cada iteração
-  1. escolhe `passenger_id` aleatório em 1..`SIM_PASSENGERS` (podem repetir; pedidos do mesmo passageiro são permitidos pela API) e `pickup` aleatório perto de um hotspot (raio 1,5 km), `dest` a 1–4 km;
-  2. `POST /v1/rides` com token `ops` e `Idempotency-Key = uuidv4()` (`k6/crypto` ou `https://jslib.k6.io/k6-utils/1.4.0/index.js`); check `201`. VUs do k6 não compartilham memória, então o `requester` não passa o `ride_id` adiante: o `acceptor` descobre as corridas pelo snapshot e mede os tempos a partir do `created_at` da `RideView`.
+- **`requesters`** (`ramping-arrival-rate`): each iteration
+  1. chooses a random `passenger_id` in 1..`SIM_PASSENGERS` (they may repeat; requests from the same passenger are allowed by the API) and a random `pickup` near a hotspot (radius 1,5 km), `dest` 1–4 km away;
+  2. `POST /v1/rides` with `ops` token and `Idempotency-Key = uuidv4()` (`k6/crypto` or `https://jslib.k6.io/k6-utils/1.4.0/index.js`); check `201`. k6 VUs do not share memory, so the `requester` does not pass the `ride_id` along: the `acceptor` discovers rides from the snapshot and measures times from the `created_at` of the `RideView`.
   3. Tag `name: create_ride`.
-- **`acceptor`** (1 VU, `constant-vus`, loop a cada 250 ms):
-  1. `GET /v1/rides?status=active` com token `ops`;
-  2. para cada `OfferView` pendente (`id = <ride_id>:<seq>`, C01) cujo `id` ainda não foi respondido por este VU: obter token do `driver_id` (cache por `driver_id`, `POST /v1/dev/token {"role":"driver","id":N}`), `POST /v1/offers/{encodeURIComponent(id)}/accept`; check `200` **ou** `409 offer_not_current` / `offer_lost` (contados separadamente); tag `name: accept`;
-  3. `RIDE_FLOW=cancel`: para corridas `ASSIGNED`, `POST /v1/rides/{id}/cancel {"reason":"k6"}` (libera o motorista para o próximo pedido; mede throughput de matching sem esgotar a frota). `RIDE_FLOW=full`: corridas `ARRIVED` recebem `POST /start`, e o resto o simulador completa.
-  4. Métricas: `time_to_offer` (Trend: primeira vez que a oferta aparece − `created_at`; a corrida fica `REQUESTED` até a primeira oferta e então vira `MATCHING`, C10), `time_to_assigned` (Trend: `ASSIGNED` visto − `created_at`), `rides_no_driver` (Counter: `NO_DRIVER` não aparece no snapshot de ativas, então contar corridas que somem do snapshot sem terem sido vistas `ASSIGNED` e confirmar com `GET /v1/rides/{id}`), `accept_conflicts` (Counter por código: `offer_not_current`, `offer_lost`), `dependency_unavailable` (Counter de `503 dependency_unavailable` em qualquer rota, C19).
+- **`acceptor`** (1 VU, `constant-vus`, loop every 250 ms):
+  1. `GET /v1/rides?status=active` with `ops` token;
+  2. for each pending `OfferView` (`id = <ride_id>:<seq>`, C01) whose `id` has not yet been answered by this VU: get the `driver_id` token (cache by `driver_id`, `POST /v1/dev/token {"role":"driver","id":N}`), `POST /v1/offers/{encodeURIComponent(id)}/accept`; check `200` **or** `409 offer_not_current` / `offer_lost` (counted separately); tag `name: accept`;
+  3. `RIDE_FLOW=cancel`: for `ASSIGNED` rides, `POST /v1/rides/{id}/cancel {"reason":"k6"}` (frees the driver for the next request; measures matching throughput without exhausting the fleet). `RIDE_FLOW=full`: `ARRIVED` rides receive `POST /start`, and the simulator completes the rest.
+  4. Metrics: `time_to_offer` (Trend: first time the offer appears − `created_at`; the ride stays `REQUESTED` until the first offer and then becomes `MATCHING`, C10), `time_to_assigned` (Trend: `ASSIGNED` seen − `created_at`), `rides_no_driver` (Counter: `NO_DRIVER` does not appear in the active snapshot, so count rides that disappear from the snapshot without having been seen as `ASSIGNED` and confirm with `GET /v1/rides/{id}`), `accept_conflicts` (Counter by code: `offer_not_current`, `offer_lost`), `dependency_unavailable` (Counter of `503 dependency_unavailable` on any route, C19).
 
-Perfis:
+Profiles:
 
-| Perfil | Pedidos/s | Duração | Frota (`active_drivers`) |
+| Profile | Requests/s | Duration | Fleet (`active_drivers`) |
 |---|---|---|---|
 | `smoke` | 0,2 | 2 min | 500 |
 | `load` | 1 → 3 | 10 min | 500 |
@@ -116,27 +115,27 @@ Perfis:
 Thresholds (`load`):
 
 - `http_req_duration{name:create_ride}`: `p(95) < 500`
-- `http_req_duration{name:accept}`: `p(95) < 1500` (o Update espera o `ConfirmRide`)
+- `http_req_duration{name:accept}`: `p(95) < 1500` (the Update waits for the `ConfirmRide`)
 - `http_req_failed{name:create_ride} < 0.01`
-- `time_to_assigned`: `p(95) < 5000` com `TIME_WARP=1` (escala com o timeout da oferta, o intervalo do acceptor e o `RoundBackoff` de 3 s / `TIME_WARP` quando uma rodada não tem candidatos, C09)
+- `time_to_assigned`: `p(95) < 5000` with `TIME_WARP=1` (scales with the offer timeout, the acceptor interval and the `RoundBackoff` of 3 s / `TIME_WARP` when a round has no candidates, C09)
 - `checks > 0.98`
 
-`setup()`: obtém o token `ops` (`POST /v1/dev/token` → 404 = `DEV_MODE` desligado: abortar), confere `GET /v1/rides?status=active` (aborta em `401 unauthorized`/`403 forbidden`).
-`teardown()`: cancela corridas ainda ativas criadas pelo teste (identificadas por `passenger_id`/janela de tempo; aceitável cancelar todas as ativas se o ambiente for só de teste — documentar no topo do script).
+`setup()`: obtains the `ops` token (`POST /v1/dev/token` → 404 = `DEV_MODE` off: abort), checks `GET /v1/rides?status=active` (aborts on `401 unauthorized`/`403 forbidden`).
+`teardown()`: cancels rides still active created by the test (identified by `passenger_id`/time window; acceptable to cancel all active ones if the environment is test-only — document at the top of the script).
 
-### 4. Execução
+### 4. Execution
 
-Local (port-forwards do Tilt):
+Local (Tilt port-forwards):
 
 ```bash
 k6 run -e PROFILE=smoke loadtest/ingest.js
 k6 run -e PROFILE=load  loadtest/ingest.js
 k6 run -e PROFILE=load  loadtest/rides.js
-# sem k6 instalado
+# without k6 installed
 docker run --rm -i -v "$PWD/loadtest:/scripts" grafana/k6 run -e INGEST_URL=http://host.docker.internal:18081 /scripts/ingest.js
 ```
 
-No cluster (recomendado para `load`/`stress`; evita o gargalo do `kubectl port-forward`):
+In the cluster (recommended for `load`/`stress`; avoids the `kubectl port-forward` bottleneck):
 
 ```bash
 kubectl -n rm apply -k loadtest/k8s
@@ -144,52 +143,52 @@ kubectl -n rm logs -f job/k6
 kubectl -n rm delete -k loadtest/k8s
 ```
 
-O Job usa `INGEST_URL=http://ingest.rm.svc:8080`, `RIDEAPI_URL=http://rideapi.rm.svc:8080`, `PROFILE` e o script por variável (`SCRIPT=ingest.js`), com `resources.limits.cpu: 2`.
+The Job uses `INGEST_URL=http://ingest.rm.svc:8080`, `RIDEAPI_URL=http://rideapi.rm.svc:8080`, `PROFILE` and the script via a variable (`SCRIPT=ingest.js`), with `resources.limits.cpu: 2`.
 
-Opcional: enviar métricas do k6 ao Prometheus com `-o experimental-prometheus-rw` e `K6_PROMETHEUS_RW_SERVER_URL` (exige remote-write receiver habilitado pela I07).
+Optional: send k6 metrics to Prometheus with `-o experimental-prometheus-rw` and `K6_PROMETHEUS_RW_SERVER_URL` (requires the remote-write receiver enabled by I07).
 
-### 5. Metas de referência (notebook, 8 núcleos / 16–32 GB, kind)
+### 5. Reference targets (laptop, 8 cores / 16–32 GB, kind)
 
-| Caminho | Meta | Observar |
+| Path | Target | Watch |
 |---|---|---|
-| Ingest via port-forward | ≥ 5 000 itens/s com p95 < 300 ms | o port-forward costuma limitar antes do Ingest |
-| Ingest no cluster | ≥ 10 000 itens/s sustentados (perfil `load`); joelho entre 20 000 e 50 000 | HPA do Ingest subindo por CPU; lag do grupo `processor` subindo e KEDA escalando o Processor (`lagThreshold 1000`) até 12; lag volta a ~0 em < 1 min após a carga |
-| Pedidos de corrida | 3 pedidos/s sustentados com 500 carros, `time_to_assigned` p95 < 5 s | KEDA do worker pelo backlog da task queue (alvo 20, máx. 6, `config.md`); `rm_worker_lock_denied_total`, `rm_worker_reserve_total{result}` e `rm_worker_fence_lost_total`; `rm_relay_pending_rows` perto de 0 |
+| Ingest via port-forward | ≥ 5 000 items/s with p95 < 300 ms | the port-forward is usually the bottleneck before Ingest |
+| Ingest in the cluster | ≥ 10 000 items/s sustained (`load` profile); knee between 20 000 and 50 000 | Ingest HPA scaling up due to CPU; `processor` group lag rising and KEDA scaling the Processor (`lagThreshold 1000`) up to 12; lag returns to ~0 in < 1 min after the load |
+| Ride requests | 3 requests/s sustained with 500 cars, `time_to_assigned` p95 < 5 s | worker KEDA on task queue backlog (target 20, max. 6, `config.md`); `rm_worker_lock_denied_total`, `rm_worker_reserve_total{result}` and `rm_worker_fence_lost_total`; `rm_relay_pending_rows` near 0 |
 
-Os números reais vão em "Notas do implementador" (máquina, perfil, resultado, gargalo observado).
+The actual numbers go in "Implementer notes" (machine, profile, result, observed bottleneck).
 
-## Métricas e logs
+## Metrics and logs
 
-Métricas k6 customizadas: `items_accepted`, `items_rejected`, `batch_503`, `batch_413`, `time_to_offer`, `time_to_assigned`, `rides_no_driver`, `accept_conflicts{code}`, `dependency_unavailable`. Resumo final com `handleSummary` gravando `loadtest/out/<script>-<perfil>.json` (pasta ignorada pelo git).
+Custom k6 metrics: `items_accepted`, `items_rejected`, `batch_503`, `batch_413`, `time_to_offer`, `time_to_assigned`, `rides_no_driver`, `accept_conflicts{code}`, `dependency_unavailable`. Final summary with `handleSummary` writing `loadtest/out/<script>-<perfil>.json` (folder ignored by git).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `ingest.js` com perfis `smoke`/`load`/`stress`, entidades sintéticas fora da faixa do seed, `seq` crescente por entidade, checks e thresholds da §2.
-- [ ] `rides.js` com `requesters` + `acceptor`, aceite com token do motorista da oferta, `RIDE_FLOW` `cancel`/`full`, métricas e thresholds da §3.
-- [ ] `setup`/`teardown` deixam o ambiente sem corridas ativas criadas pelo teste.
-- [ ] `loadtest/k8s` aplica um Job funcional no namespace `rm`.
-- [ ] `smoke` dos dois scripts passa contra o cluster (registrar saída resumida nas notas).
-- [ ] `load` do ingest executado no cluster com o resultado e as observações de HPA/KEDA anotados.
-- [ ] Durante `ingest.js`, nenhum carro sintético aparece como candidato (verificar: nenhuma `DriverOffered` com `driver_id >= ENTITY_BASE`).
+- [ ] `ingest.js` with `smoke`/`load`/`stress` profiles, synthetic entities outside the seed range, `seq` increasing per entity, checks and thresholds from §2.
+- [ ] `rides.js` with `requesters` + `acceptor`, acceptance with the offer's driver token, `RIDE_FLOW` `cancel`/`full`, metrics and thresholds from §3.
+- [ ] `setup`/`teardown` leave the environment with no active rides created by the test.
+- [ ] `loadtest/k8s` applies a working Job in the `rm` namespace.
+- [ ] `smoke` of both scripts passes against the cluster (record summarized output in the notes).
+- [ ] `load` of the ingest run on the cluster with the result and HPA/KEDA observations noted.
+- [ ] During `ingest.js`, no synthetic car appears as a candidate (verify: no `DriverOffered` with `driver_id >= ENTITY_BASE`).
 
-## Como testar
+## How to test
 
 ```bash
 k6 run -e PROFILE=smoke loadtest/ingest.js
 k6 run -e PROFILE=smoke loadtest/rides.js
-k6 inspect loadtest/ingest.js     # valida sintaxe/opções
+k6 inspect loadtest/ingest.js     # validates syntax/options
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Ids reais nos itens sintéticos**: mover `driver:42` no GEO pelo k6 bagunça o matching e a geofence das corridas reais. Use ids ≥ `ENTITY_BASE`.
-- **`seq` compartilhado entre VUs**: duas VUs enviando a mesma entidade quebram a ordem; faixas disjuntas por VU.
-- **Itens fora da bbox**: o Ingest rejeita (`outside_area`); o threshold de rejeitados pega.
-- **Port-forward como gargalo**: números baixos no notebook podem ser do `kubectl port-forward`, não do serviço. Compare com o Job no cluster.
-- **Acceptor lento**: com 1 VU e muitos pedidos, ofertas expiram antes do aceite e o teste mede o acceptor. Acompanhe `accept_conflicts{code="offer_not_current"}`; se crescer, aumente a frequência ou use 2 VUs com partição por `driver_id % 2`.
-- **Frota esgotada**: no `RIDE_FLOW=full` os carros ficam ocupados por minutos; com 3 pedidos/s a frota de 500 acaba. Use `cancel` para medir matching.
-- **`TIME_WARP`**: com `TIME_WARP=10` a oferta dura 1 s; o acceptor a 250 ms ainda pega a maioria, mas ajuste thresholds. Passe o mesmo `TIME_WARP` do cluster ao k6 para `sim_ts_ms` seguir a fórmula do contrato.
-- **Pausa de debug ativa** (W03/Q01): congela todas as reservas do cluster por até 60 s (C05); não rode carga junto.
+- **Real IDs in synthetic items**: moving `driver:42` in GEO with k6 messes up matching and the geofence of real rides. Use IDs ≥ `ENTITY_BASE`.
+- **`seq` shared between VUs**: two VUs sending the same entity break the order; use disjoint ranges per VU.
+- **Items outside the bbox**: Ingest rejects them (`outside_area`); the rejected-items threshold catches it.
+- **Port-forward as a bottleneck**: low numbers on the laptop may come from `kubectl port-forward`, not from the service. Compare with the Job on the cluster.
+- **Slow acceptor**: with 1 VU and many requests, offers expire before acceptance and the test measures the acceptor. Monitor `accept_conflicts{code="offer_not_current"}`; if it grows, increase the frequency or use 2 VUs with partitioning by `driver_id % 2`.
+- **Fleet exhausted**: in `RIDE_FLOW=full`, cars stay busy for minutes; with 3 requests/s the fleet of 500 runs out. Use `cancel` to measure matching.
+- **`TIME_WARP`**: with `TIME_WARP=10` the offer lasts 1 s; the acceptor at 250 ms still catches most, but adjust thresholds. Pass the same cluster `TIME_WARP` to k6 so `sim_ts_ms` follows the contract formula.
+- **Active debug pause** (W03/Q01): freezes all cluster reservations for up to 60 s (C05); do not run load alongside it.
 
-## Notas do implementador
+## Implementer notes
 

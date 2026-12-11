@@ -8,90 +8,90 @@ depends_on: [F02]
 contracts: [http-api.md, events.md, kafka.md, config.md]
 ---
 
-## Contexto
+## Context
 
-O painel (W01/W02) mostra carros andando e o ciclo das corridas ao vivo por um WebSocket em `GET /ws`. O Gateway é esse servidor: cada pod consome **todo** o tópico `locations` e **todo** o `ride-events` com um consumer group próprio (`gateway-<POD_NAME>`, ADR-07), guarda em memória a última posição de cada entidade e, a cada `GATEWAY_PUSH_MS`, manda a cada cliente só as entidades do seu viewport que mudaram. Eventos de corrida vão para todos os clientes, sem filtro, deduplicados por `event_id`.
+The dashboard (W01/W02) shows moving cars and the live ride cycle over a WebSocket at `GET /ws`. The Gateway is that server: each pod consumes **all** of the `locations` topic and **all** of `ride-events` with its own consumer group (`gateway-<POD_NAME>`, ADR-07), keeps in memory the last position of each entity and, every `GATEWAY_PUSH_MS`, sends each client only the entities in its viewport that changed. Ride events go to all clients, without filtering, deduplicated by `event_id`.
 
-O Gateway roda como **StatefulSet** com 2 réplicas fixas (`gateway-0`, `gateway-1`), para que o group `gateway-<POD_NAME>` seja o mesmo depois de um restart e não se acumulem groups órfãos (`config.md`, `kafka.md`, `CHANGES.md` C20); um operador. Perder posições é aceitável (a próxima chega em 2 s); perder eventos de corrida não é desejável, mas o painel se recupera pelo snapshot ao reconectar (`http-api.md`, ordem de reconexão).
+The Gateway runs as a **StatefulSet** with 2 fixed replicas (`gateway-0`, `gateway-1`), so that the group `gateway-<POD_NAME>` is the same after a restart and orphan groups do not accumulate (`config.md`, `kafka.md`, `CHANGES.md` C20); an operator. Losing positions is acceptable (the next one arrives in 2 s); losing ride events is not desirable, but the dashboard recovers from the snapshot on reconnect (`http-api.md`, reconnection order).
 
-## Objetivo
+## Objective
 
-Binário `gateway` com `GET /ws` implementando o protocolo de `http-api.md` (`hello`, `viewport`, `positions`, `ride_event`, `ping`/`pong`), consumo Kafka por pod começando em `latest`, filtro de viewport, envio periódico incremental com `removed` para entidades paradas (C21), checagem de origem por `GATEWAY_ALLOWED_ORIGINS` (C20), broadcast deduplicado de eventos e tratamento de cliente lento.
+`gateway` binary with `GET /ws` implementing the protocol from `http-api.md` (`hello`, `viewport`, `positions`, `ride_event`, `ping`/`pong`), per-pod Kafka consumption starting at `latest`, viewport filtering, periodic incremental sending with `removed` for stale entities (C21), origin checking via `GATEWAY_ALLOWED_ORIGINS` (C20), deduplicated event broadcast and slow-client handling.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
 - `cmd/gateway/main.go`.
-- `internal/gateway`: consumidor, estado de posições, dedup de eventos, hub de clientes, protocolo, cliente lento, métricas.
-- DLQ de `ride-events` para mensagens que não decodificam (`kafka.md`).
-- Testes de unidade e integração (Redpanda + cliente WebSocket real).
+- `internal/gateway`: consumer, position state, event dedup, client hub, protocol, slow client, metrics.
+- DLQ for `ride-events` for messages that do not decode (`kafka.md`).
+- Unit and integration tests (Redpanda + real WebSocket client).
 
-**Fora**
+**Out of scope**
 
-- Painel (W01).
-- Autenticação (sem auth em dev).
-- Pub/sub entre pods (ADR-07: cada pod lê tudo).
-- Deploy: StatefulSet, `POD_NAME` via Downward API e env no chart (I06).
+- Dashboard (W01).
+- Authentication (no auth in dev).
+- Pub/sub between pods (ADR-07: each pod reads everything).
+- Deployment: StatefulSet, `POD_NAME` via Downward API and env in the chart (I06).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/modify:
 
 - `cmd/gateway/main.go`
 - `internal/gateway/**`
-- Acréscimos mínimos em `go.mod`/`go.sum`.
+- Minimal additions to `go.mod`/`go.sum`.
 
-Layout sugerido:
+Suggested layout:
 
 ```
 internal/gateway/
-  protocol.go       // tipos das mensagens (cliente->servidor e servidor->cliente)
-  positions.go      // Store: última posição por entidade, conjunto "sujo", expiração
-  viewport.go       // BBox, Contains, parse/validação
-  dedup.go          // embrulho fino de kafkax.Deduper (F02): LRU de event_id + última version por ride_id
-  consumer.go       // cliente franz-go: locations + ride-events, DLQ
-  hub.go            // registro de clientes, broadcast de ride_event, ticker de positions
-  client.go         // conexão: read loop, write loop, filas, cliente lento
-  server.go         // handler /ws (Accept, origin)
+  protocol.go       // message types (client->server and server->client)
+  positions.go      // Store: last position per entity, "dirty" set, expiration
+  viewport.go       // BBox, Contains, parse/validation
+  dedup.go          // thin wrapper around kafkax.Deduper (F02): LRU of event_id + last version per ride_id
+  consumer.go       // franz-go client: locations + ride-events, DLQ
+  hub.go            // client registry, ride_event broadcast, positions ticker
+  client.go         // connection: read loop, write loop, queues, slow client
+  server.go         // /ws handler (Accept, origin)
   metrics.go
   *_test.go
   gateway_integration_test.go   // //go:build integration
 ```
 
-## Especificação
+## Specification
 
-### Configuração
+### Configuration
 
-Comuns: `SERVICE_NAME` (`gateway`), `HTTP_ADDR` (`:8080`), `ADMIN_ADDR`, `LOG_LEVEL`, `KAFKA_BROKERS`, `DEV_MODE`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `POD_NAME` (comum a todos os pods, Downward API; `config.Common.PodName`, com fallback `os.Hostname()` da F01).
-Específicas (`config.md`):
+Common: `SERVICE_NAME` (`gateway`), `HTTP_ADDR` (`:8080`), `ADMIN_ADDR`, `LOG_LEVEL`, `KAFKA_BROKERS`, `DEV_MODE`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `POD_NAME` (common to all pods, Downward API; `config.Common.PodName`, with fallback to `os.Hostname()` from F01).
+Specific (`config.md`):
 
-| Variável | Default | Uso |
+| Variable | Default | Usage |
 |---|---|---|
-| `GATEWAY_PUSH_MS` | `1000` | intervalo de envio de posições |
-| `GATEWAY_ALLOWED_ORIGINS` | `*` com `DEV_MODE=true`, senão vazio | origens aceitas no WebSocket, separadas por vírgula (C20) |
-| `GATEWAY_STALE_S` | `30` | entidade sem posição há mais que isso vira `removed` (C21) |
+| `GATEWAY_PUSH_MS` | `1000` | position send interval |
+| `GATEWAY_ALLOWED_ORIGINS` | `*` with `DEV_MODE=true`, otherwise empty | origins accepted on the WebSocket, comma-separated (C20) |
+| `GATEWAY_STALE_S` | `30` | entity without a position for longer than this becomes `removed` (C21) |
 
-Constantes internas:
+Internal constants:
 
-| Constante | Valor | Uso |
+| Constant | Value | Usage |
 |---|---|---|
-| group | `"gateway-" + POD_NAME` | consumer group por pod |
-| `dedupSize` | `10000` | LRU de `event_id` (`kafka.md`; `kafkax.NewDeduper(10000)`) |
-| `rideVersionSize` | `10000` | LRU de última `version` por `ride_id` |
-| `rideQueueCap` | `256` | fila de `ride_event` por cliente |
-| `writeTimeout` | `5s` | escrita de uma mensagem no socket |
-| `readLimit` | `8 KiB` | tamanho máximo de mensagem do cliente |
-| `keepalive` | `30s` | ping de protocolo WebSocket (`conn.Ping`) |
+| group | `"gateway-" + POD_NAME` | consumer group per pod |
+| `dedupSize` | `10000` | LRU of `event_id` (`kafka.md`; `kafkax.NewDeduper(10000)`) |
+| `rideVersionSize` | `10000` | LRU of last `version` per `ride_id` |
+| `rideQueueCap` | `256` | `ride_event` queue per client |
+| `writeTimeout` | `5s` | writing one message to the socket |
+| `readLimit` | `8 KiB` | maximum client message size |
+| `keepalive` | `30s` | WebSocket protocol ping (`conn.Ping`) |
 
-### Consumo Kafka (`consumer.go`)
+### Kafka Consumption (`consumer.go`)
 
 ```go
 kgo.SeedBrokers(...),
 kgo.ConsumerGroup("gateway-" + podName),
 kgo.ConsumeTopics("locations", "ride-events"),
 kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()),   // latest
-// autocommit (padrão do franz-go): perder posições é aceitável (kafka.md)
+// autocommit (franz-go default): losing positions is acceptable (kafka.md)
 ```
 
 Loop:
@@ -104,10 +104,10 @@ for:
     switch rec.Topic:
       "locations":
          it, err = json.Unmarshal(LocationItem)
-         if err: rm_gateway_bad_messages_total{topic="locations"}++; continue   # só loga, sem DLQ
+         if err: rm_gateway_bad_messages_total{topic="locations"}++; continue   # only logs, no DLQ
          store.Upsert(it, now)
       "ride-events":
-         env, err = json.Unmarshal(Envelope)   # guarde também os bytes brutos do envelope
+         env, err = json.Unmarshal(Envelope)   # also keep the raw envelope bytes
          if err: dlq(rec, err); continue
          if dedup.Seen(env.EventID) : rm_gateway_ride_events_total{result="duplicate"}++; continue
          if env.Version <= versions.Last(env.RideID): rm_gateway_ride_events_total{result="stale"}++; continue
@@ -116,99 +116,99 @@ for:
          rm_gateway_ride_events_total{result="forwarded"}++
 ```
 
-- Dedup por `event_id` + `version ≤ última vista` são exigidos para todo consumidor de `ride-events` (`kafka.md`); use o `kafkax.Deduper` da F02 (separando `duplicate` de `stale` na métrica, se o `Deduper` expuser o motivo; senão conte ambos como `duplicate`). Use o header `event_id` se o corpo não decodificar o campo, mas prefira o do envelope.
-- DLQ: produza em `ride-events.dlq` com a mesma chave e valor, headers originais + `error` (mensagem do erro). Produce assíncrono com log em falha (não bloqueie o consumo). Cada pod manda a sua cópia; isso é aceitável.
-- Uma goroutine única de consumo; `Store` e `dedup` são acessados por ela e pelo ticker, então protegidos por mutex.
+- Dedup by `event_id` + `version ≤ last seen` is required for every `ride-events` consumer (`kafka.md`); use the `kafkax.Deduper` from F02 (separating `duplicate` from `stale` in the metric, if `Deduper` exposes the reason; otherwise count both as `duplicate`). Use the `event_id` header if the body does not decode the field, but prefer the one from the envelope.
+- DLQ: produce to `ride-events.dlq` with the same key and value, original headers + `error` (error message). Produce asynchronously with logging on failure (do not block consumption). Each pod sends its own copy; this is acceptable.
+- A single consumption goroutine; `Store` and `dedup` are accessed by it and by the ticker, so they are protected by a mutex.
 
-### Estado de posições (`positions.go`)
+### Position State (`positions.go`)
 
 ```go
 type Position struct {
-    ID       string   // entity_id, ex.: "driver:42"
+    ID       string   // entity_id, e.g.: "driver:42"
     Lat, Lng float64
     Heading  float64
     SpeedKmh float64
-    RideID   string   // omitido no JSON se vazio
-    Phase    string   // omitido no JSON se vazio
+    RideID   string   // omitted from JSON if empty
+    Phase    string   // omitted from JSON if empty
     seq      int64
     seenAt   time.Time
-    version  uint64   // contador global de mudança (tick em que mudou)
+    version  uint64   // global change counter (tick in which it changed)
 }
 
 type Store struct {
     mu       sync.RWMutex
     byID     map[string]*Position
-    dirty    map[string]struct{}   // mudaram desde o último tick
+    dirty    map[string]struct{}   // changed since the last tick
 }
-func (s *Store) Upsert(it events.LocationItem, now time.Time)    // ignora se it.Seq <= seq atual (reentrega)
-func (s *Store) TakeDirty() map[string]Position                 // copia e zera o conjunto sujo
-func (s *Store) InBBox(b BBox) []Position                        // para envio completo
-func (s *Store) Expire(now time.Time) []Position                 // remove seenAt < now-GATEWAY_STALE_S e devolve as removidas (última posição)
+func (s *Store) Upsert(it events.LocationItem, now time.Time)    // ignores if it.Seq <= current seq (redelivery)
+func (s *Store) TakeDirty() map[string]Position                 // copies and clears the dirty set
+func (s *Store) InBBox(b BBox) []Position                        // for full send
+func (s *Store) Expire(now time.Time) []Position                 // removes seenAt < now-GATEWAY_STALE_S and returns the removed ones (last position)
 ```
 
 ### Viewport (`viewport.go`)
 
-`bbox: [minLng, minLat, maxLng, maxLat]` (ordem do contrato). Válido se tem 4 números finitos, `minLng < maxLng`, `minLat < maxLat`, longitudes em [-180,180] e latitudes em [-90,90]. Inválido → ignorar a mensagem, `rm_gateway_client_messages_total{t="viewport",result="invalid"}++`, log `debug`. `Contains(lat,lng)` com bordas inclusivas. Não trate antimeridiano.
+`bbox: [minLng, minLat, maxLng, maxLat]` (contract order). Valid if it has 4 finite numbers, `minLng < maxLng`, `minLat < maxLat`, longitudes in [-180,180] and latitudes in [-90,90]. Invalid → ignore the message, `rm_gateway_client_messages_total{t="viewport",result="invalid"}++`, `debug` log. `Contains(lat,lng)` with inclusive edges. Do not handle the antimeridian.
 
-### Protocolo (`protocol.go`)
+### Protocol (`protocol.go`)
 
-Cliente → servidor (campo `t`):
+Client → server (`t` field):
 
-| `t` | Campos | Efeito |
+| `t` | Fields | Effect |
 |---|---|---|
-| `viewport` | `bbox` | substitui o viewport do cliente e marca `needFull = true` |
-| `ping` | — | enfileira `{"t":"pong"}` |
-| outro | — | ignorado (`result="unknown"`) |
+| `viewport` | `bbox` | replaces the client's viewport and sets `needFull = true` |
+| `ping` | — | enqueues `{"t":"pong"}` |
+| other | — | ignored (`result="unknown"`) |
 
-Servidor → cliente:
+Server → client:
 
 ```json
 {"t":"hello","pod":"gateway-0","server_time_ms":1765400000000}
 {"t":"positions","ts_ms":1765400001000,"full":false,
  "items":[{"id":"driver:42","lat":-22.97,"lng":-43.18,"heading":174,"speed_kmh":38.5,"ride_id":"0b7c…","phase":"trip"}],
  "removed":["passenger:7"]}
-{"t":"ride_event","event":{ ...Envelope exatamente como veio do Kafka... }}
+{"t":"ride_event","event":{ ...Envelope exactly as it came from Kafka... }}
 {"t":"pong"}
 ```
 
-- `items[].id` e `removed[]` são o `entity_id` completo (`driver:42` / `passenger:7`) (C21).
-- `removed` lista as entidades sem posição há mais de `GATEWAY_STALE_S` (30 s); sempre presente, `[]` quando vazio. Use o tipo `api.PositionsMessage` da F02.
-- `ride_id`/`phase` com `omitempty`; nenhum campo sai `null` (C12).
-- `ride_event.event` é o envelope bruto (`json.RawMessage`); serialize a mensagem uma vez e reutilize os bytes para todos os clientes.
+- `items[].id` and `removed[]` are the full `entity_id` (`driver:42` / `passenger:7`) (C21).
+- `removed` lists entities without a position for more than `GATEWAY_STALE_S` (30 s); always present, `[]` when empty. Use the `api.PositionsMessage` type from F02.
+- `ride_id`/`phase` with `omitempty`; no field is output as `null` (C12).
+- `ride_event.event` is the raw envelope (`json.RawMessage`); serialize the message once and reuse the bytes for all clients.
 
-### Cliente e hub (`client.go`, `hub.go`)
+### Client and Hub (`client.go`, `hub.go`)
 
 ```go
 type Client struct {
     conn      *websocket.Conn
     mu        sync.Mutex
-    viewport  *BBox          // nil até o primeiro viewport: não recebe positions
+    viewport  *BBox          // nil until the first viewport: does not receive positions
     needFull  bool
-    rideQ     chan []byte    // cap rideQueueCap: ride_event, hello, pong
-    posSlot   chan []byte    // cap 1: no máximo UMA mensagem positions pendente
+    rideQ     chan []byte    // capacity rideQueueCap: ride_event, hello, pong
+    posSlot   chan []byte    // capacity 1: at most ONE pending positions message
     closeOnce sync.Once
 }
 ```
 
-Conexão (`server.go`):
+Connection (`server.go`):
 
 ```text
 ServeWS(w, r):
   opts = websocket.AcceptOptions{}
-  origins = GATEWAY_ALLOWED_ORIGINS (default "*" se DEV_MODE, senão "")   # C20
-  if origins == "*": opts.InsecureSkipVerify = true # qualquer origem
-  elif origins != "": opts.OriginPatterns = split(origins, ",")   # hosts aceitos, ex.: localhost:3000
-  # vazio: checagem padrão do coder/websocket (Origin == Host)
+  origins = GATEWAY_ALLOWED_ORIGINS (default "*" if DEV_MODE, otherwise "")   # C20
+  if origins == "*": opts.InsecureSkipVerify = true # any origin
+  elif origins != "": opts.OriginPatterns = split(origins, ",")   # accepted hosts, e.g.: localhost:3000
+  # empty: default coder/websocket check (Origin == Host)
   conn, err = websocket.Accept(w, r, &opts); if err: return
   conn.SetReadLimit(readLimit)
   c = newClient(conn); hub.Register(c); gauge rm_gateway_connections++
   c.rideQ <- hello{pod, server_time_ms: now}
-  go c.writeLoop(ctx); go c.keepalive(ctx)          # conn.Ping a cada 30 s; falhou -> close
-  c.readLoop(ctx)                                   # bloqueia até erro/fechamento
+  go c.writeLoop(ctx); go c.keepalive(ctx)          # conn.Ping every 30 s; failed -> close
+  c.readLoop(ctx)                                   # blocks until error/closure
   hub.Unregister(c); gauge--; conn.CloseNow()
 ```
 
-Write loop: prioriza eventos de corrida.
+Write loop: prioritizes ride events.
 
 ```text
 writeLoop:
@@ -217,108 +217,108 @@ writeLoop:
     msg = <-rideQ:            write(msg, writeTimeout)
     default:
        select msg = <-rideQ: write   |   msg = <-posSlot: write   |   ctx.Done()
-    erro de escrita -> conn.CloseNow(), return
-    timeout de escrita -> slow_client_closes{reason="write_timeout"}++; close(StatusPolicyViolation), return
+    write error -> conn.CloseNow(), return
+    write timeout -> slow_client_closes{reason="write_timeout"}++; close(StatusPolicyViolation), return
 ```
 
-Ticker de posições (no hub, a cada `GATEWAY_PUSH_MS`):
+Positions ticker (in the hub, every `GATEWAY_PUSH_MS`):
 
 ```text
 tick(now):
-  gone = store.Expire(now)                                              # sem posição há > GATEWAY_STALE_S
+  gone = store.Expire(now)                                              # no position for > GATEWAY_STALE_S
   dirty = store.TakeDirty()
   for c in clients:
      if c.viewport == nil: continue
-     if c.needFull: items = store.InBBox(*c.viewport); removed = []; full = true   # mesmo vazio: envia full com items=[]
+     if c.needFull: items = store.InBBox(*c.viewport); removed = []; full = true   # even if empty: sends full with items=[]
      else: items = [p in dirty if c.viewport.Contains(p)]
-           removed = [p.ID for p in gone if c.viewport.Contains(p)]     # última posição conhecida no viewport
+           removed = [p.ID for p in gone if c.viewport.Contains(p)]     # last known position in the viewport
            full = false
            if len(items) == 0 and len(removed) == 0: continue
      msg = marshal(positions{ts_ms: now, full, items, removed})
-     select c.posSlot <- msg:  c.needFull = false (se era full)
-     default:                                         # cliente ainda não drenou a anterior
+     select c.posSlot <- msg:  c.needFull = false (if it was full)
+     default:                                         # client has not drained the previous one yet
          rm_gateway_dropped_total{kind="positions"}++
-         c.needFull = true                            # próxima vez manda tudo do viewport para recuperar
-                                                      # (o full substitui o estado do painel, então removed perdidos não importam)
+         c.needFull = true                            # next time sends everything from the viewport to recover
+                                                      # (full replaces the dashboard state, so lost removed entries do not matter)
 ```
 
-Broadcast de evento de corrida:
+Ride event broadcast:
 
 ```text
 BroadcastRideEvent(raw):
-  msg = marshal({t:"ride_event", event: raw})  # uma vez
+  msg = marshal({t:"ride_event", event: raw})  # once
   for c in clients:
      select c.rideQ <- msg: ok
-     default:                                   # fila cheia de eventos: cliente lento demais
+     default:                                   # event queue full: client too slow
         rm_gateway_slow_client_closes_total++
-        c.close(websocket.StatusTryAgainLater, "slow client")   # 1013; o painel reconecta e refaz o snapshot
+        c.close(websocket.StatusTryAgainLater, "slow client")   # 1013; the dashboard reconnects and rebuilds the snapshot
 ```
 
-Regras do cliente lento:
+Slow client rules:
 
-1. Posições são descartáveis: nunca há mais de uma `positions` pendente por cliente; se a anterior não saiu, descarta-se a nova e o próximo envio é `full`.
-2. Eventos de corrida nunca são descartados silenciosamente: se a fila de `ride_event` (cap 256) encher, a conexão é fechada com 1013. O painel reabre o socket e aplica o snapshot (`http-api.md`).
-3. `write` com timeout de 5 s; estourou → fecha a conexão.
-4. `pong` e `hello` usam `rideQ` (ordem preservada com os eventos).
+1. Positions are disposable: there is never more than one `positions` pending per client; if the previous one did not go out, the new one is discarded and the next send is `full`.
+2. Ride events are never silently discarded: if the `ride_event` queue (cap 256) fills up, the connection is closed with 1013. The dashboard reopens the socket and applies the snapshot (`http-api.md`).
+3. `write` with a 5 s timeout; timed out → closes the connection.
+4. `pong` and `hello` use `rideQ` (order preserved with the events).
 
 ### `main.go`
 
 ```text
-cfg := config.Load()       # comuns (DEV_MODE, POD_NAME) + GATEWAY_PUSH_MS, GATEWAY_ALLOWED_ORIGINS, GATEWAY_STALE_S
+cfg := config.Load()       # common (DEV_MODE, POD_NAME) + GATEWAY_PUSH_MS, GATEWAY_ALLOWED_ORIGINS, GATEWAY_STALE_S
 log, otel
-cl := kafkax client (consumer group "gateway-"+pod, + producer para DLQ)
+cl := kafkax client (consumer group "gateway-"+pod, + producer for DLQ)
 hub := gateway.NewHub(store, pushEvery, metrics, log); go hub.Run(ctx)   # ticker
 go consumer.Run(ctx)
 mux.Handle("GET /ws", gateway.NewServer(hub, devMode, pod, ...))
-admin readyz: cliente Kafka com partições atribuídas / Ping ok
+admin readyz: Kafka client with assigned partitions / Ping ok
 <-SIGTERM:
   readyz -> 503
-  parar de aceitar (srv.Shutdown não fecha WebSockets hijacked!)
+  stop accepting (srv.Shutdown does not close hijacked WebSockets!)
   hub.CloseAll(websocket.StatusGoingAway, "shutdown")    # 1001
-  parar consumidor; cl.Close()   # autocommit final
+  stop consumer; cl.Close()   # final autocommit
   admin.Shutdown; otel shutdown   # total ≤ 20 s
 ```
 
-## Métricas e logs
+## Metrics and logs
 
 Label `service="gateway"`.
 
-| Métrica | Tipo | Labels | Significado |
+| Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `rm_gateway_connections` | gauge | — | WebSockets abertos |
-| `rm_gateway_connections_total` | counter | — | conexões aceitas |
-| `rm_gateway_messages_sent_total` | counter | `t` = `hello` \| `positions` \| `ride_event` \| `pong` | mensagens escritas |
-| `rm_gateway_client_messages_total` | counter | `t`, `result` = `ok` \| `invalid` \| `unknown` | mensagens recebidas |
-| `rm_gateway_dropped_total` | counter | `kind` = `positions` | envios descartados por cliente lento |
-| `rm_gateway_slow_client_closes_total` | counter | `reason` = `ride_queue_full` \| `write_timeout` | conexões fechadas por lentidão |
-| `rm_gateway_ride_events_total` | counter | `result` = `forwarded` \| `duplicate` \| `stale` \| `dlq` | eventos de `ride-events` |
-| `rm_gateway_location_records_total` | counter | — | posições consumidas |
-| `rm_gateway_bad_messages_total` | counter | `topic` | mensagens que não decodificam |
-| `rm_gateway_entities` | gauge | — | entidades no `Store` |
-| `rm_gateway_push_duration_seconds` | histogram | — | duração de um tick de envio |
-| `rm_gateway_push_items` | histogram | — | itens por mensagem `positions` |
+| `rm_gateway_connections` | gauge | — | Open WebSockets |
+| `rm_gateway_connections_total` | counter | — | accepted connections |
+| `rm_gateway_messages_sent_total` | counter | `t` = `hello` \| `positions` \| `ride_event` \| `pong` | messages written |
+| `rm_gateway_client_messages_total` | counter | `t`, `result` = `ok` \| `invalid` \| `unknown` | messages received |
+| `rm_gateway_dropped_total` | counter | `kind` = `positions` | sends dropped due to slow client |
+| `rm_gateway_slow_client_closes_total` | counter | `reason` = `ride_queue_full` \| `write_timeout` | connections closed due to slowness |
+| `rm_gateway_ride_events_total` | counter | `result` = `forwarded` \| `duplicate` \| `stale` \| `dlq` | events from `ride-events` |
+| `rm_gateway_location_records_total` | counter | — | positions consumed |
+| `rm_gateway_bad_messages_total` | counter | `topic` | messages that do not decode |
+| `rm_gateway_entities` | gauge | — | entities in the `Store` |
+| `rm_gateway_push_duration_seconds` | histogram | — | duration of one push tick |
+| `rm_gateway_push_items` | histogram | — | items per `positions` message |
 
-Logs: `info` em conexão/desconexão (`remote_addr`, motivo, duração); `warn` em fechamento por lentidão e envio para DLQ; `debug` para viewport inválido. Nada por posição.
+Logs: `info` on connection/disconnection (`remote_addr`, reason, duration); `warn` on closure due to slowness and sending to DLQ; `debug` for invalid viewport. Nothing per position.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `go build ./cmd/gateway` e lint passam; `go test ./internal/gateway/...` passa sem Docker.
-- [ ] Unidade `Store`: `Upsert` com `seq` menor ou igual não altera a posição nem marca sujo; `TakeDirty` zera o conjunto; `Expire` remove e devolve entidades sem posição há > `GATEWAY_STALE_S` (30 s).
-- [ ] Unidade ticker, `removed` (C21): entidade no viewport que para de mandar posição aparece em `removed` (com o `entity_id` completo) no primeiro tick depois de 30 s, uma única vez; entidade parada fora do viewport não aparece; `removed` é `[]` (nunca `null`) quando vazio e em envios `full`.
-- [ ] Unidade `viewport`: parse e validação (inválidos ignorados), `Contains` com bordas.
-- [ ] Unidade dedup: mesmo `event_id` 2× → 1 broadcast; `version` menor ou igual à última da corrida → descartado; LRU limita a 10 000.
-- [ ] Unidade ticker (com clock/tick manual, sem Kafka): cliente sem viewport não recebe `positions`; após `viewport`, o próximo envio tem `full=true` e todas as entidades dentro da bbox (e só elas); envios seguintes trazem só as que mudaram dentro da bbox; tick sem mudanças não envia nada.
-- [ ] Unidade cliente lento (conexão falsa que bloqueia a escrita): `positions` acumuladas → descartadas com `rm_gateway_dropped_total{kind="positions"}` e o próximo envio após desbloquear é `full=true`; fila de `ride_event` cheia → conexão fechada com status 1013 e `rm_gateway_slow_client_closes_total` incrementado; eventos nunca são descartados sem fechar.
-- [ ] Integração (`//go:build integration`, Redpanda; o teste cria `locations`, `ride-events` e `ride-events.dlq`; servidor via `httptest` + cliente `github.com/coder/websocket`): ao conectar chega `hello` com `pod` e `server_time_ms`; `ping` → `pong`.
-- [ ] Integração: com o gateway já consumindo (latest), produzir posições dentro e fora do viewport → o cliente recebe só as de dentro, com `id` = `entity_id`, em ≤ 2 × `GATEWAY_PUSH_MS` (use `GATEWAY_PUSH_MS=200` no teste).
-- [ ] Integração: um `ride-events` produzido chega como `ride_event` a **dois** clientes conectados, com o envelope idêntico ao produzido; o mesmo registro produzido duas vezes (mesmo `event_id`) chega uma vez.
-- [ ] Integração: mensagem inválida em `ride-events` vai para `ride-events.dlq` com header `error`; o consumo continua.
-- [ ] Integração (C20): com `DEV_MODE=false` e `GATEWAY_ALLOWED_ORIGINS` vazio, handshake com `Origin: http://evil.example` é recusado (403); com `GATEWAY_ALLOWED_ORIGINS=localhost:3000`, `Origin: http://localhost:3000` é aceito e `http://evil.example` recusado; com `DEV_MODE=true` sem a variável (default `*`), qualquer origem é aceita.
-- [ ] O consumer group usado é `gateway-<POD_NAME>` (verificar com `kadm.ListGroups` no teste) e começa em `latest` (mensagens anteriores ao start não chegam ao cliente); reiniciar com o mesmo `POD_NAME` reaproveita o group (nenhum group novo aparece).
-- [ ] SIGTERM fecha os WebSockets com 1001 e o processo sai em ≤ 20 s.
-- [ ] Métricas da tabela expostas em `/metrics`.
+- [ ] `go build ./cmd/gateway` and lint pass; `go test ./internal/gateway/...` passes without Docker.
+- [ ] Unit `Store`: `Upsert` with `seq` less than or equal does not change the position or mark dirty; `TakeDirty` clears the set; `Expire` removes and returns entities with no position for > `GATEWAY_STALE_S` (30 s).
+- [ ] Ticker unit, `removed` (C21): an entity in the viewport that stops sending positions appears in `removed` (with the full `entity_id`) on the first tick after 30 s, exactly once; a stopped entity outside the viewport does not appear; `removed` is `[]` (never `null`) when empty and in `full` sends.
+- [ ] `viewport` unit: parsing and validation (invalid ones ignored), `Contains` with boundaries.
+- [ ] Dedup unit: same `event_id` 2× → 1 broadcast; `version` less than or equal to the last one for the ride → discarded; LRU limits to 10 000.
+- [ ] Ticker unit (with manual clock/tick, without Kafka): a client without a viewport does not receive `positions`; after `viewport`, the next send has `full=true` and all entities inside the bbox (and only them); subsequent sends bring only those that changed inside the bbox; a tick with no changes sends nothing.
+- [ ] Slow client unit (fake connection that blocks writing): accumulated `positions` → dropped with `rm_gateway_dropped_total{kind="positions"}` and the next send after unblocking is `full=true`; `ride_event` queue full → connection closed with status 1013 and `rm_gateway_slow_client_closes_total` incremented; events are never discarded without closing.
+- [ ] Integration (`//go:build integration`, Redpanda; the test creates `locations`, `ride-events` and `ride-events.dlq`; server via `httptest` + `github.com/coder/websocket` client): on connecting, `hello` arrives with `pod` and `server_time_ms`; `ping` → `pong`.
+- [ ] Integration: with the gateway already consuming (latest), produce positions inside and outside the viewport → the client receives only those inside, with `id` = `entity_id`, within ≤ 2 × `GATEWAY_PUSH_MS` (use `GATEWAY_PUSH_MS=200` in the test).
+- [ ] Integration: a produced `ride-events` arrives as `ride_event` to **two** connected clients, with the envelope identical to the one produced; the same record produced twice (same `event_id`) arrives once.
+- [ ] Integration: an invalid message in `ride-events` goes to `ride-events.dlq` with an `error` header; consumption continues.
+- [ ] Integration (C20): with `DEV_MODE=false` and empty `GATEWAY_ALLOWED_ORIGINS`, a handshake with `Origin: http://evil.example` is refused (403); with `GATEWAY_ALLOWED_ORIGINS=localhost:3000`, `Origin: http://localhost:3000` is accepted and `http://evil.example` is refused; with `DEV_MODE=true` without the variable (default `*`), any origin is accepted.
+- [ ] The consumer group used is `gateway-<POD_NAME>` (verify with `kadm.ListGroups` in the test) and starts at `latest` (messages prior to start do not reach the client); restarting with the same `POD_NAME` reuses the group (no new group appears).
+- [ ] SIGTERM closes the WebSockets with 1001 and the process exits in ≤ 20 s.
+- [ ] Metrics from the table exposed at `/metrics`.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/gateway/...
@@ -333,20 +333,20 @@ websocat ws://localhost:8080/ws
 curl -s localhost:9090/metrics | grep rm_gateway_
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Ordem do bbox.** `[minLng, minLat, maxLng, maxLat]` — longitude primeiro, como no MapLibre. Trocar faz o filtro devolver vazio.
-- **Uma goroutine escrevendo por conexão.** `coder/websocket` não permite escritas concorrentes seguras na mesma mensagem; tudo passa pelo `writeLoop`.
-- **Bloquear o consumidor Kafka num cliente lento.** O broadcast nunca pode bloquear: use `select` com `default`.
-- **Serializar por cliente o mesmo evento.** Faça `json.Marshal` uma vez por evento/tick-cliente; com centenas de entidades isso importa.
-- **`srv.Shutdown` não fecha conexões hijacked.** Feche os WebSockets explicitamente pelo hub.
-- **`latest` + group por pod.** Em testes, espere o group ter partições atribuídas antes de produzir, senão as mensagens são puladas (é o comportamento correto, mas deixa o teste intermitente). Use um callback `OnPartitionsAssigned` ou poll de `kadm.DescribeGroups`.
-- **Mapa de versões crescendo sem limite.** Use LRU também para `ride_id → version`.
-- **`POD_NAME` aleatório.** Com Deployment (nome de pod com hash) cada restart criaria um group novo; por isso StatefulSet (C20). Em teste local, fixe `POD_NAME`.
-- **`removed` vs. expiração no painel.** O painel apaga marcadores pelo `removed`; não dependa de o cliente expirar por conta própria.
-- **`needFull` com viewport vazio.** Envie `full=true, items=[]` para o painel limpar marcadores fora da área.
-- **Leitura de `ping` de protocolo vs. JSON `ping`.** O `conn.Ping` (keepalive) é frame de controle; o `{"t":"ping"}` do contrato é mensagem de dados e responde `{"t":"pong"}`. São coisas diferentes; implemente as duas.
-- **`CloseRead`.** Não use `conn.CloseRead` (o cliente manda `viewport`/`ping`); o read loop próprio é que processa frames de controle e mantém o `Ping` funcionando.
+- **bbox order.** `[minLng, minLat, maxLng, maxLat]` — longitude first, as in MapLibre. Swapping them makes the filter return empty.
+- **One goroutine writing per connection.** `coder/websocket` does not allow safe concurrent writes on the same message; everything goes through `writeLoop`.
+- **Blocking the Kafka consumer on a slow client.** Broadcast must never block: use `select` with `default`.
+- **Serializing the same event per client.** Do `json.Marshal` once per event/client tick; with hundreds of entities this matters.
+- **`srv.Shutdown` does not close hijacked connections.** Close the WebSockets explicitly through the hub.
+- **`latest` + group per pod.** In tests, wait for the group to have partitions assigned before producing, otherwise messages are skipped (this is the correct behavior, but it makes the test flaky). Use an `OnPartitionsAssigned` callback or poll `kadm.DescribeGroups`.
+- **Version map growing without bound.** Use an LRU for `ride_id → version` as well.
+- **Random `POD_NAME`.** With a Deployment (pod name with hash), each restart would create a new group; hence StatefulSet (C20). In local testing, pin `POD_NAME`.
+- **`removed` vs. expiration in the panel.** The panel deletes markers based on `removed`; do not rely on the client expiring on its own.
+- **`needFull` with an empty viewport.** Send `full=true, items=[]` so the panel clears markers outside the area.
+- **Reading protocol `ping` vs. JSON `ping`.** `conn.Ping` (keepalive) is a control frame; the contract's `{"t":"ping"}` is a data message and responds with `{"t":"pong"}`. They are different things; implement both.
+- **`CloseRead`.** Do not use `conn.CloseRead` (the client sends `viewport`/`ping`); the dedicated read loop is what processes control frames and keeps `Ping` working.
 
-## Notas do implementador
+## Implementer notes
 

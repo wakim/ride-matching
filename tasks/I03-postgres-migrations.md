@@ -1,6 +1,6 @@
 ---
 id: I03
-title: Postgres, migrations, seed e Job cmd/migrate
+title: Postgres, migrations, seed and Job cmd/migrate
 track: infra
 status: todo
 assignee: ""
@@ -8,42 +8,42 @@ depends_on: [I01, F02]
 contracts: [database.md, config.md]
 ---
 
-## Contexto
+## Context
 
-O Postgres é o árbitro do double-match (ADR-02) e a origem da outbox (ADR-04). Um único servidor Postgres 16 em `rm-infra` hospeda o banco da aplicação `rm` e os bancos do Temporal (`temporal`, `temporal_visibility`, usados pela I05). O schema e o seed estão em `docs/contracts/database.md` e são aplicados pelo binário `cmd/migrate`, executado como Job (hook do Helm `pre-install,pre-upgrade`).
+Postgres is the arbiter of double-match (ADR-02) and the origin of the outbox (ADR-04). A single Postgres 16 server in `rm-infra` hosts the `rm` application database and the Temporal databases (`temporal`, `temporal_visibility`, used by I05). The schema and seed are in `docs/contracts/database.md` and are applied by the `cmd/migrate` binary, run as a Job (Helm hook `pre-install,pre-upgrade`).
 
-## Objetivo
+## Objective
 
-Postgres acessível em `postgres.rm-infra.svc:5432` (usuário `rm`, senha `rm`, banco `rm`) e no host por port-forward `15432` (`config.md`, C25), bancos `temporal` e `temporal_visibility` criados, migrations `001_init` e seed aplicados por um Job `migrate` idempotente.
+Postgres accessible at `postgres.rm-infra.svc:5432` (user `rm`, password `rm`, database `rm`) and on the host via port-forward `15432` (`config.md`, C25), `temporal` and `temporal_visibility` databases created, migrations `001_init` and seed applied by an idempotent `migrate` Job.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Values do chart Bitnami PostgreSQL (com plano B documentado).
+- Bitnami PostgreSQL chart values (with documented plan B).
 - `db/migrations/001_init.{up,down}.sql`, `db/seed/seed.sql`, `db/embed.go`.
 - `cmd/migrate/main.go` (golang-migrate + seed).
-- Chart mínimo do Job `migrate` com hooks e o `Tiltfile` do componente (incluindo o `docker_build` de `ridematching/migrate`).
+- Minimal chart for the `migrate` Job with hooks and the component's `Tiltfile` (including the `docker_build` for `ridematching/migrate`).
 
-**Fora**
+**Out of scope**
 
-- Temporal (I05), que só consome os bancos criados aqui.
-- Qualquer escrita de negócio nas tabelas.
+- Temporal (I05), which only consumes the databases created here.
+- Any business writes to the tables.
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/change:
 
 - `deploy/infra/postgres/**` (`values.yaml`, `Tiltfile`, `migrate/` chart)
 - `db/**` (`migrations/`, `seed/`, `embed.go`)
 - `cmd/migrate/**`
-- `go.mod`, `go.sum` (acréscimo de `github.com/golang-migrate/migrate/v4`)
+- `go.mod`, `go.sum` (adding `github.com/golang-migrate/migrate/v4`)
 
-## Especificação
+## Specification
 
-### 1. Postgres (chart Bitnami)
+### 1. Postgres (Bitnami chart)
 
-- Chart: `oci://registry-1.docker.io/bitnamicharts/postgresql`, linha 16.x do chart (Postgres 16). Fixe a versão.
+- Chart: `oci://registry-1.docker.io/bitnamicharts/postgresql`, 16.x line of the chart (Postgres 16). Pin the version.
 - Release `postgres`, namespace `rm-infra`.
 
 `deploy/infra/postgres/values.yaml`:
@@ -51,12 +51,12 @@ Pode criar/alterar:
 ```yaml
 fullnameOverride: postgres            # Service "postgres" → postgres.rm-infra.svc:5432
 image:
-  # Desde 2025 a Bitnami restringiu as tags gratuitas em docker.io/bitnami; use o espelho legado
+  # Since 2025 Bitnami has restricted free tags on docker.io/bitnami; use the legacy mirror
   repository: bitnamilegacy/postgresql
-  tag: "16.6.0-debian-12-r2"          # fixe uma tag 16.x existente
+  tag: "16.6.0-debian-12-r2"          # pin an existing 16.x tag
 global:
   security:
-    allowInsecureImages: true         # exigido pelo chart ao trocar o repositório da imagem
+    allowInsecureImages: true         # required by the chart when changing the image repository
 auth:
   username: rm
   password: rm
@@ -82,13 +82,13 @@ metrics:
   enabled: false
 ```
 
-**Plano B** (se a imagem Bitnami não puder ser baixada): substituir o chart por manifests próprios em `deploy/infra/postgres/manifests/` com imagem oficial `postgres:16`: `StatefulSet postgres` (1 réplica, PVC 5Gi, env `POSTGRES_USER=rm`, `POSTGRES_PASSWORD=rm`, `POSTGRES_DB=rm`), `ConfigMap` com `/docker-entrypoint-initdb.d/00-temporal.sql` igual ao acima, `Service postgres` porta 5432, readiness `pg_isready -U rm -d rm`. O resultado observável deve ser idêntico. Registre a escolha nas notas.
+**Plan B** (if the Bitnami image cannot be pulled): replace the chart with your own manifests in `deploy/infra/postgres/manifests/` using the official `postgres:16` image: `StatefulSet postgres` (1 replica, PVC 5Gi, env `POSTGRES_USER=rm`, `POSTGRES_PASSWORD=rm`, `POSTGRES_DB=rm`), `ConfigMap` with `/docker-entrypoint-initdb.d/00-temporal.sql` equal to the above, `Service postgres` port 5432, readiness `pg_isready -U rm -d rm`. The observable result must be identical. Record the choice in the notes.
 
-O script de initdb só roda com o volume vazio; documente que mudar isso exige `make down`/apagar o PVC.
+The initdb script only runs with an empty volume; document that changing this requires `make down`/deleting the PVC.
 
-### 2. Migrations e seed
+### 2. Migrations and seed
 
-`db/migrations/001_init.up.sql`: **exatamente** o SQL da seção "Schema" de `database.md` (tabelas `drivers`, `passengers`, `rides`, `offers`, `payments`, `outbox` e os índices `rides_active`, `outbox_pending`). Atenção às colunas da rodada 2: `offers.seq integer NOT NULL` com `UNIQUE (ride_id, seq)` (C01) e `outbox.traceparent text NULL` (C13).
+`db/migrations/001_init.up.sql`: **exactly** the SQL from the "Schema" section of `database.md` (tables `drivers`, `passengers`, `rides`, `offers`, `payments`, `outbox` and the indexes `rides_active`, `outbox_pending`). Pay attention to the round 2 columns: `offers.seq integer NOT NULL` with `UNIQUE (ride_id, seq)` (C01) and `outbox.traceparent text NULL` (C13).
 
 `db/migrations/001_init.down.sql`:
 
@@ -101,7 +101,7 @@ DROP TABLE IF EXISTS passengers;
 DROP TABLE IF EXISTS drivers;
 ```
 
-`db/seed/seed.sql` (idempotente):
+`db/seed/seed.sql` (idempotent):
 
 ```sql
 INSERT INTO drivers (id, name, status)
@@ -128,25 +128,25 @@ var Seed embed.FS
 
 ### 3. `cmd/migrate/main.go`
 
-Fluxo:
+Flow:
 
-1. `cfg, _ := config.Load("migrate")`; logger `logx.New`. Flags/env específicos: `MIGRATE_SEED` (bool, default `true`), `MIGRATE_TIMEOUT_S` (default `120`).
-2. Esperar o Postgres: `pgx.NewPool` (F02) com ctx de `MIGRATE_TIMEOUT_S`.
-3. Aplicar migrations com `github.com/golang-migrate/migrate/v4`:
-   - fonte: `source/iofs` sobre `db.Migrations` (subdir `migrations`);
-   - banco: driver `database/pgx/v5`; converta o DSN `postgres://…` para `pgx5://…`.
-   - `m.Up()`; `migrate.ErrNoChange` é sucesso. Log com versão final (`m.Version()`).
-   - Estado `dirty` → erro claro dizendo como corrigir (`migrate force`), sem forçar automaticamente.
-4. Se `MIGRATE_SEED`, executar `seed/seed.sql` numa transação.
-5. Sair com 0; qualquer erro → log `error` e `os.Exit(1)`.
+1. `cfg, _ := config.Load("migrate")`; logger `logx.New`. Specific flags/env: `MIGRATE_SEED` (bool, default `true`), `MIGRATE_TIMEOUT_S` (default `120`).
+2. Wait for Postgres: `pgx.NewPool` (F02) with a ctx from `MIGRATE_TIMEOUT_S`.
+3. Apply migrations with `github.com/golang-migrate/migrate/v4`:
+   - source: `source/iofs` over `db.Migrations` (subdir `migrations`);
+   - database: `database/pgx/v5` driver; convert the DSN `postgres://…` to `pgx5://…`.
+   - `m.Up()`; `migrate.ErrNoChange` is success. Log with the final version (`m.Version()`).
+   - `dirty` state → clear error saying how to fix it (`migrate force`), without forcing automatically.
+4. If `MIGRATE_SEED`, run `seed/seed.sql` in a transaction.
+5. Exit with 0; any error → `error` log and `os.Exit(1)`.
 
-Opcional útil: subcomando `migrate down` via `os.Args[1] == "down"` para desenvolvimento (só `Steps(-1)`).
+Useful optional: `migrate down` subcommand via `os.Args[1] == "down"` for development (only `Steps(-1)`).
 
-Não sobe servidor admin (é um Job de vida curta); exceção documentada à regra de `conventions.md`.
+It does not start an admin server (it is a short-lived Job); a documented exception to the `conventions.md` rule.
 
-### 4. Job `migrate` com hook do Helm
+### 4. `migrate` Job with Helm hook
 
-Chart mínimo `deploy/infra/postgres/migrate/` (`Chart.yaml`, `values.yaml`, `templates/job.yaml`):
+Minimal chart `deploy/infra/postgres/migrate/` (`Chart.yaml`, `values.yaml`, `templates/job.yaml`):
 
 ```yaml
 apiVersion: batch/v1
@@ -169,14 +169,14 @@ spec:
             - { name: SERVICE_NAME, value: migrate }
             - { name: PG_DSN, value: "postgres://rm:rm@postgres.rm-infra.svc:5432/rm?sslmode=disable" }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "" }
-            - name: POD_NAME                  # injetado em todos os pods (C20)
+            - name: POD_NAME                  # injected into all pods (C20)
               valueFrom: { fieldRef: { fieldPath: metadata.name } }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits:   { cpu: 500m, memory: 128Mi }
 ```
 
-Release `migrate`, namespace `rm`. Como o chart só tem hooks, use um `ConfigMap` não-hook trivial (`migrate-info`) para o release existir de fato.
+Release `migrate`, namespace `rm`. Since the chart only has hooks, use a trivial non-hook `ConfigMap` (`migrate-info`) so the release actually exists.
 
 ### 5. `deploy/infra/postgres/Tiltfile`
 
@@ -185,8 +185,8 @@ load('ext://helm_resource', 'helm_resource')
 load('../../kind/lib/Tiltfile', 'deps')
 
 helm_resource('postgres', 'oci://registry-1.docker.io/bitnamicharts/postgresql', namespace='rm-infra',
-              flags=['--version', '<versão>', '-f', 'values.yaml', '--wait', '--timeout', '10m'],
-              port_forwards=['15432:5432'],   # config.md: Postgres no host em 15432 (C25)
+              flags=['--version', '<version>', '-f', 'values.yaml', '--wait', '--timeout', '10m'],
+              port_forwards=['15432:5432'],   # config.md: Postgres on the host at 15432 (C25)
               resource_deps=deps('namespaces'), labels=['infra'])
 
 docker_build('ridematching/migrate', config.main_dir,
@@ -200,28 +200,28 @@ helm_resource('migrate', 'migrate', namespace='rm',
               resource_deps=['postgres'], labels=['infra'])
 ```
 
-`helm_resource` usa `helm upgrade --install` de verdade, então os hooks rodam; com `--wait`, o recurso só fica verde depois do Job terminar. Serviços que usam Postgres (I06) e o Temporal (I05) dependem de `migrate`/`postgres` via `deps()`.
+`helm_resource` uses a real `helm upgrade --install`, so the hooks run; with `--wait`, the resource only turns green after the Job finishes. Services that use Postgres (I06) and Temporal (I05) depend on `migrate`/`postgres` via `deps()`.
 
-## Métricas e logs
+## Metrics and logs
 
-- `cmd/migrate` loga em JSON: `migrations applied` com `version` e `dirty`, `seed applied` com contagens (`drivers`, `passengers` de `SELECT count(*)`).
-- Sem métricas Prometheus (Job curto).
+- `cmd/migrate` logs in JSON: `migrations applied` with `version` and `dirty`, `seed applied` with counts (`drivers`, `passengers` from `SELECT count(*)`).
+- No Prometheus metrics (short-lived Job).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `tilt up` deixa `postgres` e `migrate` verdes; `kubectl -n rm get job migrate` com `COMPLETIONS 1/1`.
-- [ ] `psql` (via `kubectl -n rm-infra exec postgres-0 -- psql -U rm -d rm`) mostra as 6 tabelas e `schema_migrations` na versão 1, `dirty = f`.
-- [ ] `\d offers` mostra a coluna `seq` e a constraint `UNIQUE (ride_id, seq)`; `\d outbox` mostra `traceparent text` (nullable).
-- [ ] Do host, `psql postgres://rm:rm@localhost:15432/rm -c 'select 1'` funciona com o Tilt de pé.
-- [ ] O Job `migrate` recebe `PG_DSN` e `POD_NAME` (Downward API).
-- [ ] `SELECT count(*) FROM drivers` = 2000 e `passengers` = 1000, todos os motoristas `AVAILABLE`.
-- [ ] `\l` lista `rm`, `temporal`, `temporal_visibility` (donos `rm`).
-- [ ] Rodar o Job de novo (`tilt trigger migrate`) termina com sucesso, sem duplicar seed (contagens iguais).
-- [ ] Teste de integração `cmd/migrate` ou `db` (`//go:build integration`, `postgres:16` via testcontainers): aplica up, aplica de novo (sem mudança), confere índices `rides_active` e `outbox_pending` em `pg_indexes`, a unicidade de `offers (ride_id, seq)` (segundo INSERT com mesmo par falha) e a coluna `outbox.traceparent`, aplica down e as tabelas somem.
-- [ ] Teste de integração do seed: duas execuções → 2000/1000.
-- [ ] `go build ./cmd/migrate` e `docker build --build-arg SERVICE=migrate .` funcionam.
+- [ ] `tilt up` leaves `postgres` and `migrate` green; `kubectl -n rm get job migrate` with `COMPLETIONS 1/1`.
+- [ ] `psql` (via `kubectl -n rm-infra exec postgres-0 -- psql -U rm -d rm`) shows the 6 tables and `schema_migrations` at version 1, `dirty = f`.
+- [ ] `\d offers` shows the `seq` column and the `UNIQUE (ride_id, seq)` constraint; `\d outbox` shows `traceparent text` (nullable).
+- [ ] From the host, `psql postgres://rm:rm@localhost:15432/rm -c 'select 1'` works with Tilt running.
+- [ ] The `migrate` Job receives `PG_DSN` and `POD_NAME` (Downward API).
+- [ ] `SELECT count(*) FROM drivers` = 2000 and `passengers` = 1000, all drivers `AVAILABLE`.
+- [ ] `\l` lists `rm`, `temporal`, `temporal_visibility` (owners `rm`).
+- [ ] Running the Job again (`tilt trigger migrate`) finishes successfully, without duplicating seed (same counts).
+- [ ] Integration test for `cmd/migrate` or `db` (`//go:build integration`, `postgres:16` via testcontainers): applies up, applies again (no change), checks the `rides_active` and `outbox_pending` indexes in `pg_indexes`, the uniqueness of `offers (ride_id, seq)` (a second INSERT with the same pair fails) and the `outbox.traceparent` column, applies down and the tables disappear.
+- [ ] Seed integration test: two runs → 2000/1000.
+- [ ] `go build ./cmd/migrate` and `docker build --build-arg SERVICE=migrate .` work.
 
-## Como testar
+## How to test
 
 ```bash
 go test -tags=integration ./db/... ./cmd/migrate/... -count=1 -v
@@ -231,15 +231,15 @@ kubectl -n rm-infra exec -it postgres-0 -- psql -U rm -d rm -c '\dt' -c 'select 
 kubectl -n rm-infra exec -it postgres-0 -- psql -U rm -d rm -c '\l'
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Nome do Service**: sem `fullnameOverride: postgres` o chart cria `postgres-postgresql`, quebrando o default `PG_DSN`.
-- **Imagens Bitnami**: desde 2025 muitas tags sumiram de `docker.io/bitnami`. Teste o pull antes; se falhar, vá para o Plano B sem perder tempo.
-- **`initdb.scripts` só roda uma vez** (volume vazio). Se o PVC já existia sem os bancos do Temporal, a I05 falha; documente `kubectl -n rm-infra delete pvc data-postgres-0`.
-- **DSN do golang-migrate**: o driver `pgx/v5` registra o esquema `pgx5://`; passar `postgres://` resulta em "unknown driver".
-- **Hooks e `--wait`**: Job hook com `hook-delete-policy: hook-succeeded` sumiria antes de o Tilt observá-lo; use `before-hook-creation`.
-- **Seed e `SIM_DRIVERS`**: o seed vai até 2000/1000; não mude, o simulador depende disso (`database.md#seed`).
-- **Extensões no `temporal_visibility`**: o schema de visibilidade do Temporal para Postgres pode criar `btree_gin`; como `rm` é dono do banco e a extensão é "trusted" no PG16, funciona. Não restrinja permissões do `rm`.
+- **Service name**: without `fullnameOverride: postgres` the chart creates `postgres-postgresql`, breaking the default `PG_DSN`.
+- **Bitnami images**: since 2025 many tags have disappeared from `docker.io/bitnami`. Test the pull first; if it fails, go to Plan B without wasting time.
+- **`initdb.scripts` runs only once** (empty volume). If the PVC already existed without the Temporal databases, I05 fails; document `kubectl -n rm-infra delete pvc data-postgres-0`.
+- **golang-migrate DSN**: the `pgx/v5` driver registers the `pgx5://` scheme; passing `postgres://` results in "unknown driver".
+- **Hooks and `--wait`**: a Job hook with `hook-delete-policy: hook-succeeded` would disappear before Tilt observes it; use `before-hook-creation`.
+- **Seed and `SIM_DRIVERS`**: the seed goes up to 2000/1000; do not change it, the simulator depends on it (`database.md#seed-dbseedseedsql-idempotent`).
+- **Extensions in `temporal_visibility`**: Temporal's visibility schema for Postgres may create `btree_gin`; since `rm` owns the database and the extension is "trusted" in PG16, it works. Do not restrict `rm`'s permissions.
 
-## Notas do implementador
+## Implementer notes
 

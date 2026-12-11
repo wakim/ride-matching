@@ -8,49 +8,49 @@ depends_on: [I01]
 contracts: [config.md]
 ---
 
-## Contexto
+## Context
 
-Todo serviço Go expõe métricas Prometheus (`rm_*`, label `service`) no admin `:9090/metrics` e envia traces OTLP gRPC para `otel-collector.rm-obs.svc:4317` (`docs/conventions.md#observabilidade`, `config.md`). Esta tarefa instala a pilha que recebe tudo isso em `rm-obs` e deixa pronto o carregamento automático de dashboards e regras que a Q03 vai escrever em `deploy/observability/dashboards/` e `deploy/observability/rules/`.
+Every Go service exposes Prometheus metrics (`rm_*`, label `service`) on the admin `:9090/metrics` and sends OTLP gRPC traces to `otel-collector.rm-obs.svc:4317` (`docs/conventions.md#observability`, `config.md`). This task installs the stack that receives all of this in `rm-obs` and sets up automatic loading of dashboards and rules that Q03 will write in `deploy/observability/dashboards/` and `deploy/observability/rules/`.
 
-## Objetivo
+## Objective
 
-kube-prometheus-stack (Prometheus + Grafana + operator), Tempo e OpenTelemetry Collector em `rm-obs`; Prometheus descobrindo `PodMonitor`/`ServiceMonitor`/`PrometheusRule` de qualquer namespace; Grafana em `localhost:3001` com datasources Prometheus e Tempo; traces dos serviços visíveis no Tempo.
+kube-prometheus-stack (Prometheus + Grafana + operator), Tempo and OpenTelemetry Collector in `rm-obs`; Prometheus discovering `PodMonitor`/`ServiceMonitor`/`PrometheusRule` from any namespace; Grafana at `localhost:3001` with Prometheus and Tempo data sources; service traces visible in Tempo.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Values de `kube-prometheus-stack`, `grafana/tempo`, `open-telemetry/opentelemetry-collector`.
-- `PodMonitor`s da infraestrutura (Redpanda, Valkey, Temporal, Collector).
-- Carregador de dashboards (ConfigMaps com label do sidecar do Grafana) e de regras (`PrometheusRule`) a partir das pastas da Q03.
-- `deploy/observability/Tiltfile` com recursos `kps`, `tempo`, `otel-collector`, `obs-extras`.
+- Values for `kube-prometheus-stack`, `grafana/tempo`, `open-telemetry/opentelemetry-collector`.
+- Infrastructure `PodMonitor`s (Redpanda, Valkey, Temporal, Collector).
+- Loader for dashboards (ConfigMaps with the Grafana sidecar label) and rules (`PrometheusRule`) from Q03's folders.
+- `deploy/observability/Tiltfile` with resources `kps`, `tempo`, `otel-collector`, `obs-extras`.
 
-**Fora**
+**Out of scope**
 
-- Conteúdo de `deploy/observability/dashboards/**` e `deploy/observability/rules/**` (Q03).
-- `PodMonitor` dos serviços Go (vem do chart da I06).
-- metrics-server para HPA (I08, `CHANGES.md` C26).
+- Contents of `deploy/observability/dashboards/**` and `deploy/observability/rules/**` (Q03).
+- `PodMonitor` for the Go services (comes from the I06 chart).
+- metrics-server for HPA (I08, `CHANGES.md` C26).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/modify:
 
-- `deploy/observability/**` **exceto** `deploy/observability/dashboards/**` e `deploy/observability/rules/**`
-  (ex.: `kps-values.yaml`, `tempo-values.yaml`, `otel-collector-values.yaml`, `monitors/*.yaml`, `Tiltfile`)
+- `deploy/observability/**` **except** `deploy/observability/dashboards/**` and `deploy/observability/rules/**`
+  (e.g.: `kps-values.yaml`, `tempo-values.yaml`, `otel-collector-values.yaml`, `monitors/*.yaml`, `Tiltfile`)
 
-## Especificação
+## Specification
 
 ### 1. kube-prometheus-stack
 
-- Repo `https://prometheus-community.github.io/helm-charts` (nome `prometheus-community`), chart `kube-prometheus-stack`, versão fixada. Release **`kps`**, namespace `rm-obs`.
+- Repo `https://prometheus-community.github.io/helm-charts` (name `prometheus-community`), chart `kube-prometheus-stack`, pinned version. Release **`kps`**, namespace `rm-obs`.
 
 `kps-values.yaml`:
 
 ```yaml
 fullnameOverride: kps
 alertmanager:
-  enabled: false                 # alertas só visíveis no Prometheus/Grafana
-kubeEtcd: { enabled: false }     # inacessíveis no kind
+  enabled: false                 # alerts only visible in Prometheus/Grafana
+kubeEtcd: { enabled: false }     # inaccessible in kind
 kubeControllerManager: { enabled: false }
 kubeScheduler: { enabled: false }
 kubeProxy: { enabled: false }
@@ -83,7 +83,7 @@ grafana:
       provider: { foldersFromFilesStructure: true }
     datasources:
       enabled: true
-      defaultDatasourceEnabled: true   # Prometheus como default (uid: prometheus)
+      defaultDatasourceEnabled: true   # Prometheus as default (uid: prometheus)
   additionalDataSources:
     - name: Tempo
       type: tempo
@@ -97,14 +97,14 @@ grafana:
   grafana.ini:
     auth.anonymous: { enabled: true, org_role: Viewer }
 prometheus-node-exporter:
-  hostRootFsMount: { enabled: false }   # necessário no kind em Docker Desktop
+  hostRootFsMount: { enabled: false }   # required in kind on Docker Desktop
 ```
 
-Garanta que o datasource Prometheus tenha `uid: prometheus` (chave `grafana.sidecar.datasources.uid` ou equivalente na versão), porque os dashboards da Q03 referenciam esse uid.
+Ensure the Prometheus data source has `uid: prometheus` (key `grafana.sidecar.datasources.uid` or equivalent in the version), because Q03's dashboards reference that uid.
 
 ### 2. Tempo
 
-- Repo `https://grafana.github.io/helm-charts` (nome `grafana`), chart `grafana/tempo` (monolítico), release **`tempo`**, namespace `rm-obs` → Service `tempo` (3200 HTTP, 4317 OTLP gRPC).
+- Repo `https://grafana.github.io/helm-charts` (name `grafana`), chart `grafana/tempo` (monolithic), release **`tempo`**, namespace `rm-obs` → Service `tempo` (3200 HTTP, 4317 OTLP gRPC).
 
 `tempo-values.yaml`:
 
@@ -124,11 +124,11 @@ persistence:
   enabled: false
 ```
 
-Se habilitar `metricsGenerator`, ligue `prometheus.prometheusSpec.enableRemoteWriteReceiver: true` no kps (e ajuste o item acima); senão desligue o generator. Escolha uma opção e registre.
+If you enable `metricsGenerator`, enable `prometheus.prometheusSpec.enableRemoteWriteReceiver: true` in kps (and adjust the item above); otherwise disable the generator. Choose one option and record it.
 
 ### 3. OpenTelemetry Collector
 
-- Repo `https://open-telemetry.github.io/opentelemetry-helm-charts` (nome `open-telemetry`), chart `opentelemetry-collector`, release **`otel-collector`**, namespace `rm-obs` → Service `otel-collector` (`fullnameOverride`).
+- Repo `https://open-telemetry.github.io/opentelemetry-helm-charts` (name `open-telemetry`), chart `opentelemetry-collector`, release **`otel-collector`**, namespace `rm-obs` → Service `otel-collector` (`fullnameOverride`).
 
 `otel-collector-values.yaml`:
 
@@ -137,11 +137,11 @@ fullnameOverride: otel-collector
 mode: deployment
 replicaCount: 1
 image:
-  repository: otel/opentelemetry-collector-contrib   # obrigatório nas versões novas do chart
+  repository: otel/opentelemetry-collector-contrib   # required in new versions of the chart
 command:
   name: otelcol-contrib
 presets:
-  kubernetesAttributes: { enabled: true }   # adiciona k8s.pod.name etc.
+  kubernetesAttributes: { enabled: true }   # adds k8s.pod.name etc.
 ports:
   otlp:      { enabled: true, containerPort: 4317, servicePort: 4317, protocol: TCP }
   otlp-http: { enabled: true, containerPort: 4318, servicePort: 4318, protocol: TCP }
@@ -179,22 +179,22 @@ resources:
   limits:   { memory: 512Mi }
 ```
 
-Métricas OTLP dos serviços (ex.: do SDK do Temporal) ficam com prefixo `otel_` no Prometheus via o exporter `prometheus` (porta 8889), separadas das métricas `rm_*` que vêm do scrape direto.
+OTLP metrics from the services (e.g. from the Temporal SDK) get the `otel_` prefix in Prometheus via the `prometheus` exporter (port 8889), separate from the `rm_*` metrics that come from direct scraping.
 
-### 4. Monitores de infraestrutura (`monitors/*.yaml`, recurso `obs-extras`)
+### 4. Infrastructure monitors (`monitors/*.yaml`, resource `obs-extras`)
 
-| Arquivo | Kind | Namespace alvo | Selector | Endpoint |
+| File | Kind | Target namespace | Selector | Endpoint |
 |---|---|---|---|---|
 | `redpanda.yaml` | PodMonitor | rm-infra | `app.kubernetes.io/name: redpanda` | port `admin` (9644), path `/public_metrics` |
 | `valkey.yaml` | PodMonitor | rm-infra | `app.kubernetes.io/name: valkey` | port `metrics` (9121), `/metrics` |
 | `temporal.yaml` | PodMonitor | rm-infra | `app.kubernetes.io/name: temporal` | port `metrics` (9090), `/metrics` |
-| `otel-collector.yaml` | ServiceMonitor | rm-obs | `app.kubernetes.io/name: opentelemetry-collector` | ports `prom-exporter` e `metrics` |
+| `otel-collector.yaml` | ServiceMonitor | rm-obs | `app.kubernetes.io/name: opentelemetry-collector` | ports `prom-exporter` and `metrics` |
 
-Os `PodMonitor` ficam em `rm-obs` com `namespaceSelector.matchNames: [rm-infra]`. Se o nome da porta no pod for outro (charts variam), use `targetPort` numérico.
+The `PodMonitor`s live in `rm-obs` with `namespaceSelector.matchNames: [rm-infra]`. If the port name in the pod is different (charts vary), use a numeric `targetPort`.
 
-### 5. Dashboards e regras da Q03 (carregadores)
+### 5. Q03 dashboards and rules (loaders)
 
-No `Tiltfile`, para cada `dashboards/**/*.json` existente: gerar um `ConfigMap` em `rm-obs` com label `grafana_dashboard: "1"` e annotation `grafana_folder: ride-matching` (use `local('kubectl create configmap ... --dry-run=client -o yaml')` ou `blob()` com YAML montado em Starlark). Para cada `rules/*.yaml` existente (que a Q03 escreverá como `PrometheusRule`), `k8s_yaml(f)`. Ambos no recurso `obs-extras`. Pastas inexistentes = nada a fazer, sem erro.
+In the `Tiltfile`, for each existing `dashboards/**/*.json`: generate a `ConfigMap` in `rm-obs` with the label `grafana_dashboard: "1"` and the annotation `grafana_folder: ride-matching` (use `local('kubectl create configmap ... --dry-run=client -o yaml')` or `blob()` with YAML assembled in Starlark). For each existing `rules/*.yaml` (which Q03 will write as `PrometheusRule`), `k8s_yaml(f)`. Both in the `obs-extras` resource. Nonexistent folders = nothing to do, no error.
 
 ### 6. `deploy/observability/Tiltfile`
 
@@ -215,29 +215,29 @@ helm_resource('tempo', 'grafana/tempo', namespace='rm-obs',
 helm_resource('otel-collector', 'open-telemetry/opentelemetry-collector', namespace='rm-obs',
               flags=['--version', '<v>', '-f', 'otel-collector-values.yaml', '--wait'],
               resource_deps=['repo-otel', 'tempo'], labels=['obs'])
-# Port-forward do Grafana: 3001 -> svc/kps-grafana:80 (ex.: local_resource com serve_cmd ou k8s_resource extra)
+# Grafana port-forward: 3001 -> svc/kps-grafana:80 (e.g. local_resource with serve_cmd or extra k8s_resource)
 # obs-extras: monitors + dashboards + rules, resource_deps=['kps']
 ```
 
-O requisito é: `http://localhost:3001` abre o Grafana.
+The requirement is: `http://localhost:3001` opens Grafana.
 
-## Métricas e logs
+## Metrics and logs
 
-- Prometheus deve ter alvos `UP` para: cada serviço Go presente (via PodMonitor da I06), redpanda, valkey, temporal, otel-collector, kubelet/cAdvisor, node-exporter, kube-state-metrics.
-- Nomes que a Q03 vai usar dependem desta pilha: `rm_*` (serviços), `container_cpu_usage_seconds_total`, `kube_deployment_status_replicas`, `kube_statefulset_status_replicas` (gateway e simulator são StatefulSets, C20), `kube_horizontalpodautoscaler_status_current_replicas`, métricas `redis_*`, `redpanda_*`.
+- Prometheus must have `UP` targets for: each Go service present (via I06's PodMonitor), redpanda, valkey, temporal, otel-collector, kubelet/cAdvisor, node-exporter, kube-state-metrics.
+- Names that Q03 will use depend on this stack: `rm_*` (services), `container_cpu_usage_seconds_total`, `kube_deployment_status_replicas`, `kube_statefulset_status_replicas` (gateway and simulator are StatefulSets, C20), `kube_horizontalpodautoscaler_status_current_replicas`, `redis_*`, `redpanda_*` metrics.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `tilt up` deixa `kps`, `tempo`, `otel-collector`, `obs-extras` verdes.
-- [ ] `http://localhost:3001` (admin/admin) abre o Grafana; datasources Prometheus (uid `prometheus`, default) e Tempo (uid `tempo`) passam em "Save & test".
-- [ ] `kubectl -n rm-obs port-forward svc/kps-prometheus 9090` e a página Targets mostra `UP` para redpanda, valkey, temporal e otel-collector (quando os componentes existirem).
-- [ ] `kubectl get svc -n rm-obs otel-collector` expõe 4317; de um pod em `rm`, `nc -zv otel-collector.rm-obs.svc 4317` conecta.
-- [ ] Trace de ponta a ponta: enviar um span de teste com `telemetrygen` (`kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest -- traces --otlp-endpoint otel-collector.rm-obs.svc:4317 --otlp-insecure --traces 5`) e encontrá-lo no Grafana → Explore → Tempo (service `telemetrygen`).
-- [ ] Um `PodMonitor` em `rm` (ex.: criado pela I06) é descoberto sem labels extras (seletores nil).
-- [ ] Colocar um JSON de dashboard qualquer em `deploy/observability/dashboards/test.json` (localmente) faz o dashboard aparecer na pasta `ride-matching` do Grafana; remover depois.
-- [ ] Um `PrometheusRule` de teste em `deploy/observability/rules/` aparece em Prometheus → Rules.
+- [ ] `tilt up` leaves `kps`, `tempo`, `otel-collector`, `obs-extras` green.
+- [ ] `http://localhost:3001` (admin/admin) opens Grafana; Prometheus (uid `prometheus`, default) and Tempo (uid `tempo`) datasources pass in "Save & test".
+- [ ] `kubectl -n rm-obs port-forward svc/kps-prometheus 9090` and the Targets page shows `UP` for redpanda, valkey, temporal, and otel-collector (when the components exist).
+- [ ] `kubectl get svc -n rm-obs otel-collector` exposes 4317; from a pod in `rm`, `nc -zv otel-collector.rm-obs.svc 4317` connects.
+- [ ] End-to-end trace: send a test span with `telemetrygen` (`kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest -- traces --otlp-endpoint otel-collector.rm-obs.svc:4317 --otlp-insecure --traces 5`) and find it in Grafana → Explore → Tempo (service `telemetrygen`).
+- [ ] A `PodMonitor` in `rm` (e.g., created by I06) is discovered without extra labels (nil selectors).
+- [ ] Putting any dashboard JSON in `deploy/observability/dashboards/test.json` (locally) makes the dashboard appear in Grafana's `ride-matching` folder; remove it afterward.
+- [ ] A test `PrometheusRule` in `deploy/observability/rules/` appears in Prometheus → Rules.
 
-## Como testar
+## How to test
 
 ```bash
 make up
@@ -248,15 +248,15 @@ kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-colle
   traces --otlp-endpoint otel-collector.rm-obs.svc:4317 --otlp-insecure --traces 5
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Seletores do Prometheus**: sem os `*SelectorNilUsesHelmValues: false`, o Prometheus só enxerga monitores com a label `release: kps` e ignora os da I06.
-- **node-exporter no Docker Desktop/WSL** falha com `hostRootFsMount`; desligue.
-- **Imagem do Collector**: versões recentes do chart exigem `image.repository` explícito; o `contrib` é necessário para `prometheus` exporter e `k8sattributes`.
-- **`MY_POD_IP`** é injetado pelo chart; usar `0.0.0.0` também funciona, mas gera aviso.
-- **Nome do Service do Collector**: sem `fullnameOverride` vira `otel-collector-opentelemetry-collector`, e o default `OTEL_EXPORTER_OTLP_ENDPOINT` quebra.
-- **CRDs grandes** do kube-prometheus-stack podem estourar o limite de annotation do `kubectl apply`; `helm_resource` usa `helm install` e evita isso. Não converta para `k8s_yaml(helm(...))`.
-- **Memória**: Prometheus + Grafana ~1 GB; mantenha retenção curta.
+- **Prometheus selectors**: without `*SelectorNilUsesHelmValues: false`, Prometheus only sees monitors with the `release: kps` label and ignores I06's.
+- **node-exporter on Docker Desktop/WSL** fails with `hostRootFsMount`; disable it.
+- **Collector image**: recent chart versions require an explicit `image.repository`; `contrib` is required for the `prometheus` exporter and `k8sattributes`.
+- **`MY_POD_IP`** is injected by the chart; using `0.0.0.0` also works, but generates a warning.
+- **Collector Service name**: without `fullnameOverride` it becomes `otel-collector-opentelemetry-collector`, and the default `OTEL_EXPORTER_OTLP_ENDPOINT` breaks.
+- **Large CRDs** from kube-prometheus-stack can exceed the annotation limit of `kubectl apply`; `helm_resource` uses `helm install` and avoids this. Do not convert to `k8s_yaml(helm(...))`.
+- **Memory**: Prometheus + Grafana ~1 GB; keep retention short.
 
-## Notas do implementador
+## Implementer notes
 

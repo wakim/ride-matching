@@ -1,6 +1,6 @@
 ---
 id: W01
-title: "Painel: scaffold, API server-side, mapa ao vivo"
+title: "Panel: scaffold, server-side API, live map"
 track: web
 status: todo
 assignee: ""
@@ -8,127 +8,126 @@ depends_on: [F01]
 contracts: [http-api.md, events.md, config.md]
 ---
 
-## Contexto
+## Context
 
-O painel é a única interface do projeto (ADR-08): você faz o papel do passageiro e do motorista, acompanha carros andando pelo Rio e vê cada evento de corrida chegar ao vivo. É um app **TanStack Start** (React + TypeScript + Vite) com **MapLibre GL** e tiles raster do OpenStreetMap.
+The panel is the project's only interface (ADR-08): you play the role of passenger and driver, follow cars moving around Rio and see each ride event arrive live. It is a **TanStack Start** app (React + TypeScript + Vite) with **MapLibre GL** and OpenStreetMap raster tiles.
 
-Duas regras de arquitetura moldam o painel:
+Two architecture rules shape the panel:
 
-1. **O navegador nunca vê `DEV_JWT_SECRET` nem tokens de motorista guardados.** Toda chamada à Ride API, ao simulador e ao admin do worker passa por **server functions** do TanStack Start, que obtêm tokens de dev no servidor (`http-api.md#autenticação-dev`).
-2. **Tempo real vem direto do Gateway por WebSocket**, e a consistência vem da ordem de (re)conexão: abrir WebSocket → enviar `viewport` → buscar snapshot → aplicar snapshot → aplicar eventos guardados com `version` maior (`http-api.md#realtime-gateway-gateway`).
+1. **The browser never sees `DEV_JWT_SECRET` or stored driver tokens.** Every call to the Ride API, the simulator and the worker admin goes through TanStack Start **server functions**, which obtain dev tokens on the server (`http-api.md#authentication-dev`).
+2. **Real time comes directly from the Gateway over WebSocket**, and consistency comes from the (re)connection order: open WebSocket → send `viewport` → fetch snapshot → apply snapshot → apply stored events with `version` greater (`http-api.md#realtime-gateway-gateway`).
 
-Esta tarefa entrega a base: scaffold, camada server-side, cliente WebSocket, store com reconciliação, mapa com carros e passageiros e o Dockerfile do painel. As abas de corridas/ofertas (W02) e de simulador/testes (W03) entram depois, sobre os pontos de extensão definidos aqui.
+This task delivers the foundation: scaffold, server-side layer, WebSocket client, store with reconciliation, map with cars and passengers, and the panel Dockerfile. The rides/offers tabs (W02) and simulator/tests tabs (W03) come later, on top of the extension points defined here.
 
-Marco: M2 (GPS no mapa).
+Milestone: M2 (GPS on the map).
 
-## Objetivo
+## Objective
+`http://localhost:3000` shows the Rio map with all cars and passengers in the viewport moving live, cars colored by status (snapshot + `ride-events`), connection indicator, and a sidebar with empty tabs ready for W02/W03.
 
-`http://localhost:3000` mostra o mapa do Rio com todos os carros e passageiros do viewport se movendo ao vivo, carros coloridos pelo status (snapshot + `ride-events`), indicador de conexão, e uma barra lateral com abas vazias prontas para W02/W03.
+## Scope
 
-## Escopo
+**In scope**
 
-**Dentro**
+- TanStack Start scaffold in `web/panel` (pnpm, strict TypeScript, Vite, Vitest, ESLint).
+- Environment variables and public configuration.
+- Server-side layer: Ride API client with token cache (`ops` and per driver), generic client for simulator and worker, read server functions (`getPublicConfig`, `getSnapshot`, `getRide`).
+- TypeScript types mirroring the contracts (`RideView`, `OfferView`, `Snapshot`, `Envelope`, payloads, `LocationItem` for positions, `SimConfig`).
+- Gateway WebSocket client with the contract's reconnection order, heartbeat and backoff.
+- Store (Zustand) and pure reconciliation (snapshot + events with `version` + dedupe by `event_id`).
+- MapLibre map: OSM raster style, Rio center and bounds, car and passenger layers, `viewport` messages on move.
+- Layout: map + sidebar with tabs (Rides, Offers, Simulator, Tests) and status bar.
+- Extension points for W02/W03 (map context, click events, server-side helpers, toasts).
+- `web/panel/Dockerfile` and `web/panel/.dockerignore`; `/healthz` route (owners: W01, CHANGES.md C26; the root `.dockerignore` belongs to F01).
+- Vitest tests for reconciliation and the WebSocket client.
 
-- Scaffold TanStack Start em `web/panel` (pnpm, TypeScript estrito, Vite, Vitest, ESLint).
-- Variáveis de ambiente e configuração pública.
-- Camada server-side: cliente da Ride API com cache de tokens (`ops` e por motorista), cliente genérico para simulador e worker, server functions de leitura (`getPublicConfig`, `getSnapshot`, `getRide`).
-- Tipos TypeScript espelhando os contratos (`RideView`, `OfferView`, `Snapshot`, `Envelope`, payloads, `LocationItem` das posições, `SimConfig`).
-- Cliente WebSocket do Gateway com a ordem de reconexão do contrato, heartbeat e backoff.
-- Store (Zustand) e reconciliação pura (snapshot + eventos com `version` + dedupe por `event_id`).
-- Mapa MapLibre: estilo OSM raster, centro e limites do Rio, camadas de carros e passageiros, mensagens `viewport` ao mover.
-- Layout: mapa + barra lateral com abas (Corridas, Ofertas, Simulador, Testes) e barra de status.
-- Pontos de extensão para W02/W03 (contexto do mapa, eventos de clique, helpers server-side, toasts).
-- `web/panel/Dockerfile` e `web/panel/.dockerignore`; rota `/healthz` (donos: W01, CHANGES.md C26; o `.dockerignore` da raiz é da F01).
-- Testes Vitest da reconciliação e do cliente WebSocket.
+**Out of scope**
 
-**Fora**
+- Requesting a ride, offers, ride actions, mode (W02).
+- Simulator controls and test scenarios (W03).
+- Helm values, Service, port-forward and build in Tilt (I06 uses the Dockerfile from here with context `web/panel`, image `ridematching/panel:dev`).
 
-- Pedir corrida, ofertas, ações de corrida, modo (W02).
-- Controles do simulador e cenários de teste (W03).
-- Helm values, Service, port-forward e build no Tilt (I06 usa o Dockerfile daqui com contexto `web/panel`, imagem `ridematching/panel:dev`).
+## Files
 
-## Arquivos
+Owner of `web/panel/**`, **except** the contents of `web/panel/src/features/rides/**` (W02) and `web/panel/src/features/sim/**` (W03). W01 creates only the stubs `src/features/rides/index.tsx` and `src/features/sim/index.tsx` (exported empty components), which W02/W03 replace.
 
-Dono de `web/panel/**`, **exceto** o conteúdo de `web/panel/src/features/rides/**` (W02) e `web/panel/src/features/sim/**` (W03). A W01 cria apenas os stubs `src/features/rides/index.tsx` e `src/features/sim/index.tsx` (componentes vazios exportados), que W02/W03 substituem.
-
-Estrutura esperada:
+Expected structure:
 
 ```
 web/panel/
   package.json            scripts: dev, build, start, test, typecheck, lint
   pnpm-lock.yaml
   tsconfig.json           strict, paths "~/*" -> "src/*"
-  vite.config.ts          plugin TanStack Start + React; config do Vitest
+  vite.config.ts          TanStack Start + React plugin; Vitest config
   eslint.config.js
   Dockerfile
   .dockerignore
   src/
     router.tsx
     routes/
-      __root.tsx          layout, loader com getPublicConfig, <Toaster/>
-      index.tsx           mapa + barra lateral
-      healthz.ts          rota de servidor: 200 "ok"
-    server/               SÓ roda no servidor
-      env.ts              leitura e validação das env vars
-      tokens.ts           cache de tokens de dev (ops e driver)
+      __root.tsx          layout, loader with getPublicConfig, <Toaster/>
+      index.tsx           map + sidebar
+      healthz.ts          server route: 200 "ok"
+    server/               ONLY runs on the server
+      env.ts              reading and validation of env vars
+      tokens.ts           dev token cache (ops and driver)
       rideapi.ts          rideApi<T>(path, opts) -> ApiResult<T>
       internal.ts         internalFetch('simulator' | 'worker', path, init)
       functions.ts        getPublicConfig, getSnapshot, getRide
     lib/
-      contracts.ts        tipos TS dos contratos
-      result.ts           ApiResult, mensagens de erro por código
-      reconcile.ts        funções puras de estado
+      contracts.ts        TS types for the contracts
+      result.ts           ApiResult, error messages by code
+      reconcile.ts        pure state functions
       reconcile.test.ts
-      store.ts            Zustand (usa reconcile.ts)
+      store.ts            Zustand (uses reconcile.ts)
       ws-client.ts        GatewayClient
       ws-client.test.ts
-      clock.ts            serverNow() com offset do hello
-      geo.ts              bbox do Rio, haversine (para W02)
-      colors.ts           cores por status
+      clock.ts            serverNow() with hello offset
+      geo.ts              Rio bbox, haversine (for W02)
+      colors.ts           colors by status
     map/
-      MapView.tsx         MapLibre (só no cliente)
+      MapView.tsx         MapLibre (client only)
       map-context.tsx     MapProvider, useMapInstance, useMapClick, useEntityClick
-      layers.ts           fontes/camadas de entidades
-      style.ts            estilo OSM raster
+      layers.ts           entity sources/layers
+      style.ts            OSM raster style
     components/
-      Sidebar.tsx         abas
-      StatusBar.tsx       conexão, pod, contadores
+      Sidebar.tsx         tabs
+      StatusBar.tsx       connection, pod, counters
     features/
       rides/index.tsx     stub: export function RidesTab(), OffersTab()
       sim/index.tsx       stub: export function SimTab(), TestsTab()
 ```
 
-## Especificação
+## Specification
 
-### 1. Stack e versões
+### 1. Stack and versions
 
-- Node 22 LTS, pnpm (via `corepack`), TypeScript ≥ 5.6 com `strict: true`.
-- `@tanstack/react-start` e `@tanstack/react-router` na última versão estável **v1**; seguir a estrutura de projeto da documentação oficial da versão instalada (plugin Vite `tanstackStart()`, `createServerFn`, rotas em `src/routes`). Registrar a versão exata em "Notas do implementador".
-- `react` 19, `maplibre-gl` 4.x ou 5.x, `zustand` 5, `sonner` (toasts), `vitest`.
-- Saída de produção para Node: usar o alvo Node indicado pela documentação da versão (ex.: Nitro com preset `node-server`, que gera `.output/server/index.mjs`). O comando de start fica em `package.json` (`pnpm start`) e é o mesmo usado no Dockerfile.
+- Node 22 LTS, pnpm (via `corepack`), TypeScript ≥ 5.6 with `strict: true`.
+- `@tanstack/react-start` and `@tanstack/react-router` at the latest stable **v1** version; follow the project structure from the official documentation for the installed version (Vite plugin `tanstackStart()`, `createServerFn`, routes in `src/routes`). Record the exact version in "Implementer notes".
+- `react` 19, `maplibre-gl` 4.x or 5.x, `zustand` 5, `sonner` (toasts), `vitest`.
+- Production output for Node: use the Node target indicated by the version's documentation (e.g. Nitro with the `node-server` preset, which generates `.output/server/index.mjs`). The start command lives in `package.json` (`pnpm start`) and is the same one used in the Dockerfile.
 
-### 2. Variáveis de ambiente (`src/server/env.ts`)
+### 2. Environment variables (`src/server/env.ts`)
 
-De `config.md`:
+From `config.md`:
 
-| Variável | Default (no cluster) | Uso |
+| Variable | Default (in the cluster) | Use |
 |---|---|---|
 | `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | Ride API (server-side) |
-| `GATEWAY_WS_URL` | `ws://localhost:18083/ws` | **público**: o navegador conecta aqui (port-forward do gateway) |
-| `SIMULATOR_URL` | `http://simulator.rm.svc:8080` | API de controle do simulador (W03) |
+| `GATEWAY_WS_URL` | `ws://localhost:18083/ws` | **public**: the browser connects here (gateway port-forward) |
+| `SIMULATOR_URL` | `http://simulator.rm.svc:8080` | Simulator control API (W03) |
 | `WORKER_ADMIN_URL` | `http://worker.rm.svc:9090` | `/debug/pause` (W03) |
-| `PORT` | `3000` | porta HTTP |
+| `PORT` | `3000` | HTTP port |
 
-Ler com `process.env` **só** em `src/server/**`. O navegador recebe apenas `{ gatewayWsUrl }` por `getPublicConfig()` no loader da rota raiz. Em dev local: `RIDEAPI_URL=http://localhost:18082 SIMULATOR_URL=http://localhost:18084 WORKER_ADMIN_URL=http://localhost:18085 pnpm dev`.
+Read with `process.env` **only** in `src/server/**`. The browser receives only `{ gatewayWsUrl }` via `getPublicConfig()` in the root route loader. In local dev: `RIDEAPI_URL=http://localhost:18082 SIMULATOR_URL=http://localhost:18084 WORKER_ADMIN_URL=http://localhost:18085 pnpm dev`.
 
-### 3. Camada server-side
+### 3. Server-side layer
 
 **Tokens (`tokens.ts`)**
 
 - `getToken(who: { role: 'ops' } | { role: 'driver'; id: number })`.
-- Obtém via `POST {RIDEAPI_URL}/v1/dev/token` com corpo `{"role":"ops"}` ou `{"role":"driver","id":42}` → `{"token"}`.
-- Cache em memória do processo por chave (`ops`, `driver:42`) até `exp - 10 min` (ler `exp` decodificando o payload do JWT, sem verificar a assinatura). Pedidos concorrentes para a mesma chave compartilham a mesma promise.
-- `invalidate(who)` para o retry em 401.
+- Obtains via `POST {RIDEAPI_URL}/v1/dev/token` with body `{"role":"ops"}` or `{"role":"driver","id":42}` → `{"token"}`.
+- In-process memory cache by key (`ops`, `driver:42`) until `exp - 10 min` (read `exp` by decoding the JWT payload, without verifying the signature). Concurrent requests for the same key share the same promise.
+- `invalidate(who)` for retry on 401.
 
 **Ride API (`rideapi.ts`)**
 
@@ -140,53 +139,53 @@ type ApiResult<T> =
 rideApi<T>(path: string, opts: {
   method?: 'GET' | 'POST' | 'PUT';
   body?: unknown;
-  headers?: Record<string, string>;      // ex.: Idempotency-Key (W02)
+  headers?: Record<string, string>;      // e.g.: Idempotency-Key (W02)
   as: { role: 'ops' } | { role: 'driver'; id: number };
 }): Promise<ApiResult<T>>
 ```
 
-- Monta `Authorization: Bearer <token>`, `Content-Type: application/json`, timeout de 8 s (`AbortSignal.timeout`).
-- Erro da API: o corpo é `{"error","message"}` → devolve `ok:false` com esses campos. Erro de rede/timeout → `ok:false, status: 0, error: 'network'`. Resposta 204 → `data: undefined`.
-- 401 → invalida o token e repete uma vez.
-- **Nunca lança** para erros HTTP: server functions devolvem `ApiResult` serializável para o cliente decidir o toast.
+- Builds `Authorization: Bearer <token>`, `Content-Type: application/json`, 8 s timeout (`AbortSignal.timeout`).
+- API error: the body is `{"error","message"}` → returns `ok:false` with those fields. Network/timeout error → `ok:false, status: 0, error: 'network'`. 204 response → `data: undefined`.
+- 401 → invalidates the token and retries once.
+- **Never throws** for HTTP errors: server functions return a serializable `ApiResult` so the client can decide the toast.
 
-**Interno (`internal.ts`)**: `internalFetch(target: 'simulator' | 'worker', path, init)` com a mesma forma de `ApiResult`, sem token (rede interna).
+**Internal (`internal.ts`)**: `internalFetch(target: 'simulator' | 'worker', path, init)` with the same `ApiResult` shape, without a token (internal network).
 
-**Server functions (`functions.ts`)** — todas com `createServerFn`:
+**Server functions (`functions.ts`)** — all with `createServerFn`:
 
-| Função | Método | Chamada | Retorno |
+| Function | Method | Call | Return |
 |---|---|---|---|
 | `getPublicConfig()` | GET | — | `{ gatewayWsUrl }` |
-| `getSnapshot()` | GET | `GET /v1/rides?status=active` como `ops` | `ApiResult<Snapshot>` |
-| `getRide({ id })` | GET | `GET /v1/rides/{id}` como `ops` | `ApiResult<RideView>` |
+| `getSnapshot()` | GET | `GET /v1/rides?status=active` as `ops` | `ApiResult<Snapshot>` |
+| `getRide({ id })` | GET | `GET /v1/rides/{id}` as `ops` | `ApiResult<RideView>` |
 
-W02 e W03 criam as suas server functions dentro das próprias pastas usando `rideApi`/`internalFetch`/`getToken`.
+W02 and W03 create their server functions inside their own folders using `rideApi`/`internalFetch`/`getToken`.
 
-### 4. Tipos (`lib/contracts.ts`)
+### 4. Types (`lib/contracts.ts`)
 
-Espelhar exatamente `http-api.md` e `events.md` (snake_case como no JSON):
+Mirror exactly `http-api.md` and `events.md` (snake_case as in the JSON):
 
 - `LatLng`, `RideStatus` (`REQUESTED` … `NO_DRIVER`), `DriverStatus` (`AVAILABLE`, `OFFERED`, `ON_TRIP`, `OFFLINE`), `RideMode`.
 - `RideView`, `OfferView`, `Snapshot { as_of_ms, rides, offers, drivers }`.
-- `RideView` com `driver_id?`, `dist_m?`, `fare_cents?` opcionais (omitidos quando ausentes, nunca `null`; CHANGES.md C12); `OfferView { id, ride_id, driver_id, round, expires_at }` (`id = <ride_id>:<seq>`, C01).
-- `Envelope<T> { event_id, type, ride_id, version, occurred_at, payload }` e uma união discriminada por `type` com os 13 payloads de `events.md` (inclusive `RideModeChanged { mode }`, C11; `DriverOffered` com `seq`, `round`, `distance_m`; `RideCancelled.driver_id?` opcional).
-- Mensagens WS: `Hello { t:'hello', pod, server_time_ms }`, `Positions { t:'positions', ts_ms, items: PositionItem[], removed: string[], full }`, `RideEventMsg { t:'ride_event', event }`, `Pong`.
-- `PositionItem { id, lat, lng, heading, speed_kmh, ride_id?, phase? }`. `id` é o `entity_id` completo (`driver:42`, `passenger:7`) e `removed` lista `entity_id` sem posição há mais de 30 s (`http-api.md`, CHANGES.md C21). Centralizar o parse em `parseEntityId()` (`{ kind, num }`).
-- `SimConfig` (para W03).
+- `RideView` with `driver_id?`, `dist_m?`, `fare_cents?` optional (omitted when absent, never `null`; CHANGES.md C12); `OfferView { id, ride_id, driver_id, round, expires_at }` (`id = <ride_id>:<seq>`, C01).
+- `Envelope<T> { event_id, type, ride_id, version, occurred_at, payload }` and a discriminated union by `type` with the 13 payloads from `events.md` (including `RideModeChanged { mode }`, C11; `DriverOffered` with `seq`, `round`, `distance_m`; `RideCancelled.driver_id?` optional).
+- WS messages: `Hello { t:'hello', pod, server_time_ms }`, `Positions { t:'positions', ts_ms, items: PositionItem[], removed: string[], full }`, `RideEventMsg { t:'ride_event', event }`, `Pong`.
+- `PositionItem { id, lat, lng, heading, speed_kmh, ride_id?, phase? }`. `id` is the full `entity_id` (`driver:42`, `passenger:7`) and `removed` lists `entity_id` without a position for more than 30 s (`http-api.md`, CHANGES.md C21). Centralize parsing in `parseEntityId()` (`{ kind, num }`).
+- `SimConfig` (for W03).
 
-### 5. Estado e reconciliação (`lib/reconcile.ts` + `lib/store.ts`)
+### 5. State and reconciliation (`lib/reconcile.ts` + `lib/store.ts`)
 
-Funções **puras** (sem React, sem WebSocket), testadas isoladamente:
+**Pure** functions (no React, no WebSocket), tested in isolation:
 
 ```ts
 interface RideState extends RideView { last_event_type?: string }
 interface PanelState {
-  rides: Record<string, RideState>;          // ativas
-  finished: RideState[];                     // últimas 30 terminadas (mais nova primeiro)
+  rides: Record<string, RideState>;          // active
+  finished: RideState[];                     // last 30 finished (newest first)
   offers: Record<string, OfferView & { seq?: number; distance_m?: number }>;  // PENDING
-  driverStatus: Record<number, DriverStatus>; // só não-AVAILABLE (como no snapshot)
-  positions: Record<string, PositionItem>;    // por entity_id
-  seenEventIds: string[];                     // LRU simples, máx. 5000
+  driverStatus: Record<number, DriverStatus>; // only non-AVAILABLE (as in snapshot)
+  positions: Record<string, PositionItem>;    // by entity_id
+  seenEventIds: string[];                     // simple LRU, max. 5000
 }
 applySnapshot(s: PanelState, snap: Snapshot, buffered: Envelope[]): PanelState
 applyEvent(s: PanelState, env: Envelope): PanelState
@@ -195,36 +194,36 @@ applyPositions(s: PanelState, msg: Positions): PanelState
 
 `applyEvent`:
 
-1. `event_id` já visto → sem mudança.
-2. Corrida conhecida (ativa ou em `finished`) e `env.version <= ride.version` → sem mudança.
-3. Aplicar por tipo e gravar `version = env.version`, `updated_at = occurred_at`:
+1. `event_id` already seen → no change.
+2. Known ride (active or in `finished`) and `env.version <= ride.version` → no change.
+3. Apply by type and record `version = env.version`, `updated_at = occurred_at`:
 
-| Tipo | Efeito no estado |
+| Type | Effect on state |
 |---|---|
-| `RideCreated` | cria corrida `REQUESTED` com `passenger_id`, `pickup`, `dest`, `mode: 'auto'`, `created_at = occurred_at` |
-| `DriverOffered` | corrida `MATCHING` (fica `REQUESTED` até a primeira oferta, C10); `offers[offer_id] = {id, ride_id, driver_id, seq, round, expires_at, distance_m}`; `driverStatus[d] = 'OFFERED'` |
-| `OfferExpired` / `OfferRejected` | remove a oferta; remove `driverStatus[d]` **se** ainda for `OFFERED` |
-| `DriverAssigned` | corrida `ASSIGNED`, `driver_id`; remove a oferta; `driverStatus[d] = 'ON_TRIP'` |
+| `RideCreated` | creates ride `REQUESTED` with `passenger_id`, `pickup`, `dest`, `mode: 'auto'`, `created_at = occurred_at` |
+| `DriverOffered` | ride `MATCHING` (stays `REQUESTED` until the first offer, C10); `offers[offer_id] = {id, ride_id, driver_id, seq, round, expires_at, distance_m}`; `driverStatus[d] = 'OFFERED'` |
+| `OfferExpired` / `OfferRejected` | removes the offer; removes `driverStatus[d]` **if** it is still `OFFERED` |
+| `DriverAssigned` | ride `ASSIGNED`, `driver_id`; removes the offer; `driverStatus[d] = 'ON_TRIP'` |
 | `DriverArrived` | `ARRIVED` |
 | `TripStarted` | `IN_PROGRESS` |
-| `TripCompleted` | `COMPLETED`, `dist_m`, `fare_cents`; remove `driverStatus[d]`; move para `finished` |
-| `RideCancelled` | `CANCELLED`; remove ofertas da corrida; remove `driverStatus[d]` se houver `driver_id` (campo pode estar ausente); move para `finished` |
-| `PassengerNoShow` | `NO_SHOW`; remove `driverStatus[d]`; move para `finished` |
-| `NoDriverFound` | `NO_DRIVER`; remove ofertas da corrida; move para `finished` |
-| `PaymentCaptured` | marca `paid_cents` na corrida (ativa ou em `finished`) |
-| `RideModeChanged` | `mode = payload.mode` (única fonte do modo depois do snapshot; C11) |
+| `TripCompleted` | `COMPLETED`, `dist_m`, `fare_cents`; removes `driverStatus[d]`; moves to `finished` |
+| `RideCancelled` | `CANCELLED`; removes the ride's offers; removes `driverStatus[d]` if `driver_id` is present (field may be absent); moves to `finished` |
+| `PassengerNoShow` | `NO_SHOW`; removes `driverStatus[d]`; moves to `finished` |
+| `NoDriverFound` | `NO_DRIVER`; removes the ride's offers; moves to `finished` |
+| `PaymentCaptured` | marks `paid_cents` on the ride (active or in `finished`) |
+| `RideModeChanged` | `mode = payload.mode` (only source of the mode after the snapshot; C11) |
 
-Evento de corrida **desconhecida** que não seja `RideCreated` (ex.: painel aberto no meio da corrida e evento anterior ao snapshot não está no buffer): criar a corrida com os campos disponíveis e status derivado do tipo; se faltarem `pickup`/`dest`, chamar `getRide` em background (fora da função pura, no store) para completar.
+An **unknown** ride event that is not `RideCreated` (e.g., panel opened mid-ride and an event prior to the snapshot is not in the buffer): create the ride with the available fields and status derived from the type; if `pickup`/`dest` are missing, call `getRide` in the background (outside the pure function, in the store) to complete it.
 
-`applySnapshot`: substitui `rides`, `offers` e `driverStatus` pelo snapshot (versões do snapshot), mantém `positions` e `finished`, depois aplica `buffered` em ordem de chegada com `applyEvent` (que já descarta `version <=`).
+`applySnapshot`: replaces `rides`, `offers`, and `driverStatus` with the snapshot (snapshot versions), keeps `positions` and `finished`, then applies `buffered` in arrival order with `applyEvent` (which already discards `version <=`).
 
-`applyPositions`: `full: true` → substitui todas as posições pelas do lote (entidades fora do viewport somem); `full: false` → mescla. Em ambos os casos, apaga as entidades listadas em `removed` (C21).
+`applyPositions`: `full: true` → replaces all positions with those from the batch (entities outside the viewport disappear); `full: false` → merges. In both cases, deletes the entities listed in `removed` (C21).
 
-O store Zustand guarda `PanelState` + `connection: { status: 'connecting' | 'syncing' | 'live' | 'offline', pod?, clockOffsetMs, lastEventAt? }` e expõe ações que só chamam as funções puras.
+The Zustand store holds `PanelState` + `connection: { status: 'connecting' | 'syncing' | 'live' | 'offline', pod?, clockOffsetMs, lastEventAt? }` and exposes actions that only call the pure functions.
 
-`lib/clock.ts`: `serverNow() = Date.now() + clockOffsetMs`, com `clockOffsetMs = hello.server_time_ms - Date.now()` (W02 usa para a contagem regressiva das ofertas).
+`lib/clock.ts`: `serverNow() = Date.now() + clockOffsetMs`, with `clockOffsetMs = hello.server_time_ms - Date.now()` (W02 uses it for the offer countdown).
 
-### 6. Cliente WebSocket (`lib/ws-client.ts`)
+### 6. WebSocket client (`lib/ws-client.ts`)
 
 ```ts
 new GatewayClient({
@@ -232,33 +231,33 @@ new GatewayClient({
   getViewport: () => BBox,        // [minLng, minLat, maxLng, maxLat]
   fetchSnapshot: () => Promise<ApiResult<Snapshot>>,   // server function
   onHello, onPositions, onSnapshot(snap, buffered), onEvent, onStatus,
-  WebSocketImpl?, now?, setTimeout?                   // injeção para testes
+  WebSocketImpl?, now?, setTimeout?                   // injection for tests
 })
 ```
 
-Sequência de cada (re)conexão, exatamente na ordem de `http-api.md`:
+Sequence for each (re)connection, exactly in the order of `http-api.md`:
 
-1. `status = 'connecting'`; abrir o WebSocket.
-2. Em `open`: enviar `{"t":"viewport","bbox":[...]}` com o viewport atual (bbox do Rio se o mapa ainda não montou). `status = 'syncing'`.
-3. A partir daqui, **guardar** todo `ride_event` recebido num buffer (máx. 5000; estourou → fechar e recomeçar a sincronização).
-4. Chamar `fetchSnapshot()`. Falhou → retry com backoff (1, 2, 4 s), mantendo o buffer.
-5. `onSnapshot(snapshot, buffer)` (o store chama `applySnapshot`), esvaziar o buffer, `status = 'live'`; daí em diante cada `ride_event` vai direto para `onEvent`.
-6. `positions` são aplicadas sempre, inclusive durante `syncing`.
-7. `hello` atualiza `pod` e `clockOffsetMs`.
+1. `status = 'connecting'`; open the WebSocket.
+2. On `open`: send `{"t":"viewport","bbox":[...]}` with the current viewport (the Rio bbox if the map hasn't mounted yet). `status = 'syncing'`.
+3. From here on, **store** every received `ride_event` in a buffer (max. 5000; overflowed → close and restart synchronization).
+4. Call `fetchSnapshot()`. Failed → retry with backoff (1, 2, 4 s), keeping the buffer.
+5. `onSnapshot(snapshot, buffer)` (the store calls `applySnapshot`), clear the buffer, `status = 'live'`; from then on each `ride_event` goes directly to `onEvent`.
+6. `positions` are always applied, including during `syncing`.
+7. `hello` updates `pod` and `clockOffsetMs`.
 
-Resiliência:
+Resilience:
 
-- `ping` a cada 15 s; se nada chegar do servidor (qualquer mensagem) por 35 s, fechar e reconectar.
-- Reconexão com backoff exponencial 500 ms → 10 s, jitter ±20 %, zerado depois de 30 s em `live`.
-- Toda reconexão refaz os passos 1–5 (snapshot novo). `status = 'offline'` entre tentativas.
-- `close()` explícito no unmount (sem reconectar).
+- `ping` every 15 s; if nothing arrives from the server (any message) for 35 s, close and reconnect.
+- Reconnection with exponential backoff 500 ms → 10 s, jitter ±20 %, reset after 30 s in `live`.
+- Every reconnection redoes steps 1–5 (new snapshot). `status = 'offline'` between attempts.
+- explicit `close()` on unmount (without reconnecting).
 
-Viewport: no `moveend` do mapa, com debounce de 300 ms, enviar `viewport` com `map.getBounds()` limitado à bbox do Rio (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`). O próximo `positions` vem com `full: true`.
+Viewport: on the map's `moveend`, with a 300 ms debounce, send `viewport` with `map.getBounds()` limited to the Rio bbox (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`). The next `positions` comes with `full: true`.
 
-### 7. Mapa (`map/*`)
+### 7. Map (`map/*`)
 
-- MapLibre carregado **só no cliente** (import dinâmico em `useEffect` ou componente client-only); nada de `window` no SSR.
-- Estilo (`style.ts`):
+- MapLibre loaded **client-side only** (dynamic import in `useEffect` or client-only component); no `window` in SSR.
+- Style (`style.ts`):
 
   ```ts
   { version: 8,
@@ -267,38 +266,38 @@ Viewport: no `moveend` do mapa, com debounce de 300 ms, enviar `viewport` com `m
     layers: [{ id: 'osm', type: 'raster', source: 'osm' }] }
   ```
 
-- `center: [-43.1729, -22.9068]` (MapLibre usa `[lng, lat]`), `zoom: 12`, `maxBounds: [[-43.85, -23.13], [-43.04, -22.69]]`, `NavigationControl`, atribuição visível.
-- Uma fonte GeoJSON `entities` com uma feature por posição (`properties: { id, kind, num, color, heading, ride_id, phase }`); camadas `drivers` (circle, raio 5–7 conforme zoom, borda branca) e `passengers` (circle, raio 4); rótulo com o número do carro a partir do zoom 15 (`symbol`, opcional).
-- `setData` no máximo a cada `requestAnimationFrame` e só quando `positions`, `driverStatus` ou `rides` mudaram (assinatura seletiva do store). Não usar `maplibregl.Marker` DOM por entidade (700+ marcadores).
-- Cores (`colors.ts`):
+- `center: [-43.1729, -22.9068]` (MapLibre uses `[lng, lat]`), `zoom: 12`, `maxBounds: [[-43.85, -23.13], [-43.04, -22.69]]`, `NavigationControl`, visible attribution.
+- A GeoJSON source `entities` with one feature per position (`properties: { id, kind, num, color, heading, ride_id, phase }`); layers `drivers` (circle, radius 5–7 depending on zoom, white border) and `passengers` (circle, radius 4); label with the car number from zoom 15 onward (`symbol`, optional).
+- `setData` at most once per `requestAnimationFrame` and only when `positions`, `driverStatus`, or `rides` changed (selective store subscription). Do not use `maplibregl.Marker` DOM per entity (700+ markers).
+- Colors (`colors.ts`):
 
-| Entidade / estado | Regra | Cor |
+| Entity / state | Rule | Color |
 |---|---|---|
-| carro disponível | sem entrada em `driverStatus` | `#16a34a` |
-| carro com oferta | `OFFERED` | `#f59e0b` |
-| carro indo ao embarque | `ON_TRIP` e (`phase == 'pickup'` ou corrida `ASSIGNED`/`ARRIVED`) | `#2563eb` |
-| carro em viagem | `ON_TRIP` e (`phase == 'trip'` ou corrida `IN_PROGRESS`) | `#7c3aed` |
-| carro offline | `OFFLINE` | `#6b7280` |
-| passageiro parado | sem corrida ativa | `#0ea5e9` |
-| passageiro com pedido | corrida ativa com esse `passenger_id` em `REQUESTED`…`ARRIVED` | `#ef4444` |
-| passageiro em viagem | `phase == 'trip'` | `#7c3aed`, raio 3 |
+| available car | no entry in `driverStatus` | `#16a34a` |
+| car with offer | `OFFERED` | `#f59e0b` |
+| car heading to pickup | `ON_TRIP` and (`phase == 'pickup'` or ride `ASSIGNED`/`ARRIVED`) | `#2563eb` |
+| car on trip | `ON_TRIP` and (`phase == 'trip'` or ride `IN_PROGRESS`) | `#7c3aed` |
+| offline car | `OFFLINE` | `#6b7280` |
+| stationary passenger | no active ride | `#0ea5e9` |
+| passenger with request | active ride with that `passenger_id` in `REQUESTED`…`ARRIVED` | `#ef4444` |
+| passenger on trip | `phase == 'trip'` | `#7c3aed`, radius 3 |
 
-  Legenda fixa no canto do mapa.
-- `map-context.tsx` (extensão para W02/W03):
-  - `MapProvider` / `useMapInstance(): maplibregl.Map | null` (para features adicionarem as próprias fontes e camadas, ex.: marcadores de embarque/destino).
-  - `useEntityClick(handler: (e: { id: string; kind: 'driver' | 'passenger'; num: number; lngLat: LatLng }) => void)` — clique nas camadas `drivers`/`passengers`.
-  - `useMapClick(handler: (lngLat: LatLng) => void)` — clique fora de entidades.
-  - Cursor `pointer` sobre entidades; popup simples no hover com id, status e velocidade.
+  Fixed legend in the map corner.
+- `map-context.tsx` (extension for W02/W03):
+  - `MapProvider` / `useMapInstance(): maplibregl.Map | null` (for features to add their own sources and layers, e.g., pickup/destination markers).
+  - `useEntityClick(handler: (e: { id: string; kind: 'driver' | 'passenger'; num: number; lngLat: LatLng }) => void)` — click on the `drivers`/`passengers` layers.
+  - `useMapClick(handler: (lngLat: LatLng) => void)` — click outside entities.
+  - `pointer` cursor over entities; simple popup on hover with id, status, and speed.
 
 ### 8. Layout
 
-- Mapa ocupando a tela; barra lateral fixa à direita (≈ 420 px) com abas **Corridas**, **Ofertas**, **Simulador**, **Testes** (componentes importados de `features/rides` e `features/sim`; nos stubs, um texto "em breve").
-- Barra de status: estado da conexão (`live` verde, `syncing` amarelo, `offline` vermelho), `pod` do gateway, número de carros/passageiros no viewport, corridas ativas, idade do último evento.
-- `<Toaster />` (sonner) no layout raiz; `lib/result.ts` exporta `errorMessage(code)` com mensagens em português para os códigos de `http-api.md` (`unauthorized`, `forbidden`, `invalid_query`, `dependency_unavailable`, `invalid_body`, `missing_idempotency_key`, `outside_area`, `not_found`, `not_your_offer`, `offer_not_current`, `offer_lost`, `invalid_state`, `too_far`, `no_position`, `network`; genéricos de CHANGES.md C19), para W02/W03 reutilizarem.
+- Map filling the screen; fixed sidebar on the right (≈ 420 px) with tabs **Rides**, **Offers**, **Simulator**, **Tests** (components imported from `features/rides` and `features/sim`; in stubs, a "coming soon" text).
+- Status bar: connection state (`live` green, `syncing` yellow, `offline` red), gateway `pod`, number of cars/passengers in the viewport, active rides, age of the last event.
+- `<Toaster />` (sonner) in the root layout; `lib/result.ts` exports `errorMessage(code)` with Portuguese messages for the codes in `http-api.md` (`unauthorized`, `forbidden`, `invalid_query`, `dependency_unavailable`, `invalid_body`, `missing_idempotency_key`, `outside_area`, `not_found`, `not_your_offer`, `offer_not_current`, `offer_lost`, `invalid_state`, `too_far`, `no_position`, `network`; generic ones from CHANGES.md C19), for W02/W03 to reuse.
 
 ### 9. Dockerfile (`web/panel/Dockerfile`)
 
-Multi-stage, contexto `web/panel`:
+Multi-stage, context `web/panel`:
 
 ```dockerfile
 FROM node:22-alpine AS build
@@ -318,26 +317,26 @@ EXPOSE 3000
 CMD ["node", ".output/server/index.mjs"]
 ```
 
-(Ajustar o diretório de saída e o comando se a versão do TanStack Start gerar outro entrypoint; manter `pnpm start` equivalente.) `.dockerignore`: `node_modules`, `.output`, `dist`, `.vinxi`, `coverage`. Rota `GET /healthz` → `200 ok` para as probes da I06.
+(Adjust the output directory and the command if the TanStack Start version generates another entrypoint; keep an equivalent `pnpm start`.) `.dockerignore`: `node_modules`, `.output`, `dist`, `.vinxi`, `coverage`. Route `GET /healthz` → `200 ok` for the I06 probes.
 
-## Métricas e logs
+## Metrics and logs
 
-O painel não expõe `/metrics`. Logs do servidor (stdout, JSON simples `{"level","msg","path","status","ms"}`) para cada chamada server-side à Ride API/simulador/worker, **sem** tokens. No navegador, `console.debug` das transições do `GatewayClient` (atrás de `localStorage.debug = 'panel'`).
+The panel does not expose `/metrics`. Server logs (stdout, simple JSON `{"level","msg","path","status","ms"}`) for each server-side call to the Ride API/simulator/worker, **without** tokens. In the browser, `console.debug` of `GatewayClient` transitions (behind `localStorage.debug = 'panel'`).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build` passam em `web/panel`.
-- [ ] `docker build -t ridematching/panel:dev web/panel` gera imagem que sobe com `docker run -p 3000:3000` e responde `/healthz`.
-- [ ] Nenhum `process.env` fora de `src/server/**`; `DEV_JWT_SECRET` não aparece no código; tokens nunca chegam ao navegador (verificável no DevTools: nenhuma resposta de server function contém `token`).
-- [ ] Testes de `reconcile.ts`: snapshot + buffer (evento com `version` ≤ snapshot descartado, maior aplicado); dedupe por `event_id`; cada um dos 13 tipos produz o estado da tabela (inclusive `RideModeChanged` → `mode`); corrida que termina vai para `finished`; evento de corrida desconhecida cria a corrida; `OfferExpired` não "libera" um carro que já está `ON_TRIP` por outra corrida; `applyPositions` com `full` true/false e com `removed` apagando entidades; `RideView` sem `driver_id`/`dist_m`/`fare_cents` aceito.
-- [ ] Testes de `ws-client.ts` com WebSocket fake: ordem `open → viewport enviado → fetchSnapshot chamado → onSnapshot com os eventos recebidos no meio`; eventos que chegam antes do snapshot não vão para `onEvent`; reconexão refaz a sequência; timeout de 35 s sem mensagens fecha e reconecta.
-- [ ] Mapa centrado em `-22.9068, -43.1729`, zoom 12, tiles OSM com atribuição; carros e passageiros aparecem e se movem com o cluster de M2 no ar.
-- [ ] Mover o mapa envia `viewport` (verificável no DevTools → WS) e as entidades fora da área somem no próximo envio `full`.
-- [ ] Cores mudam ao vivo quando um carro recebe oferta / é atribuído (verificável depois da W02, ou injetando eventos no teste).
-- [ ] Derrubar o gateway (`kubectl -n rm delete pod -l app.kubernetes.io/name=gateway` ou equivalente) mostra `offline` e o painel volta a `live` sozinho com estado consistente.
-- [ ] `useMapInstance`, `useEntityClick`, `useMapClick`, `rideApi`, `getToken`, `internalFetch`, `errorMessage` exportados e documentados com JSDoc curto.
+- [ ] `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build` pass in `web/panel`.
+- [ ] `docker build -t ridematching/panel:dev web/panel` generates an image that comes up with `docker run -p 3000:3000` and responds on `/healthz`.
+- [ ] No `process.env` outside `src/server/**`; `DEV_JWT_SECRET` does not appear in the code; tokens never reach the browser (verifiable in DevTools: no server function response contains `token`).
+- [ ] Tests for `reconcile.ts`: snapshot + buffer (event with `version` ≤ snapshot discarded, higher applied); dedupe by `event_id`; each of the 13 types produces the table state (including `RideModeChanged` → `mode`); a ride that finishes goes to `finished`; an event for an unknown ride creates the ride; `OfferExpired` does not "release" a car that is already `ON_TRIP` for another ride; `applyPositions` with `full` true/false and with `removed` deleting entities; `RideView` without `driver_id`/`dist_m`/`fare_cents` accepted.
+- [ ] Tests for `ws-client.ts` with a fake WebSocket: order `open → viewport enviado → fetchSnapshot chamado → onSnapshot com os eventos recebidos no meio`; events that arrive before the snapshot do not go to `onEvent`; reconnection redoes the sequence; a 35 s timeout without messages closes and reconnects.
+- [ ] Map centered on `-22.9068, -43.1729`, zoom 12, OSM tiles with attribution; cars and passengers appear and move with the M2 cluster running.
+- [ ] Moving the map sends `viewport` (verifiable in DevTools → WS) and entities outside the area disappear on the next `full` send.
+- [ ] Colors change live when a car receives an offer / is assigned (verifiable after W02, or by injecting events in the test).
+- [ ] Taking down the gateway (`kubectl -n rm delete pod -l app.kubernetes.io/name=gateway` or equivalent) shows `offline` and the panel returns to `live` on its own with consistent state.
+- [ ] `useMapInstance`, `useEntityClick`, `useMapClick`, `rideApi`, `getToken`, `internalFetch`, `errorMessage` exported and documented with short JSDoc.
 
-## Como testar
+## How to test
 
 ```bash
 cd web/panel
@@ -345,26 +344,26 @@ pnpm install
 pnpm test            # vitest run
 pnpm typecheck && pnpm lint
 
-# contra o cluster (port-forwards do Tilt: rideapi 18082, gateway 18083, simulator 18084, worker 18085)
+# against the cluster (Tilt port-forwards: rideapi 18082, gateway 18083, simulator 18084, worker 18085)
 RIDEAPI_URL=http://localhost:18082 GATEWAY_WS_URL=ws://localhost:18083/ws \
 SIMULATOR_URL=http://localhost:18084 WORKER_ADMIN_URL=http://localhost:18085 pnpm dev
-# abrir http://localhost:3000
+# open http://localhost:3000
 
 docker build -t ridematching/panel:dev .
 docker run --rm -p 3000:3000 -e RIDEAPI_URL=http://host.docker.internal:18082 ridematching/panel:dev
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **`[lng, lat]` vs `{lat, lng}`**: MapLibre e GeoJSON usam `[lng, lat]`; os contratos usam objetos `{lat, lng}`. Converter num só lugar (`lib/geo.ts`).
-- **Snapshot antes do WebSocket**: buscar o snapshot e depois conectar perde eventos do intervalo. A ordem é sempre WS → viewport → snapshot.
-- **Aplicar evento durante `syncing`**: sem buffer, o snapshot sobrescreve um evento mais novo. Guarde e reaplique.
-- **MapLibre no SSR**: importar `maplibre-gl` no topo de um módulo usado pelo servidor quebra o build/SSR. Carregue só no cliente e importe o CSS (`maplibre-gl/dist/maplibre-gl.css`).
-- **Re-render por posição**: guardar posições num estado React que re-renderiza a árvore a cada mensagem trava a UI. Atualize a fonte GeoJSON fora do ciclo de render (assinatura do store + `requestAnimationFrame`).
-- **`GATEWAY_WS_URL` é público**: é a URL que o **navegador** usa (port-forward `localhost:18083`), não a interna `gateway.rm.svc`.
-- **Tokens expirados**: o JWT de dev vale 12 h; sem renovação, o painel aberto à noite falha de manhã com 401. O cache renova antes e o 401 invalida.
-- **Server function que lança**: erros HTTP viram exceção genérica no cliente e se perde o código (`offer_lost`…). Devolva `ApiResult`.
-- **Uso dos tiles OSM**: é para desenvolvimento leve; não faça prefetch agressivo nem aumente `maxzoom`.
+- **`[lng, lat]` vs `{lat, lng}`**: MapLibre and GeoJSON use `[lng, lat]`; the contracts use `{lat, lng}` objects. Convert in a single place (`lib/geo.ts`).
+- **Snapshot before WebSocket**: fetching the snapshot and then connecting loses events from the interval. The order is always WS → viewport → snapshot.
+- **Applying an event during `syncing`**: without a buffer, the snapshot overwrites a newer event. Store it and reapply.
+- **MapLibre in SSR**: importing `maplibre-gl` at the top of a module used by the server breaks the build/SSR. Load it only on the client and import the CSS (`maplibre-gl/dist/maplibre-gl.css`).
+- **Re-render on position**: storing positions in React state that re-renders the tree on every message freezes the UI. Update the GeoJSON source outside the render cycle (store subscription + `requestAnimationFrame`).
+- **`GATEWAY_WS_URL` is public**: it is the URL that the **browser** uses (port-forward `localhost:18083`), not the internal `gateway.rm.svc`.
+- **Expired tokens**: the dev JWT is valid for 12 h; without renewal, the panel opened at night fails in the morning with 401. The cache renews beforehand and the 401 invalidates.
+- **Server function that throws**: HTTP errors become a generic exception on the client and the code is lost (`offer_lost`…). Return `ApiResult`.
+- **Use of OSM tiles**: it is for light development; do not do aggressive prefetching or increase `maxzoom`.
 
-## Notas do implementador
+## Implementer notes
 

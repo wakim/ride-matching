@@ -1,6 +1,6 @@
 ---
 id: B09
-title: Outbox Relay com advisory lock
+title: Outbox Relay with advisory lock
 track: backend
 status: todo
 assignee: ""
@@ -8,72 +8,72 @@ depends_on: [F02]
 contracts: [database.md, events.md, kafka.md, config.md]
 ---
 
-## Contexto
+## Context
 
-As activities do `RideWorkflow` (B05, B06) gravam a mudança na corrida **e** o evento na tabela `outbox` na mesma transação (helper `internal/platform/outbox`). Ninguém escreve direto no Kafka: isso evita a escrita dupla Postgres + Kafka (ADR-04). O Relay é quem leva cada linha pendente da `outbox` para o tópico `ride-events`, de onde o Gateway (B10) repassa ao painel e o simulador (B11/B12) descobre para onde dirigir.
+The `RideWorkflow` activities (B05, B06) write the ride change **and** the event to the `outbox` table in the same transaction (helper `internal/platform/outbox`). Nobody writes directly to Kafka: this avoids the dual write to Postgres + Kafka (ADR-04). The Relay is what takes each pending row from the `outbox` to the `ride-events` topic, from where the Gateway (B10) forwards it to the dashboard and the simulator (B11/B12) discovers where to drive.
 
-Rodam 2 réplicas, mas só uma publica: o líder é quem segura `pg_try_advisory_lock(727274)` numa **conexão dedicada**. Se a conexão cai, a sessão do Postgres morre, o lock é solto e a outra réplica assume. A publicação é at-least-once: o Relay pode cair depois de publicar e antes de marcar `published_at`; nesse caso republica e os consumidores deduplicam por `event_id`.
+2 replicas run, but only one publishes: the leader is the one holding `pg_try_advisory_lock(727274)` on a **dedicated connection**. If the connection drops, the Postgres session dies, the lock is released and the other replica takes over. Publishing is at-least-once: the Relay may crash after publishing and before marking `published_at`; in that case it republishes and consumers deduplicate by `event_id`.
 
-## Objetivo
+## Objective
 
-Binário `relay` que elege um líder por advisory lock, lê a `outbox` pendente em ordem (`created_at, event_id`), publica em `ride-events` com chave `ride_id` e headers `event_id`, `type` e `traceparent` (copiado de `outbox.traceparent`, `CHANGES.md` C13), com `occurred_at` = `outbox.created_at`, e só marca `published_at` depois do ack.
+`relay` binary that elects a leader via advisory lock, reads the pending `outbox` in order (`created_at, event_id`), publishes to `ride-events` with key `ride_id` and headers `event_id`, `type` and `traceparent` (copied from `outbox.traceparent`, `CHANGES.md` C13), with `occurred_at` = `outbox.created_at`, and only marks `published_at` after the ack.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
 - `cmd/relay/main.go`.
-- `internal/relay`: eleição de líder, loop de publicação, acesso ao banco, métricas.
-- Testes de unidade (montagem do envelope/registro) e integração (Postgres + Redpanda).
+- `internal/relay`: leader election, publish loop, database access, metrics.
+- Unit tests (envelope/record assembly) and integration tests (Postgres + Redpanda).
 
-**Fora**
+**Out of scope**
 
-- Escrita na outbox (activities, F02 `outbox.Insert`).
-- Migrations/schema (I03; nos testes, o teste aplica o DDL da tabela `outbox` de `database.md`).
-- Limpeza de linhas antigas publicadas (não pedido).
-- Deploy (I06; 2 réplicas fixas).
+- Writing to the outbox (activities, F02 `outbox.Insert`).
+- Migrations/schema (I03; in tests, the test applies the `outbox` table DDL from `database.md`).
+- Cleanup of old published rows (not requested).
+- Deploy (I06; 2 fixed replicas).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/modify:
 
 - `cmd/relay/main.go`
 - `internal/relay/**`
-- Acréscimos mínimos em `go.mod`/`go.sum`.
+- Minimal additions to `go.mod`/`go.sum`.
 
-Layout sugerido:
+Suggested layout:
 
 ```
 internal/relay/
-  leader.go         // Leader: conexão dedicada, pg_try_advisory_lock, heartbeat
-  relay.go          // Relay: loop de publicação enquanto líder
-  store.go          // FetchPending, MarkPublished, PendingStats (pool pgx)
-  record.go         // linha da outbox -> events.Envelope -> *kgo.Record
+  leader.go         // Leader: dedicated connection, pg_try_advisory_lock, heartbeat
+  relay.go          // Relay: publish loop while leader
+  store.go          // FetchPending, MarkPublished, PendingStats (pgx pool)
+  record.go         // outbox row -> events.Envelope -> *kgo.Record
   metrics.go
   record_test.go
   relay_integration_test.go     // //go:build integration
 ```
 
-## Especificação
+## Specification
 
-### Configuração
+### Configuration
 
-Comuns: `SERVICE_NAME` (`relay`), `ADMIN_ADDR`, `LOG_LEVEL`, `KAFKA_BROKERS`, `PG_DSN`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
-Específicas: `RELAY_BATCH` (default `200`), `RELAY_POLL_MS` (default `100`).
+Common: `SERVICE_NAME` (`relay`), `ADMIN_ADDR`, `LOG_LEVEL`, `KAFKA_BROKERS`, `PG_DSN`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Specific: `RELAY_BATCH` (default `200`), `RELAY_POLL_MS` (default `100`).
 
-Constantes internas:
+Internal constants:
 
-| Constante | Valor |
+| Constant | Value |
 |---|---|
 | `advisoryLockKey` | `727274` |
-| `leaderInterval` | `2s` (tentativa de lock do seguidor e heartbeat do líder) |
+| `leaderInterval` | `2s` (follower lock attempt and leader heartbeat) |
 | `heartbeatTimeout` | `1s` |
 | `produceTimeout` | `10s` |
 | `statsInterval` | `5s` |
-| backoff de erro | 100 ms ×2, máx. 5 s |
-| tópico | `ride-events` |
+| error backoff | 100 ms ×2, max. 5 s |
+| topic | `ride-events` |
 
-### Eleição de líder (`leader.go`)
+### Leader election (`leader.go`)
 
 ```go
 type Leader struct {
@@ -84,54 +84,54 @@ type Leader struct {
     log      *slog.Logger
 }
 
-// Run bloqueia até ctx ser cancelado. Sempre que vira líder, chama lead(leadCtx) numa goroutine;
-// leadCtx é cancelado no instante em que a liderança é perdida (ou no shutdown).
-// Run só volta a tentar o lock depois que lead retornou.
+// Run blocks until ctx is canceled. Whenever it becomes leader, it calls lead(leadCtx) in a goroutine;
+// leadCtx is canceled the instant leadership is lost (or on shutdown).
+// Run only tries the lock again after lead returns.
 func (l *Leader) Run(ctx context.Context, lead func(leadCtx context.Context)) error
 ```
 
-Pseudocódigo:
+Pseudocode:
 
 ```text
 Run(ctx):
   for ctx alive:
-    conn, err = pgx.Connect(ctx, dsn)          # conexão DEDICADA (*pgx.Conn), NÃO do pool
+    conn, err = pgx.Connect(ctx, dsn)          # DEDICATED connection (*pgx.Conn), NOT from the pool
     if err: log; sleep(backoff); continue
     leader = false
-    ticker = every 2s (primeira tentativa imediata)
+    ticker = every 2s (first attempt immediate)
     loop:
       select ctx.Done(): goto shutdown
       tick:
         if !leader:
           ok, err = conn.QueryRow(ctx(1s), "SELECT pg_try_advisory_lock($1)", 727274).Scan(&ok)
-          if err: goto lost                     # conexão ruim
+          if err: goto lost                     # bad connection
           if ok: leader = true; gauge rm_relay_is_leader=1; leader_changes{transition="acquired"}++
                  leadCtx, cancelLead = context.WithCancel(ctx); done = go lead(leadCtx)
         else:
-          # heartbeat: a sessão ainda existe E ainda segura o lock
+          # heartbeat: the session still exists AND still holds the lock
           err = conn.QueryRow(ctx(1s),
              "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND granted AND pid=pg_backend_pid())",
              727274).Scan(&held)
           if err or !held: goto lost
     lost:
       if leader: cancelLead(); <-done; gauge=0; leader_changes{transition="lost"}++; log.Warn
-      conn.Close(ctx); sleep(backoff); continue    # nova conexão, volta a ser seguidor
+      conn.Close(ctx); sleep(backoff); continue    # new connection, becomes follower again
   shutdown:
       if leader: cancelLead(); <-done
-                 conn.Exec(ctx(2s), "SELECT pg_advisory_unlock($1)", 727274)   # o outro assume já, sem esperar
+                 conn.Exec(ctx(2s), "SELECT pg_advisory_unlock($1)", 727274)   # the other takes over immediately, without waiting
                  gauge=0
       conn.Close
 ```
 
-Regras:
+Rules:
 
-- **Não** chame `pg_try_advisory_lock` de novo enquanto é líder: advisory locks de sessão são reentrantes e o contador cresceria. O heartbeat do líder usa `pg_locks`.
-- Use `pgx.Connect` (uma conexão crua) para o lock; um `pgxpool` poderia devolver a conexão ao pool ou trocá-la, e o lock ficaria preso numa conexão que o código não controla.
-- Leitura e marcação da outbox usam o **pool** (`internal/platform/pgx`), não a conexão do lock (assim uma query lenta não atrasa o heartbeat).
-- Janela de dois publicadores: se o servidor derrubar a sessão do líder sem que ele perceba, o seguidor pode pegar o lock até ~2–3 s antes de o antigo notar no heartbeat. Isso só gera duplicatas (at-least-once), que os consumidores removem por `event_id`. Para reduzir a janela, o loop de publicação confere `leadCtx.Err()` antes de cada produce e antes de cada marcação.
-- Opcional: `tcp_keepalives_idle=5` etc. no DSN da conexão dedicada; registre se usar.
+- **Do not** call `pg_try_advisory_lock` again while you are leader: session advisory locks are reentrant and the counter would grow. The leader heartbeat uses `pg_locks`.
+- Use `pgx.Connect` (a raw connection) for the lock; a `pgxpool` could return the connection to the pool or swap it, and the lock would get stuck on a connection the code does not control.
+- Reading and marking the outbox use the **pool** (`internal/platform/pgx`), not the lock connection (so a slow query does not delay the heartbeat).
+- Two-publisher window: if the server drops the leader session without it noticing, the follower can acquire the lock up to ~2–3 s before the old leader notices on the heartbeat. This only generates duplicates (at-least-once), which consumers remove by `event_id`. To reduce the window, the publish loop checks `leadCtx.Err()` before each produce and before each marking.
+- Optional: `tcp_keepalives_idle=5` etc. in the dedicated connection DSN; record it if you use it.
 
-### Publicação (`relay.go`)
+### Publishing (`relay.go`)
 
 ```go
 type Relay struct {
@@ -139,12 +139,12 @@ type Relay struct {
     producer Producer       // franz-go
     batch    int            // RELAY_BATCH
     pollWait time.Duration  // RELAY_POLL_MS
-    afterProduce func() error   // gancho de teste: nil em produção
+    afterProduce func() error   // test hook: nil in production
     m        *Metrics
     log      *slog.Logger
 }
 
-func (r *Relay) Lead(leadCtx context.Context)   // passado para Leader.Run; retorna quando leadCtx é cancelado
+func (r *Relay) Lead(leadCtx context.Context)   // passed to Leader.Run; returns when leadCtx is canceled
 ```
 
 ```text
@@ -158,37 +158,37 @@ Lead(leadCtx):
     if err: errors{stage="fetch"}++; sleep(backoff); continue
     if len(rows) == 0: sleep(pollWait); continue
 
-    recs = [toRecord(leadCtx, row) for row in rows]      # mesma ordem
+    recs = [toRecord(leadCtx, row) for row in rows]      # same order
     if leadCtx.Err(): return
     ctx, cancel = WithTimeout(leadCtx, produceTimeout)
     results = producer.ProduceSync(ctx, recs...)
     if results.FirstErr() != nil:
         errors{stage="produce"}++; log.Warn
-        # NÃO marca nenhuma linha do lote, nem as que tiveram ack: assim a ordem por ride_id
-        # se mantém (republicar é seguro; consumidores deduplicam por event_id).
+        # does NOT mark any row in the batch, not even those that were acked: this way the order by ride_id
+        # is maintained (republishing is safe; consumers deduplicate by event_id).
         sleep(backoff); continue
     rm_relay_published_total += len(recs)
-    if afterProduce != nil: if err = afterProduce(); err != nil: return   # simula crash (teste)
+    if afterProduce != nil: if err = afterProduce(); err != nil: return   # simulates crash (test)
 
     err = store.MarkPublished(ctx, ids)
         UPDATE outbox SET published_at = now() WHERE event_id = ANY($1)
-    if err: errors{stage="mark"}++; log.Warn   # linhas serão republicadas (duplicatas)
-    if len(rows) < batch: sleep(pollWait)      # lote cheio: segue sem esperar
+    if err: errors{stage="mark"}++; log.Warn   # rows will be republished (duplicates)
+    if len(rows) < batch: sleep(pollWait)      # full batch: continue without waiting
 ```
 
-Por que `published_at IS NULL` e não um watermark de id (ADR-04): `created_at` é o `now()` do **início** da transação da activity. Uma transação longa que começou antes pode comitar depois de outras já publicadas; com watermark ela seria pulada para sempre. Com `published_at IS NULL` ela aparece no próximo ciclo. Dentro de uma mesma corrida as activities são sequenciais (um workflow), então a ordem por `ride_id` é a de `created_at`.
+Why `published_at IS NULL` and not an id watermark (ADR-04): `created_at` is the `now()` of the **start** of the activity transaction. A long transaction that started earlier can commit after others already published; with a watermark it would be skipped forever. With `published_at IS NULL` it shows up in the next cycle. Within the same ride the activities are sequential (one workflow), so the order by `ride_id` is that of `created_at`.
 
-### Registro Kafka (`record.go`)
+### Kafka record (`record.go`)
 
 ```go
 func toRecord(ctx context.Context, row OutboxRow) (*kgo.Record, error) {
     env := events.Envelope{
-        EventID:    row.EventID,          // uuid texto
+        EventID:    row.EventID,          // text uuid
         Type:       row.Type,
         RideID:     row.RideID,
         Version:    row.Version,
-        OccurredAt: row.CreatedAt.UTC(),  // = outbox.created_at (C13); RFC 3339 com ms, ex.: 2026-12-10T21:00:00.123Z
-        Payload:    row.Payload,          // json.RawMessage do jsonb, sem re-decodificar
+        OccurredAt: row.CreatedAt.UTC(),  // = outbox.created_at (C13); RFC 3339 with ms, e.g.: 2026-12-10T21:00:00.123Z
+        Payload:    row.Payload,          // json.RawMessage from jsonb, without re-decoding
     }
     value, err := json.Marshal(env)
     rec := &kgo.Record{
@@ -200,8 +200,8 @@ func toRecord(ctx context.Context, row OutboxRow) (*kgo.Record, error) {
             {Key: "type",     Value: []byte(row.Type)},
         },
     }
-    // traceparent: o contexto W3C gravado pela activity (outbox.traceparent, C13), copiado tal qual.
-    // NULL → sem header. Assim o trace liga activity → Kafka → consumidores.
+    // traceparent: the W3C context recorded by the activity (outbox.traceparent, C13), copied as is.
+    // NULL → no header. This way the trace links activity → Kafka → consumers.
     if row.Traceparent != nil && *row.Traceparent != "" {
         kafkax.SetHeader(rec, events.HeaderTraceparent, *row.Traceparent)
     }
@@ -209,98 +209,98 @@ func toRecord(ctx context.Context, row OutboxRow) (*kgo.Record, error) {
 }
 ```
 
-- O span próprio do Relay (`relay.publish`, opcional) pode usar `kafkax.ContextFromTraceparent` (F02) como pai, mas **não** substitui o header: o valor publicado é o da coluna.
+- The Relay's own span (`relay.publish`, optional) can use `kafkax.ContextFromTraceparent` (F02) as parent, but **does not** replace the header: the published value is the one from the column.
 
-- Use o tipo `events.Envelope` da F02 (campos/JSON tags de `events.md`). Se `OccurredAt` for `string` no tipo da F02, formate com `time.RFC3339Nano` truncado a ms.
-- `payload` vem do `jsonb`; leia como `[]byte`/`json.RawMessage` e repasse intacto.
-- Producer: `acks=all`, idempotente, `linger ≤ 5 ms` (helper `kafkax`). Não paralelize o produce de um lote.
+- Use the `events.Envelope` type from F02 (fields/JSON tags from `events.md`). If `OccurredAt` is `string` in the F02 type, format it with `time.RFC3339Nano` truncated to ms.
+- `payload` comes from the `jsonb`; read it as `[]byte`/`json.RawMessage` and pass it through intact.
+- Producer: `acks=all`, idempotent, `linger ≤ 5 ms` (`kafkax` helper). Do not parallelize the produce of a batch.
 
-### Métricas de backlog
+### Backlog metrics
 
-A cada `statsInterval`, **cada** réplica (líder ou não) roda:
+Every `statsInterval`, **each** replica (leader or not) runs:
 
 ```sql
 SELECT count(*), coalesce(extract(epoch FROM now() - min(created_at)), 0)
   FROM outbox WHERE published_at IS NULL;
 ```
 
-e atualiza `rm_relay_pending_rows` e `rm_relay_oldest_pending_seconds`. Assim o backlog fica visível mesmo sem líder. Dashboards devem usar `max()` entre pods.
+and updates `rm_relay_pending_rows` and `rm_relay_oldest_pending_seconds`. This way the backlog is visible even without a leader. Dashboards should use `max()` across pods.
 
 ### `main.go`
 
 ```text
 cfg := config.Load()          # + RELAY_BATCH, RELAY_POLL_MS
-log, otel, admin (readyz = pool.Ping ok && kafka Ping ok; NÃO depende de ser líder)
+log, otel, admin (readyz = pool.Ping ok && kafka Ping ok; does NOT depend on being leader)
 pool := pgx.NewPool(ctx, cfg.PGDSN)
 cl := kafkax.NewProducerClient(cfg)
 relay := relay.New(...); leader := relay.NewLeader(cfg.PGDSN, 727274, 2s, ...)
 go stats loop
 go leader.Run(runCtx, relay.Lead)
 <-SIGTERM
-cancel(runCtx)  -> Lead termina o produce/mark em curso (contexto do lote com prazo próprio de 10 s),
-                   Leader solta o lock explicitamente
+cancel(runCtx)  -> Lead finishes the in-flight produce/mark (batch context with its own 10 s deadline),
+                   Leader releases the lock explicitly
 cl.Flush; cl.Close; pool.Close; admin.Shutdown; otel shutdown      # total ≤ 20 s
 ```
 
-## Métricas e logs
+## Metrics and logs
 
 Label `service="relay"`.
 
-| Métrica | Tipo | Labels | Significado |
+| Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `rm_relay_is_leader` | gauge | — | 1 se este pod segura o advisory lock |
-| `rm_relay_leader_changes_total` | counter | `transition` = `acquired` \| `lost` | mudanças de liderança |
-| `rm_relay_published_total` | counter | `type` | eventos publicados com ack (conta duplicatas) |
-| `rm_relay_errors_total` | counter | `stage` = `fetch` \| `produce` \| `mark` \| `heartbeat` \| `connect` | falhas |
-| `rm_relay_pending_rows` | gauge | — | linhas com `published_at IS NULL` |
-| `rm_relay_oldest_pending_seconds` | gauge | — | idade da linha pendente mais antiga |
-| `rm_relay_batch_size` | histogram | — | linhas por lote publicado |
-| `rm_relay_publish_duration_seconds` | histogram | — | produce + mark de um lote |
+| `rm_relay_is_leader` | gauge | — | 1 if this pod holds the advisory lock |
+| `rm_relay_leader_changes_total` | counter | `transition` = `acquired` \| `lost` | leadership changes |
+| `rm_relay_published_total` | counter | `type` | events published with ack (counts duplicates) |
+| `rm_relay_errors_total` | counter | `stage` = `fetch` \| `produce` \| `mark` \| `heartbeat` \| `connect` | failures |
+| `rm_relay_pending_rows` | gauge | — | rows with `published_at IS NULL` |
+| `rm_relay_oldest_pending_seconds` | gauge | — | age of the oldest pending row |
+| `rm_relay_batch_size` | histogram | — | rows per published batch |
+| `rm_relay_publish_duration_seconds` | histogram | — | produce + mark of a batch |
 
-Logs: `info` ao ganhar/perder liderança (com `pid` do backend Postgres); `warn` em erro de produce/mark/heartbeat; `debug` por lote (`rows`, `duration_ms`). Em `debug`, por evento: `event_id`, `ride_id`, `type`.
+Logs: `info` when gaining/losing leadership (with the Postgres backend `pid`); `warn` on produce/mark/heartbeat error; `debug` per batch (`rows`, `duration_ms`). In `debug`, per event: `event_id`, `ride_id`, `type`.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `go build ./cmd/relay` e lint passam; `go test ./internal/relay/...` passa sem Docker.
-- [ ] Unidade: `toRecord` gera chave `ride_id`, headers `event_id` e `type`, valor que decodifica em `events.Envelope` com `occurred_at` = `created_at` da linha em RFC 3339 UTC e `payload` idêntico ao `jsonb`; com `traceparent` preenchido na linha, o header `traceparent` tem exatamente esse valor; com `traceparent` NULL, não há header.
-- [ ] Integração (`postgres:16` + Redpanda; o teste cria a tabela `outbox` (inclusive a coluna `traceparent`) e o índice `outbox_pending` de `database.md` e o tópico `ride-events` com 12 partições): 500 linhas inseridas (10 corridas × 50 versões) são publicadas, todas ficam com `published_at` preenchido, e para cada `ride_id` as `version` chegam em ordem crescente na partição.
-- [ ] Integração, linha atrasada: uma linha com `created_at` anterior às já publicadas, inserida depois, também é publicada (prova de que não há watermark).
-- [ ] Integração, dois relays: duas instâncias (cada uma com seu `Leader` e conexão dedicada) no mesmo banco; exatamente uma tem `rm_relay_is_leader=1`; sem falhas injetadas, cada `event_id` aparece **uma única vez** no tópico.
-- [ ] Integração, failover: `SELECT pg_terminate_backend(pid)` na conexão dedicada do líder (de uma conexão admin do teste) → o líder antigo para de publicar e `rm_relay_is_leader` vai a 0 em ≤ 3 s; o outro assume em ≤ 5 s e publica linhas novas inseridas depois.
-- [ ] Integração, shutdown: cancelar o contexto do líder libera o lock (`pg_advisory_unlock`) e o seguidor assume em ≤ `leaderInterval` + 1 s.
-- [ ] Integração, crash entre publicar e marcar: com `afterProduce` retornando erro, o lote é publicado mas não marcado; ao subir outro relay, os mesmos `event_id` são publicados de novo (o teste vê 2 registros com o mesmo header `event_id`), e um consumidor de teste que deduplica por `event_id` vê cada evento uma vez.
-- [ ] Integração, broker fora: com produce falhando, nenhuma linha é marcada; quando o broker volta, tudo é publicado.
-- [ ] O líder nunca chama `pg_try_advisory_lock` mais de uma vez por sessão (verificável: após 10 s como líder, `pg_locks` mostra o lock e um único `pg_advisory_unlock` o libera).
-- [ ] Métricas da tabela expostas em `/metrics`.
+- [ ] `go build ./cmd/relay` and lint pass; `go test ./internal/relay/...` passes without Docker.
+- [ ] Unit: `toRecord` generates key `ride_id`, headers `event_id` and `type`, value that decodes into `events.Envelope` with `occurred_at` = the row's `created_at` in RFC 3339 UTC and `payload` identical to the `jsonb`; with `traceparent` filled in the row, the `traceparent` header has exactly that value; with `traceparent` NULL, there is no header.
+- [ ] Integration (`postgres:16` + Redpanda; the test creates the `outbox` table (including the `traceparent` column) and the `outbox_pending` index from `database.md` and the `ride-events` topic with 12 partitions): 500 inserted rows (10 rides × 50 versions) are published, all of them end up with `published_at` filled, and for each `ride_id` the `version`s arrive in increasing order in the partition.
+- [ ] Integration, late row: a row with `created_at` earlier than those already published, inserted later, is also published (proof that there is no watermark).
+- [ ] Integration, two relays: two instances (each with its own `Leader` and dedicated connection) on the same database; exactly one has `rm_relay_is_leader=1`; with no injected failures, each `event_id` appears **exactly once** in the topic.
+- [ ] Integration, failover: `SELECT pg_terminate_backend(pid)` on the leader's dedicated connection (from a test admin connection) → the old leader stops publishing and `rm_relay_is_leader` goes to 0 in ≤ 3 s; the other takes over in ≤ 5 s and publishes new rows inserted afterwards.
+- [ ] Integration, shutdown: cancelling the leader's context releases the lock (`pg_advisory_unlock`) and the follower takes over in ≤ `leaderInterval` + 1 s.
+- [ ] Integration, crash between publishing and marking: with `afterProduce` returning an error, the batch is published but not marked; when another relay starts, the same `event_id`s are published again (the test sees 2 records with the same `event_id` header), and a test consumer that deduplicates by `event_id` sees each event once.
+- [ ] Integration, broker down: with produce failing, no row is marked; when the broker comes back, everything is published.
+- [ ] The leader never calls `pg_try_advisory_lock` more than once per session (verifiable: after 10 s as leader, `pg_locks` shows the lock and a single `pg_advisory_unlock` releases it).
+- [ ] Metrics from the table exposed at `/metrics`.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/relay/...
 go test -tags integration ./internal/relay/...
 make lint
 
-# manual: dois relays locais
+# manual: two local relays
 PG_DSN=postgres://rm:rm@localhost:5432/rm?sslmode=disable KAFKA_BROKERS=localhost:9092 ADMIN_ADDR=:9091 go run ./cmd/relay &
 PG_DSN=... KAFKA_BROKERS=... ADMIN_ADDR=:9092 go run ./cmd/relay &
 curl -s localhost:9091/metrics | grep rm_relay_is_leader
 psql "$PG_DSN" -c "SELECT pid FROM pg_locks WHERE locktype='advisory' AND objid=727274"
-psql "$PG_DSN" -c "SELECT pg_terminate_backend(<pid>)"     # o outro deve assumir
+psql "$PG_DSN" -c "SELECT pg_terminate_backend(<pid>)"     # the other should take over
 rpk topic consume ride-events -n 5 --print-headers
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Lock no pool.** `pool.Exec("SELECT pg_try_advisory_lock…")` prende o lock numa conexão qualquer do pool; o heartbeat pode rodar em outra e o lock nunca é solto. Use `*pgx.Conn` dedicada.
-- **Reentrância.** Chamar `pg_try_advisory_lock` a cada 2 s sendo líder empilha o lock; um único `pg_advisory_unlock` não solta. Heartbeat via `pg_locks`.
-- **Marcar parcialmente após erro de produce.** Marcar só os que tiveram ack pode publicar `version` 3 antes da 2; consumidores ignoram `version ≤ última vista` e perderiam a 2. Em erro, não marque nada.
-- **Watermark por id/`created_at`.** Pula transações que comitam fora de ordem. Sempre `published_at IS NULL`.
-- **`created_at` como `time.Time` local.** Converta para UTC antes de serializar `occurred_at`.
-- **Gerar um traceparent novo** no Relay quebra a ligação com a activity; o header vem da coluna `outbox.traceparent` (C13).
-- **Re-decodificar `payload`** em `map[string]any` muda a ordem/forma dos campos e números; repasse o `jsonb` bruto.
-- **Continuar publicando após perder a liderança.** Sempre derive o contexto do lote de `leadCtx` e confira `leadCtx.Err()` antes do produce e do mark.
-- **Shutdown sem unlock.** Sem `pg_advisory_unlock`, o seguidor só assume quando o Postgres perceber o fim da sessão; explicite o unlock e feche a conexão.
-- **Testes com `auto_create_topics`.** Crie `ride-events` com 12 partições no teste; o cluster não auto-cria.
+- **Lock on the pool.** `pool.Exec("SELECT pg_try_advisory_lock…")` pins the lock to an arbitrary connection in the pool; the heartbeat may run on another one and the lock is never released. Use a dedicated `*pgx.Conn`.
+- **Reentrancy.** Calling `pg_try_advisory_lock` every 2 s while leader stacks the lock; a single `pg_advisory_unlock` does not release it. Heartbeat via `pg_locks`.
+- **Marking partially after a produce error.** Marking only those that got an ack can publish `version` 3 before 2; consumers ignore `version ≤ last seen` and would miss 2. On error, do not mark anything.
+- **Watermark by id/`created_at`.** Skips transactions that commit out of order. Always `published_at IS NULL`.
+- **`created_at` as local `time.Time`.** Convert to UTC before serializing `occurred_at`.
+- **Generating a new traceparent** in the Relay breaks the link with the activity; the header comes from the `outbox.traceparent` column (C13).
+- **Re-decoding `payload`** into `map[string]any` changes the order/shape of fields and numbers; pass through the raw `jsonb`.
+- **Continuing to publish after losing leadership.** Always derive the batch context from `leadCtx` and check `leadCtx.Err()` before produce and mark.
+- **Shutdown without unlock.** Without `pg_advisory_unlock`, the follower only takes over when Postgres notices the end of the session; make the unlock explicit and close the connection.
+- **Tests with `auto_create_topics`.** Create `ride-events` with 12 partitions in the test; the cluster does not auto-create.
 
-## Notas do implementador
+## Implementer notes
 

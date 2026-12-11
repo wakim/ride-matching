@@ -1,6 +1,6 @@
 ---
 id: B04
-title: RideWorkflow (determinístico) e testes com testsuite
+title: RideWorkflow (deterministic) and tests with testsuite
 track: backend
 status: todo
 assignee: ""
@@ -8,104 +8,104 @@ depends_on: [F02]
 contracts: [temporal.md, database.md, events.md, http-api.md]
 ---
 
-## Contexto
+## Context
 
-Cada corrida é um `RideWorkflow` do Temporal (ADR-03), do pedido ao pagamento. O workflow **só decide**: mantém a máquina de estados, os timers (oferta, no-show) e responde aos Updates (`answer-offer`, `arrived`, `start`, `complete`, `cancel`, `set-mode`). Todo I/O (Postgres, Valkey, outbox) fica em activities implementadas em paralelo pelas tarefas B05 (matching) e B06 (ciclo). O binário que registra tudo é a B07; quem inicia o workflow e envia Updates é a B08 (Ride API, inclusive `set-mode` a partir de `PUT /v1/rides/{id}/mode`, ver CHANGES.md C11) e o Location Processor (B03).
+Each ride is a Temporal `RideWorkflow` (ADR-03), from request to payment. The workflow **only decides**: it maintains the state machine, the timers (offer, no-show), and responds to Updates (`answer-offer`, `arrived`, `start`, `complete`, `cancel`, `set-mode`). All I/O (Postgres, Valkey, outbox) lives in activities implemented in parallel by tasks B05 (matching) and B06 (cycle). The binary that registers everything is B07; the one that starts the workflow and sends Updates is B08 (Ride API, including `set-mode` from `PUT /v1/rides/{id}/mode`, see CHANGES.md C11) and the Location Processor (B03).
 
-Esta tarefa roda **em paralelo** com B05 e B06. Por isso o workflow **não importa** `internal/ride/activities`: ele chama activities **pelo nome** (constantes de `internal/contracts/ride`) com os tipos de input/output de `internal/contracts/ride`. Nos testes, as activities são registradas por nome com funções falsas e controladas com `env.OnActivity(...)`.
+This task runs **in parallel** with B05 and B06. Therefore the workflow **does not import** `internal/ride/activities`: it calls activities **by name** (constants from `internal/contracts/ride`) with the input/output types from `internal/contracts/ride`. In tests, activities are registered by name with fake functions and controlled with `env.OnActivity(...)`.
 
-## Objetivo
+## Objective
 
-Entregar `RideWorkflow` determinístico em `internal/ride/workflow`, fiel ao pseudocódigo de `temporal.md`, com validators sem I/O, handlers que mudam o estado antes de qualquer `ExecuteActivity`/`Await`, timers de oferta e de no-show, compensações de cancelamento, e uma bateria de testes `testsuite` cobrindo os casos de borda.
+Deliver a deterministic `RideWorkflow` in `internal/ride/workflow`, faithful to the pseudocode in `temporal.md`, with I/O-free validators, handlers that change state before any `ExecuteActivity`/`Await`, offer and no-show timers, cancellation compensations, and a suite of `testsuite` tests covering edge cases.
 
-## Escopo
+## Scope
 
-**Dentro**
-- Função `RideWorkflow(ctx workflow.Context, in ride.RideInput) error`.
-- Registro dos 6 Updates (com validators) e da Query `state`.
-- Opções de activity (padrão, `ReserveDriver` e `ChargePayment`), classificação de erros não retentáveis, re-execução de activities de compensação.
-- Testes de unidade com `go.temporal.io/sdk/testsuite` (sem Docker).
+**In scope**
+- Function `RideWorkflow(ctx workflow.Context, in ride.RideInput) error`.
+- Registration of the 6 Updates (with validators) and of the `state` Query.
+- Activity options (default, `ReserveDriver`, and `ChargePayment`), classification of non-retryable errors, re-execution of compensation activities.
+- Unit tests with `go.temporal.io/sdk/testsuite` (no Docker).
 
-**Fora**
-- Implementação das activities (B05, B06).
-- Registro no worker, `cmd/worker` (B07).
-- Início do workflow e envio de Updates via HTTP (B08) ou pelo Processor (B03).
-- `ContinueAsNew` (não usado; histórico < 200 eventos).
+**Out of scope**
+- Implementation of the activities (B05, B06).
+- Registration in the worker, `cmd/worker` (B07).
+- Starting the workflow and sending Updates via HTTP (B08) or through the Processor (B03).
+- `ContinueAsNew` (not used; history < 200 events).
 
-## Arquivos
+## Files
 
-Pode criar/alterar somente `internal/ride/workflow/**`:
+You may create/change only `internal/ride/workflow/**`:
 
-| Arquivo | Conteúdo |
+| File | Contents |
 |---|---|
-| `internal/ride/workflow/workflow.go` | `RideWorkflow`, loop de matching, caminho `assigned`, caminho `cancel` |
-| `internal/ride/workflow/state.go` | struct `wfState` (estado interno), conversão para `ride.RideState` da Query |
-| `internal/ride/workflow/handlers.go` | handlers dos Updates |
-| `internal/ride/workflow/validators.go` | validators (funções puras sobre `wfState` + input) |
-| `internal/ride/workflow/options.go` | `ActivityOptions`, helper `execMust`, classificação de erros |
-| `internal/ride/workflow/*_test.go` | testes (`workflow_test.go`, `validators_test.go`, `cancel_test.go`, …) |
+| `internal/ride/workflow/workflow.go` | `RideWorkflow`, matching loop, `assigned` path, `cancel` path |
+| `internal/ride/workflow/state.go` | struct `wfState` (internal state), conversion to `ride.RideState` for the Query |
+| `internal/ride/workflow/handlers.go` | Update handlers |
+| `internal/ride/workflow/validators.go` | validators (pure functions over `wfState` + input) |
+| `internal/ride/workflow/options.go` | `ActivityOptions`, helper `execMust`, error classification |
+| `internal/ride/workflow/*_test.go` | tests (`workflow_test.go`, `validators_test.go`, `cancel_test.go`, …) |
 
-Acréscimos mínimos em `go.mod`/`go.sum` são permitidos (ex.: `github.com/stretchr/testify/mock`).
+Minimal additions to `go.mod`/`go.sum` are allowed (e.g., `github.com/stretchr/testify/mock`).
 
-## Especificação
+## Specification
 
-### 1. Dependências de contrato (F02)
+### 1. Contract dependencies (F02)
 
-Use **somente** `internal/contracts/ride`, `internal/contracts/events` (se precisar de `LatLng`) e `internal/geo` (haversine). Nomes esperados de F02 (se F02 usou outro identificador, use o de F02; os **valores** string são fixos pelo contrato):
+Use **only** `internal/contracts/ride`, `internal/contracts/events` (if you need `LatLng`), and `internal/geo` (haversine). Expected names from F02 (if F02 used another identifier, use F02's; the string **values** are fixed by the contract):
 
-| Constante (F02) | Valor |
+| Constant (F02) | Value |
 |---|---|
 | `ride.WorkflowType` | `"RideWorkflow"` |
 | `ride.TaskQueue` | `"ride"` |
 | `ride.UpdateAnswerOffer`, `UpdateArrived`, `UpdateStart`, `UpdateComplete`, `UpdateCancel`, `UpdateSetMode` | `"answer-offer"`, `"arrived"`, `"start"`, `"complete"`, `"cancel"`, `"set-mode"` |
 | `ride.QueryState` | `"state"` |
 | `ride.Act*` (15 activities) | `"CreateRide"`, `"FindCandidates"`, `"ReserveDriver"`, `"ExpireOffer"`, `"RejectOffer"`, `"ConfirmRide"`, `"MarkArrived"`, `"MarkStarted"`, `"ReleaseDriver"`, `"CompleteRide"`, `"ChargePayment"`, `"CancelRide"`, `"MarkNoShow"`, `"MarkNoDriver"`, `"SetMode"` |
-| tipos de erro (tipo do `ApplicationError`) | `"ErrDriverTaken"`, `"ErrFenceLost"`, `"ErrInvalidState"` (os três de `temporal.md`, ver CHANGES.md C07; constantes de `internal/contracts/ride`) |
+| error types (`ApplicationError` type) | `"ErrDriverTaken"`, `"ErrFenceLost"`, `"ErrInvalidState"` (the three from `temporal.md`, see CHANGES.md C07; constants from `internal/contracts/ride`) |
 | status | `REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `NO_SHOW`, `NO_DRIVER` |
-| subestados | `SEARCHING`, `OFFERING`, `CONFIRMING`, `EXPIRING` (CHANGES.md C03) |
-| códigos de recusa | `offer_not_current`, `invalid_state`, `too_far` |
+| substates | `SEARCHING`, `OFFERING`, `CONFIRMING`, `EXPIRING` (CHANGES.md C03) |
+| rejection codes | `offer_not_current`, `invalid_state`, `too_far` |
 
-Tipos (nomes ilustrativos; use os de F02): `RideInput`, `Timing`, `LatLng`, `FindCandidatesInput{RideID, Pickup, RadiusM, Exclude []int, Limit}`, `Candidate{DriverID, DistanceM}`, `ReserveDriverInput{RideID, DriverID, Round, Seq, ExpiresAt, DistanceM}`, `Hold{OfferID, RideID, DriverID, Fence int64, Round, Seq}`, `MarkArrivedInput{RideID, At}`, `MarkStartedInput{RideID}`, `ReleaseDriverInput{RideID, Hold}`, `CompleteRideInput{RideID, DistM, DurS}`, `CompleteRideOutput{FareCents}`, `ChargePaymentInput{RideID, AmountCents}`, `CancelRideInput{RideID, Reason, DriverID *int}`, `MarkNoShowInput{RideID, DriverID}`, `MarkNoDriverInput{RideID, Rounds}`, `AnswerOfferInput{OfferID, DriverID, Accepted}`, `AnswerOfferResult{Status}`, `ArrivedInput{At}`, `CompleteInput{At, DistM, DurS}`, `CancelInput{Reason}`, `SetModeInput{RideID, Mode}` (activity), `SetModeUpdateInput{Mode}` / resultado `{Mode}` (Update), resultados `{Status}` / `{Status, FareCents}`, `RideState{Status, Sub, Round, CurrentOffer *Hold, DriverID, Mode}` (sem `Version`, CHANGES.md C06).
+Types (illustrative names; use F02's): `RideInput`, `Timing`, `LatLng`, `FindCandidatesInput{RideID, Pickup, RadiusM, Exclude []int, Limit}`, `Candidate{DriverID, DistanceM}`, `ReserveDriverInput{RideID, DriverID, Round, Seq, ExpiresAt, DistanceM}`, `Hold{OfferID, RideID, DriverID, Fence int64, Round, Seq}`, `MarkArrivedInput{RideID, At}`, `MarkStartedInput{RideID}`, `ReleaseDriverInput{RideID, Hold}`, `CompleteRideInput{RideID, DistM, DurS}`, `CompleteRideOutput{FareCents}`, `ChargePaymentInput{RideID, AmountCents}`, `CancelRideInput{RideID, Reason, DriverID *int}`, `MarkNoShowInput{RideID, DriverID}`, `MarkNoDriverInput{RideID, Rounds}`, `AnswerOfferInput{OfferID, DriverID, Accepted}`, `AnswerOfferResult{Status}`, `ArrivedInput{At}`, `CompleteInput{At, DistM, DurS}`, `CancelInput{Reason}`, `SetModeInput{RideID, Mode}` (activity), `SetModeUpdateInput{Mode}` / result `{Mode}` (Update), results `{Status}` / `{Status, FareCents}`, `RideState{Status, Sub, Round, CurrentOffer *Hold, DriverID, Mode}` (without `Version`, CHANGES.md C06).
 
-### 2. `Round` e `Seq` da oferta (contrato, CHANGES.md C01)
+### 2. `Round` and `Seq` of the offer (contract, CHANGES.md C01)
 
-O id da oferta é `<ride_id>:<seq>` (`temporal.md`, `database.md`: coluna `offers.seq` e `UNIQUE (ride_id, seq)`). Uma rodada de busca tenta **vários** candidatos, então:
+The offer ID is `<ride_id>:<seq>` (`temporal.md`, `database.md`: column `offers.seq` and `UNIQUE (ride_id, seq)`). A search round tries **several** candidates, so:
 
-- `searchRound` (1..`MaxRounds`) só escolhe o raio; vai em `ReserveDriverInput.Round` e é o `Round` exposto em `RideState.Round`.
-- `seq` é um contador do workflow por corrida, **incrementado antes de cada chamada a `ReserveDriver`** (inclusive quando a chamada termina em `ErrDriverTaken`; buracos na sequência são normais). Vai em `ReserveDriverInput.Seq` e, portanto, em `Hold.Seq`, `offers.seq`, `offer_id` e `DriverOffered.seq`.
-- `ReserveDriverInput.DistanceM` = `Candidate.DistanceM` devolvido por `FindCandidates` (CHANGES.md C02).
-- Nunca reutilize um `seq`.
+- `searchRound` (1..`MaxRounds`) only chooses the radius; it goes into `ReserveDriverInput.Round` and is the `Round` exposed in `RideState.Round`.
+- `seq` is a per-ride workflow counter, **incremented before each call to `ReserveDriver`** (including when the call ends in `ErrDriverTaken`; gaps in the sequence are normal). It goes into `ReserveDriverInput.Seq` and therefore into `Hold.Seq`, `offers.seq`, `offer_id`, and `DriverOffered.seq`.
+- `ReserveDriverInput.DistanceM` = `Candidate.DistanceM` returned by `FindCandidates` (CHANGES.md C02).
+- Never reuse a `seq`.
 
-### 3. Estado interno (`state.go`)
+### 3. Internal state (`state.go`)
 
 ```go
 type wfState struct {
     in              ride.RideInput
-    status          string        // ride.Status* ou internos abaixo
-    sub             string        // SEARCHING | OFFERING | CONFIRMING | EXPIRING (contrato, C03)
+    status          string        // ride.Status* or internal ones below
+    sub             string        // SEARCHING | OFFERING | CONFIRMING | EXPIRING (contract, C03)
     searchRound     int
-    seq             int           // contador de ofertas por corrida (C01)
-    mode            string        // "auto" | "manual"; inicial "auto"
-    tried           []int         // ordem de tentativa (determinística); vira Exclude
-    current         *ride.Hold    // oferta pendente
-    answerResult    string        // ASSIGNED | REJECTED | LOST, preenchido pelo handler answer-offer
-    assigned        *ride.Hold    // hold confirmado (motorista ON_TRIP)
+    seq             int           // per-ride offer counter (C01)
+    mode            string        // "auto" | "manual"; initially "auto"
+    tried           []int         // attempt order (deterministic); becomes Exclude
+    current         *ride.Hold    // pending offer
+    answerResult    string        // ASSIGNED | REJECTED | LOST, filled by the answer-offer handler
+    assigned        *ride.Hold    // confirmed hold (driver ON_TRIP)
     cancelRequested bool
     cancelReason    string
     completeIn      *ride.CompleteInput
     fareCents       int
-    handlerErr      error         // erro fatal vindo de um handler (activity esgotada)
-    fatalErr        error         // erro fatal do loop principal (handlers devolvem para o chamador)
+    handlerErr      error         // fatal error from a handler (activity exhausted)
+    fatalErr        error         // fatal error from the main loop (handlers return to the caller)
 }
 ```
 
-Status internos (nunca gravados no banco, aparecem só na Query): `ARRIVING`, `STARTING`, `COMPLETING`, `CANCELLING`. O subestado `EXPIRING` é do contrato (C03): o loop decidiu expirar e nenhum aceite passa mais.
+Internal statuses (never written to the database, they appear only in the Query): `ARRIVING`, `STARTING`, `COMPLETING`, `CANCELLING`. The `EXPIRING` substate is part of the contract (C03): the loop decided to expire and no acceptance can go through anymore.
 
-`s.status` começa em `REQUESTED` e só vira `MATCHING` quando o primeiro `ReserveDriver` devolve um `Hold` (espelha `rides.status`, CHANGES.md C10).
+`s.status` starts at `REQUESTED` and only becomes `MATCHING` when the first `ReserveDriver` returns a `Hold` (mirrors `rides.status`, CHANGES.md C10).
 
-Query `state` devolve `ride.RideState{Status: s.status, Sub: s.sub, Round: s.searchRound, CurrentOffer: s.current, DriverID: s.assigned.DriverID (0 se nil), Mode: s.mode}`. Não há `Version` (CHANGES.md C06): o workflow não conhece `rides.version`; o painel usa a versão do banco.
+Query `state` returns `ride.RideState{Status: s.status, Sub: s.sub, Round: s.searchRound, CurrentOffer: s.current, DriverID: s.assigned.DriverID (0 se nil), Mode: s.mode}`. There is no `Version` (CHANGES.md C06): the workflow does not know `rides.version`; the dashboard uses the database version.
 
-### 4. Opções de activity (`options.go`)
+### 4. Activity options (`options.go`)
 
 ```go
 var nonRetryable = []string{ride.ErrTypeDriverTaken, ride.ErrTypeFenceLost, ride.ErrTypeInvalidState} // "ErrDriverTaken", "ErrFenceLost", "ErrInvalidState"
@@ -124,7 +124,7 @@ func defaultAO() workflow.ActivityOptions {
     }
 }
 
-// ReserveDriver cobre a pausa de debug (temporal.md, CHANGES.md C05).
+// ReserveDriver covers the debug pause (temporal.md, CHANGES.md C05).
 func reserveAO() workflow.ActivityOptions {
     o := defaultAO()
     o.StartToCloseTimeout = 60 * time.Second
@@ -135,7 +135,7 @@ func reserveAO() workflow.ActivityOptions {
 func chargeAO() workflow.ActivityOptions {
     o := defaultAO()
     o.ScheduleToCloseTimeout = 10 * time.Minute
-    o.RetryPolicy.MaximumAttempts = 0        // ilimitado (limitado pelo ScheduleToClose)
+    o.RetryPolicy.MaximumAttempts = 0        // unlimited (bounded by ScheduleToClose)
     o.RetryPolicy.MaximumInterval = 30 * time.Second
     return o
 }
@@ -146,57 +146,57 @@ func isType(err error, typ string) bool {
 }
 ```
 
-Os erros `ErrDriverTaken` e `ErrFenceLost` chegam ao workflow embrulhados em `*temporal.ActivityError`; `errors.As` desembrulha.
+The errors `ErrDriverTaken` and `ErrFenceLost` reach the workflow wrapped in `*temporal.ActivityError`; `errors.As` unwraps them.
 
-**`execMust`** (re-execução de activities cujo resultado o workflow precisa conhecer para não deixar motorista preso):
+**`execMust`** (re-execution of activities whose result the workflow needs to know so as not to leave a driver stuck):
 
 ```go
-// Executa a activity; se falhar com erro retentável depois de esgotar a RetryPolicy,
-// dorme 2 s (workflow.Sleep) e executa de novo, até 3 execuções no total.
-// Erros não retentáveis (lista acima) voltam imediatamente.
+// Executes the activity; if it fails with a retryable error after exhausting the RetryPolicy,
+// sleeps 2 s (workflow.Sleep) and executes again, up to 3 executions in total.
+// Non-retryable errors (list above) return immediately.
 func execMust(ctx workflow.Context, name string, in any, out any) error
 ```
 
-Use `execMust` para: `CreateRide`, `ReserveDriver` (com `reserveAO`), `ExpireOffer`, `RejectOffer`, `ConfirmRide`, `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `CancelRide`, `MarkNoShow`, `MarkNoDriver`, `SetMode`. Como toda activity é idempotente (B05/B06), re-executar é seguro: a re-execução encontra o efeito já aplicado e devolve o mesmo resultado. **Não** use para `FindCandidates` (erro → rodada sem candidatos) nem `ChargePayment` (política própria, `chargeAO`).
+Use `execMust` for: `CreateRide`, `ReserveDriver` (with `reserveAO`), `ExpireOffer`, `RejectOffer`, `ConfirmRide`, `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `CancelRide`, `MarkNoShow`, `MarkNoDriver`, `SetMode`. Since every activity is idempotent (B05/B06), re-executing is safe: the re-execution finds the effect already applied and returns the same result. **Do not** use it for `FindCandidates` (error → round without candidates) nor `ChargePayment` (its own policy, `chargeAO`).
 
-A pausa de debug (C05) não exige nada do workflow: ela segura só o `ReserveDriver` (máx. 60 s, dentro do `StartToClose` de 60 s); a reserva atrasada termina com `ErrDriverTaken` e o loop segue para o próximo candidato.
+The debug pause (C05) requires nothing from the workflow: it only holds `ReserveDriver` (max. 60 s, within the 60 s `StartToClose`); the delayed reservation ends with `ErrDriverTaken` and the loop proceeds to the next candidate.
 
-Se `execMust` falhar de vez num ponto sem alternativa (ex.: `CreateRide`, `CompleteRide`, `CancelRide`), o workflow termina com esse erro (falha visível no Temporal UI, log `ERROR` com `ride_id`).
+If `execMust` fails definitively at a point with no alternative (e.g.: `CreateRide`, `CompleteRide`, `CancelRide`), the workflow ends with that error (failure visible in Temporal UI, `ERROR` log with `ride_id`).
 
-### 5. Registro (início do workflow, antes de qualquer activity)
+### 5. Registration (start of the workflow, before any activity)
 
 1. `ctx = workflow.WithActivityOptions(ctx, defaultAO())`.
 2. `s.status = REQUESTED`.
 3. `workflow.SetQueryHandler(ctx, ride.QueryState, ...)`.
-4. `workflow.SetUpdateHandlerWithOptions(ctx, name, handler, workflow.UpdateHandlerOptions{Validator: v})` para os 6 Updates.
-5. `s.mode = "auto"` (o modo inicial de `rides.mode`).
+4. `workflow.SetUpdateHandlerWithOptions(ctx, name, handler, workflow.UpdateHandlerOptions{Validator: v})` for the 6 Updates.
+5. `s.mode = "auto"` (the initial mode of `rides.mode`).
 
-Registrar **antes** de `CreateRide`: um `cancel` pode chegar logo depois do start.
+Register **before** `CreateRide`: a `cancel` may arrive right after the start.
 
-### 6. Validators (`validators.go`, sem I/O, sem mutação)
+### 6. Validators (`validators.go`, no I/O, no mutation)
 
-Recusa = `errors.New(codigo)` com `Error()` exatamente igual ao código. A ordem das checagens importa (estado antes de distância).
+Rejection = `errors.New(codigo)` with `Error()` exactly equal to the code. The order of the checks matters (state before distance).
 
-| Update | Recusa `offer_not_current` / `invalid_state` quando | Recusa `too_far` quando |
+| Update | Rejects `offer_not_current` / `invalid_state` when | Rejects `too_far` when |
 |---|---|---|
-| `answer-offer` | `s.status != MATCHING` **ou** `s.sub != OFFERING` (inclui `CONFIRMING` e `EXPIRING`) **ou** `s.cancelRequested` **ou** `s.current == nil` **ou** `in.OfferID != s.current.OfferID` **ou** `in.DriverID != s.current.DriverID` → `offer_not_current` (C03) | — |
+| `answer-offer` | `s.status != MATCHING` **or** `s.sub != OFFERING` (includes `CONFIRMING` and `EXPIRING`) **or** `s.cancelRequested` **or** `s.current == nil` **or** `in.OfferID != s.current.OfferID` **or** `in.DriverID != s.current.DriverID` → `offer_not_current` (C03) | — |
 | `arrived` | `s.status != ASSIGNED` → `invalid_state` | `geo.Haversine(in.At, s.in.Pickup) > s.in.Timing.ArrivalTolM` |
 | `start` | `s.status != ARRIVED` → `invalid_state` | — |
 | `complete` | `s.status != IN_PROGRESS` → `invalid_state` | `geo.Haversine(in.At, s.in.Dest) > s.in.Timing.ArrivalTolM` |
-| `cancel` | `s.status` fora de {`REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED`} → `invalid_state` (inclui `CANCELLING`, `ARRIVING`, `STARTING`, `IN_PROGRESS`, `COMPLETING` e terminais) | — |
-| `set-mode` | `s.status` terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`, `NO_DRIVER`) **ou** `in.Mode` fora de {`auto`, `manual`} → `invalid_state` | — |
+| `cancel` | `s.status` outside {`REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED`} → `invalid_state` (includes `CANCELLING`, `ARRIVING`, `STARTING`, `IN_PROGRESS`, `COMPLETING` and terminal states) | — |
+| `set-mode` | `s.status` is terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`, `NO_DRIVER`) **or** `in.Mode` outside {`auto`, `manual`} → `invalid_state` | — |
 
-Observações:
-- `s.cancelRequested` no validator de `answer-offer` é necessário porque o cancelamento **não** muda `sub` (o loop é quem expira a oferta). Sem isso, um aceite depois do cancelamento seria aceito.
-- UpdateIDs são escolhidos pelo chamador (`OfferID`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`); o Temporal deduplica por UpdateID, então o handler não precisa deduplicar.
+Notes:
+- `s.cancelRequested` in the `answer-offer` validator is necessary because cancellation **does not** change `sub` (the loop is what expires the offer). Without this, an acceptance after cancellation would be accepted.
+- UpdateIDs are chosen by the caller (`OfferID`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`); Temporal deduplicates by UpdateID, so the handler does not need to deduplicate.
 
 ### 7. Handlers (`handlers.go`)
 
-Regra 1 de `temporal.md`: **a primeira linha muda o estado**, antes de qualquer `ExecuteActivity`/`Await`. Regra 2: o handler só retorna depois do efeito.
+Rule 1 of `temporal.md`: **the first line changes the state**, before any `ExecuteActivity`/`Await`. Rule 2: the handler only returns after the effect.
 
 ```text
 answer-offer(in):
-    s.sub = CONFIRMING                      # primeira linha; o timer da oferta não expira mais
+    s.sub = CONFIRMING                      # first line; the offer timer no longer expires
     hold = *s.current
     if in.Accepted:
         err = execMust(ConfirmRide, hold)
@@ -205,16 +205,16 @@ answer-offer(in):
             if !s.cancelRequested: s.status = ASSIGNED
             s.answerResult = ASSIGNED
         elif isType(err, "ErrFenceLost"):
-            err = execMust(ExpireOffer, hold)  # C04: oferta PENDING → EXPIRED, OfferExpired; soltura afeta 0 linhas
+            err = execMust(ExpireOffer, hold)  # C04: PENDING offer → EXPIRED, OfferExpired; release affects 0 rows
             if err != nil: s.handlerErr = err; s.sub = SEARCHING; return err
             s.answerResult = LOST
         else:
-            s.handlerErr = err; s.sub = SEARCHING; return err   # workflow vai falhar (ver loop)
+            s.handlerErr = err; s.sub = SEARCHING; return err   # workflow will fail (see loop)
     else:
         err = execMust(RejectOffer, hold)
         if err != nil: s.handlerErr = err; s.sub = SEARCHING; return err
         s.answerResult = REJECTED
-    s.sub = SEARCHING                       # libera o loop
+    s.sub = SEARCHING                       # releases the loop
     return {Status: s.answerResult}
 
 arrived(in):
@@ -231,35 +231,35 @@ start():
     s.status = IN_PROGRESS
     return {Status: IN_PROGRESS}
 
-complete(in):                               # temporal.md regra 5, CHANGES.md C08
+complete(in):                               # temporal.md rule 5, CHANGES.md C08
     s.status = COMPLETING; s.completeIn = &in
     err = execMust(ReleaseDriver, {RideID, Hold: *s.assigned})
     if err: s.fatalErr = err; return err
     out, err = execMust(CompleteRide, {RideID, DistM: in.DistM, DurS: in.DurS})
     if err: s.fatalErr = err; return err
-    s.fareCents = out.FareCents; s.status = COMPLETED   # libera o corpo para o ChargePayment
-    return {Status: COMPLETED, FareCents: s.fareCents}  # responde antes do ChargePayment
+    s.fareCents = out.FareCents; s.status = COMPLETED   # releases the body for ChargePayment
+    return {Status: COMPLETED, FareCents: s.fareCents}  # responds before ChargePayment
 
 cancel(in):
     s.cancelRequested = true; s.cancelReason = in.Reason; s.status = CANCELLING
-    Await(s.status == CANCELLED || s.fatalErr != nil)        # o loop compensa e chama CancelRide
+    Await(s.status == CANCELLED || s.fatalErr != nil)        # the loop compensates and calls CancelRide
     if s.fatalErr: return s.fatalErr
     return {Status: CANCELLED}
 
-set-mode(in):                               # temporal.md regra 6, CHANGES.md C11
-    prev = s.mode; s.mode = in.Mode                  # primeira linha
+set-mode(in):                               # temporal.md rule 6, CHANGES.md C11
+    prev = s.mode; s.mode = in.Mode                  # first line
     err = execMust(SetMode, {RideID, Mode: in.Mode})   # rides.mode, ride:{id}:mode, RideModeChanged
     if err: s.mode = prev; return err
     return {Mode: in.Mode}
 ```
 
-`answer-offer`, `arrived`, `start`, `complete` e `set-mode` executam as activities **dentro do handler** (o contrato manda `complete` responder depois de `ReleaseDriver` + `CompleteRide`). `cancel` só sinaliza; o **loop principal** executa a compensação e `CancelRide` (compensações ficam num lugar só). `ChargePayment` roda no corpo principal, depois da resposta do `complete`.
+`answer-offer`, `arrived`, `start`, `complete` and `set-mode` execute the activities **inside the handler** (the contract requires `complete` to respond after `ReleaseDriver` + `CompleteRide`). `cancel` only signals; the **main loop** executes the compensation and `CancelRide` (compensations stay in one place). `ChargePayment` runs in the main body, after the `complete` response.
 
-### 8. Loop principal (`workflow.go`)
+### 8. Main loop (`workflow.go`)
 
 ```text
-execMust(CreateRide, in)                    # falha → return err
-# s.status continua REQUESTED até a primeira reserva (C10)
+execMust(CreateRide, in)                    # failure → return err
+# s.status remains REQUESTED until the first reservation (C10)
 if s.cancelRequested: goto cancel
 
 for s.searchRound = 1 .. Timing.MaxRounds:
@@ -269,38 +269,38 @@ for s.searchRound = 1 .. Timing.MaxRounds:
     cands, err = ExecuteActivity(FindCandidates, {RideID, Pickup, RadiusM: radius,
                                                   Exclude: copy(s.tried), Limit: 10})
     if err: log WARN; cands = []
-    if len(cands) == 0:                     # C09/C30: espera RoundBackoff (3 s / TIME_WARP), exceto na última rodada
+    if len(cands) == 0:                     # C09/C30: waits RoundBackoff (3 s / TIME_WARP), except on the last round
         if s.searchRound < Timing.MaxRounds:
-            AwaitWithTimeout(Timing.RoundBackoff, s.cancelRequested)   # interrompível pelo cancel
+            AwaitWithTimeout(Timing.RoundBackoff, s.cancelRequested)   # interruptible by cancel
         continue
     for cand in cands:
         if s.cancelRequested: goto cancel
         s.tried = append(s.tried, cand.DriverID)
-        s.seq++                             # C01: seq por corrida
+        s.seq++                             # C01: seq per ride
         expiresAt = workflow.Now(ctx).Add(Timing.OfferTimeout)
         hold, err = execMust(ReserveDriver /* reserveAO */, {RideID, DriverID: cand.DriverID,
                              Round: s.searchRound, Seq: s.seq, ExpiresAt: expiresAt,
                              DistanceM: cand.DistanceM})
-        if err: continue                    # ErrDriverTaken (esperado) ou falha esgotada (log WARN)
-        if s.status == REQUESTED: s.status = MATCHING   # ReserveDriver gravou MATCHING (C10)
+        if err: continue                    # ErrDriverTaken (expected) or exhausted failure (log WARN)
+        if s.status == REQUESTED: s.status = MATCHING   # ReserveDriver wrote MATCHING (C10)
         s.current = &hold; s.sub = OFFERING; s.answerResult = ""
         wait = max(0, expiresAt - workflow.Now(ctx))
         _ = AwaitWithTimeout(wait, s.sub != OFFERING || s.cancelRequested)
-        if s.sub == OFFERING:               # timer venceu OU cancel chegou (inclusive durante a reserva)
-            s.sub = EXPIRING                # síncrono (C03): aceite posterior recebe offer_not_current
-            execMust(ExpireOffer, hold)     # falha esgotada → s.fatalErr; return
+        if s.sub == OFFERING:               # timer expired OR cancel arrived (including during the reservation)
+            s.sub = EXPIRING                # synchronous (C03): a later acceptance receives offer_not_current
+            execMust(ExpireOffer, hold)     # exhausted failure → s.fatalErr; return
             s.current = nil
             if s.cancelRequested: goto cancel
             continue
-        Await(s.sub != CONFIRMING)          # handler terminou ConfirmRide(+ExpireOffer se LOST)/RejectOffer
+        Await(s.sub != CONFIRMING)          # handler finished ConfirmRide(+ExpireOffer if LOST)/RejectOffer
         s.current = nil
         if s.handlerErr: s.fatalErr = s.handlerErr; return s.fatalErr
         switch s.answerResult:
-            ASSIGNED: if s.cancelRequested: goto cancel   # cancel em CONFIRMING: compensa
+            ASSIGNED: if s.cancelRequested: goto cancel   # cancel in CONFIRMING: compensates
                       goto assigned
-            LOST:     continue                            # o handler já chamou ExpireOffer (C04)
+            LOST:     continue                            # the handler already called ExpireOffer (C04)
             REJECTED: continue
-    # fim da rodada sem sucesso (sem backoff: só rodada sem candidatos espera)
+    # end of round without success (no backoff: only a round without candidates waits)
 if s.cancelRequested: goto cancel
 execMust(MarkNoDriver, {RideID, Rounds: Timing.MaxRounds})
 s.status = NO_DRIVER; s.sub = ""
@@ -308,24 +308,24 @@ goto end
 
 assigned:
     s.sub = ""
-    Await(s.status == ARRIVED || s.cancelRequested)    # ARRIVING é tratado no handler
+    Await(s.status == ARRIVED || s.cancelRequested)    # ARRIVING is handled in the handler
     if s.cancelRequested: goto cancel
     ok = AwaitWithTimeout(Timing.ArrivalWait, s.status != ARRIVED || s.cancelRequested)
     if !ok:                                            # no-show
-        s.status = NO_SHOW                             # síncrono: start/cancel passam a invalid_state
+        s.status = NO_SHOW                             # synchronous: start/cancel become invalid_state
         execMust(ReleaseDriver, {RideID, Hold: *s.assigned})
         execMust(MarkNoShow, {RideID, DriverID: s.assigned.DriverID})
         goto end
     if s.cancelRequested: goto cancel
-    Await(s.status == COMPLETED || s.cancelRequested || s.fatalErr != nil)  # o handler complete faz ReleaseDriver + CompleteRide
+    Await(s.status == COMPLETED || s.cancelRequested || s.fatalErr != nil)  # the complete handler does ReleaseDriver + CompleteRide
     if s.fatalErr: return s.fatalErr
-    if s.cancelRequested: goto cancel                  # possível se start falhou e voltou a ARRIVED
-    # COMPLETED: o handler já respondeu; ChargePayment no corpo principal (C08)
+    if s.cancelRequested: goto cancel                  # possible if start failed and went back to ARRIVED
+    # COMPLETED: the handler already responded; ChargePayment in the main body (C08)
     ExecuteActivity(ctxCharge, ChargePayment, {RideID, AmountCents: s.fareCents})   # chargeAO
     goto end
 
 cancel:
-    s.status = CANCELLING (se ainda não estiver)
+    s.status = CANCELLING (if not already)
     var driverID *int
     if s.assigned != nil:
         execMust(ReleaseDriver, {RideID, Hold: *s.assigned}); driverID = &s.assigned.DriverID
@@ -335,55 +335,55 @@ cancel:
 
 end:
     workflow.Await(ctx, func() bool { return workflow.AllHandlersFinished(ctx) })
-    return nil   (ou s.fatalErr)
+    return nil   (or s.fatalErr)
 ```
 
-Pontos obrigatórios:
+Mandatory points:
 
-- **Regra do CONFIRMING / EXPIRING** (C03): o timer só expira a oferta se `s.sub` ainda for `OFFERING` quando o loop acordar. Se o aceite chegou antes (mesmo no último instante), o handler já pôs `CONFIRMING` e o loop espera o resultado. Se o loop acordou com `OFFERING`, ele põe `EXPIRING` **na mesma task**, antes de agendar `ExpireOffer`; um aceite que chegue enquanto `ExpireOffer` roda (ou depois) é recusado com `offer_not_current` pelo validator.
-- **Cancel em OFFERING**: o validator aceita (status `MATCHING`); a partir desse instante o validator de `answer-offer` recusa aceites (`cancelRequested`, C03); o loop acorda, expira a oferta (`OfferExpired`), e cancela **sem** `ReleaseDriver` (`DriverID = nil`); `RideCancelled.driver_id` é omitido (C12).
-- **Cancel em REQUESTED** (antes da primeira oferta, inclusive durante o `RoundBackoff`): o `AwaitWithTimeout` acorda e o loop cancela sem motorista.
-- **Cancel em CONFIRMING**: o validator aceita (status `MATCHING`); o aceite em voo termina. Se `ConfirmRide` venceu, o handler `answer-offer` responde `ASSIGNED` (é verdade) mas não muda `status` para `ASSIGNED`; o loop compensa com `ReleaseDriver` + `CancelRide{DriverID: &id}` e o `cancel` responde `CANCELLED`. Se deu `LOST`, cancela sem motorista.
-- **Cancel em ASSIGNED/ARRIVED**: `ReleaseDriver` + `CancelRide{DriverID}`.
-- **No-show**: timer de `ArrivalWait` conta a partir de `ARRIVED`; `start` antes do fim cancela o no-show.
-- **Conclusão** (C08): o handler `complete` executa `ReleaseDriver` → `CompleteRide` e responde (com `FareCents`); depois o corpo principal executa `ChargePayment`, que pode ficar em retry até 10 min sem segurar a resposta HTTP. O workflow só termina depois de `ChargePayment`.
-- **Modo** (C11): `set-mode` pode chegar em qualquer status não terminal; o workflow não usa o modo para decidir nada (quem lê é o Processor, via `ride:{id}:mode`), só o expõe na Query.
-- Sempre esperar `AllHandlersFinished` antes de retornar (o SDK avisa sobre handlers inacabados).
-- `Exclude` é uma **cópia** de `s.tried` no momento da chamada.
+- **CONFIRMING / EXPIRING rule** (C03): the timer only expires the offer if `s.sub` is still `OFFERING` when the loop wakes up. If the acceptance arrived earlier (even at the last instant), the handler has already set `CONFIRMING` and the loop waits for the result. If the loop woke up with `OFFERING`, it sets `EXPIRING` **in the same task**, before scheduling `ExpireOffer`; an acceptance that arrives while `ExpireOffer` runs (or afterwards) is rejected with `offer_not_current` by the validator.
+- **Cancel in OFFERING**: the validator accepts it (status `MATCHING`); from that instant on, the `answer-offer` validator rejects acceptances (`cancelRequested`, C03); the loop wakes up, expires the offer (`OfferExpired`), and cancels **without** `ReleaseDriver` (`DriverID = nil`); `RideCancelled.driver_id` is omitted (C12).
+- **Cancel in REQUESTED** (before the first offer, including during `RoundBackoff`): `AwaitWithTimeout` wakes up and the loop cancels without a driver.
+- **Cancel in CONFIRMING**: the validator accepts it (status `MATCHING`); the in-flight acceptance finishes. If `ConfirmRide` won, the `answer-offer` handler responds `ASSIGNED` (which is true) but does not change `status` to `ASSIGNED`; the loop compensates with `ReleaseDriver` + `CancelRide{DriverID: &id}` and `cancel` responds `CANCELLED`. If it returned `LOST`, it cancels without a driver.
+- **Cancel in ASSIGNED/ARRIVED**: `ReleaseDriver` + `CancelRide{DriverID}`.
+- **No-show**: the `ArrivalWait` timer counts from `ARRIVED`; `start` before it ends cancels the no-show.
+- **Completion** (C08): the `complete` handler executes `ReleaseDriver` → `CompleteRide` and responds (with `FareCents`); afterwards the main body executes `ChargePayment`, which can remain in retry for up to 10 min without holding the HTTP response. The workflow only finishes after `ChargePayment`.
+- **Mode** (C11): `set-mode` can arrive in any non-terminal status; the workflow does not use the mode to decide anything (the Processor is the one that reads it, via `ride:{id}:mode`), it only exposes it in the Query.
+- Always wait for `AllHandlersFinished` before returning (the SDK warns about unfinished handlers).
+- `Exclude` is a **copy** of `s.tried` at the time of the call.
 
-### 9. Determinismo
+### 9. Determinism
 
-- Só `workflow.Now`, `workflow.Sleep`, `workflow.AwaitWithTimeout`, `workflow.NewTimer`; nada de `time.Now`, `time.Sleep`, goroutines nativas, `rand`, mapas iterados para decidir ordem, I/O ou variáveis globais mutáveis.
-- Logs via `workflow.GetLogger(ctx)` com `ride_id` (e `driver_id`/`offer_id` quando houver).
-- Sem métricas Prometheus aqui (o histograma de matching é observado nas activities, B05).
+- Only `workflow.Now`, `workflow.Sleep`, `workflow.AwaitWithTimeout`, `workflow.NewTimer`; no `time.Now`, `time.Sleep`, native goroutines, `rand`, maps iterated to decide order, I/O, or mutable global variables.
+- Logs via `workflow.GetLogger(ctx)` with `ride_id` (and `driver_id`/`offer_id` when present).
+- No Prometheus metrics here (the matching histogram is observed in the activities, B05).
 
-## Métricas e logs
+## Metrics and logs
 
-- Nenhuma métrica Prometheus no workflow (replay geraria contagens duplicadas). Métricas de matching ficam em B05 (`rm_ride_matching_seconds`, `rm_worker_offers_total{result}`, etc.).
-- Logs (`workflow.GetLogger`, replay-safe): `INFO` em cada transição de status (`ride_id`, `from`, `to`); `INFO` por oferta (`offer_id`, `driver_id`, `seq`, `round`, `result` ∈ `assigned|rejected|lost|expired|taken`); `INFO` em `set-mode` (`mode`); `WARN` quando `FindCandidates` falha ou `ReserveDriver` esgota; `ERROR` em `fatalErr`.
+- No Prometheus metrics in the workflow (replay would generate duplicate counts). Matching metrics live in B05 (`rm_ride_matching_seconds`, `rm_worker_offers_total{result}`, etc.).
+- Logs (`workflow.GetLogger`, replay-safe): `INFO` on each status transition (`ride_id`, `from`, `to`); `INFO` per offer (`offer_id`, `driver_id`, `seq`, `round`, `result` ∈ `assigned|rejected|lost|expired|taken`); `INFO` on `set-mode` (`mode`); `WARN` when `FindCandidates` fails or `ReserveDriver` is exhausted; `ERROR` on `fatalErr`.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `RideWorkflow` registrado por nome `RideWorkflow` funciona com activities registradas **só por nome** (nenhum import de `internal/ride/activities`).
-- [ ] Os 6 Updates (inclusive `set-mode`) e a Query `state` registrados antes de `CreateRide`.
-- [ ] Validators sem I/O, códigos exatos (`offer_not_current`, `invalid_state`, `too_far`) em `err.Error()`.
-- [ ] Todo handler muda o estado na primeira linha; `complete` responde depois de `ReleaseDriver` + `CompleteRide` e antes de `ChargePayment`; `cancel` só retorna depois de `CancelRide`.
-- [ ] `ReserveDriverInput.Seq` = contador por corrida (C01), `Round` = rodada de busca (raio), `DistanceM` do candidato (C02).
-- [ ] `s.status` fica `REQUESTED` até o primeiro `Hold` (C10); `RoundBackoff` entre rodadas sem candidatos (C09).
-- [ ] Validator de `answer-offer` recusa em `CONFIRMING`, `EXPIRING` e com cancelamento pedido (C03); `LOST` chama `ExpireOffer` antes de responder (C04).
-- [ ] Opções de activity exatamente como em `temporal.md`: padrão 5 s / 20 s; `ReserveDriver` 60 s / 90 s; `ChargePayment` com 10 min e tentativas ilimitadas; não retentáveis `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState`.
-- [ ] Query `state` sem `Version`, com `Mode` (C06).
-- [ ] Testes `testsuite` cobrindo todos os cenários de "Como testar", passando com `go test ./internal/ride/workflow/... -race`.
-- [ ] `golangci-lint` limpo; nenhum uso de `time.Now`/`time.Sleep`/`go` no pacote (exceto testes).
+- [ ] `RideWorkflow` registered under the name `RideWorkflow` works with activities registered **by name only** (no import of `internal/ride/activities`).
+- [ ] The 6 Updates (including `set-mode`) and the `state` Query registered before `CreateRide`.
+- [ ] Validators without I/O, exact codes (`offer_not_current`, `invalid_state`, `too_far`) in `err.Error()`.
+- [ ] Every handler changes the state on the first line; `complete` responds after `ReleaseDriver` + `CompleteRide` and before `ChargePayment`; `cancel` only returns after `CancelRide`.
+- [ ] `ReserveDriverInput.Seq` = per-ride counter (C01), `Round` = search round (radius), `DistanceM` of the candidate (C02).
+- [ ] `s.status` stays `REQUESTED` until the first `Hold` (C10); `RoundBackoff` between rounds without candidates (C09).
+- [ ] `answer-offer` validator rejects in `CONFIRMING`, `EXPIRING`, and with cancellation requested (C03); `LOST` calls `ExpireOffer` before responding (C04).
+- [ ] Activity options exactly as in `temporal.md`: default 5 s / 20 s; `ReserveDriver` 60 s / 90 s; `ChargePayment` with 10 min and unlimited attempts; non-retryable `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState`.
+- [ ] `state` Query without `Version`, with `Mode` (C06).
+- [ ] `testsuite` tests covering all scenarios from "How to test", passing with `go test ./internal/ride/workflow/... -race`.
+- [ ] `golangci-lint` clean; no use of `time.Now`/`time.Sleep`/`go` in the package (except tests).
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/ride/workflow/... -race -count=1
 make lint
 ```
 
-Estrutura sugerida: `testsuite.WorkflowTestSuite` + `env := s.NewTestWorkflowEnvironment()`. Registre cada activity por nome com uma função de assinatura correta (o corpo nunca roda):
+Suggested structure: `testsuite.WorkflowTestSuite` + `env := s.NewTestWorkflowEnvironment()`. Register each activity by name with a function of the correct signature (the body never runs):
 
 ```go
 env.RegisterActivityWithOptions(func(context.Context, ride.ReserveDriverInput) (ride.Hold, error) { panic("mock") },
@@ -391,46 +391,45 @@ env.RegisterActivityWithOptions(func(context.Context, ride.ReserveDriverInput) (
 env.OnActivity(ride.ActReserveDriver, mock.Anything, mock.Anything).Return(holdA, nil).Once()
 ```
 
-Envie Updates com `env.RegisterDelayedCallback(func(){ env.UpdateWorkflow(name, updateID, &testsuite.TestUpdateCallback{OnAccept, OnReject, OnComplete}, args...) }, d)`. Erros não retentáveis nos mocks: `temporal.NewNonRetryableApplicationError("x", "ErrFenceLost", nil)`. Use `Timing{OfferTimeout: 10s, MaxRounds: 3, SearchRadiiM: []float64{1000, 2000}, ArrivalWait: 300s, ArrivalTolM: 100, RoundBackoff: 3s}`.
+Send Updates with `env.RegisterDelayedCallback(func(){ env.UpdateWorkflow(name, updateID, &testsuite.TestUpdateCallback{OnAccept, OnReject, OnComplete}, args...) }, d)`. Non-retryable errors in the mocks: `temporal.NewNonRetryableApplicationError("x", "ErrFenceLost", nil)`. Use `Timing{OfferTimeout: 10s, MaxRounds: 3, SearchRadiiM: []float64{1000, 2000}, ArrivalWait: 300s, ArrivalTolM: 100, RoundBackoff: 3s}`.
 
-Cenários obrigatórios (um `Test*` cada):
+Mandatory scenarios (one `Test*` each):
 
-1. **Caminho feliz**: `FindCandidates → [A]`, `ReserveDriver → holdA` (input com `Round=1`, `Seq=1`, `DistanceM` do candidato); aceite em 2 s → `ASSIGNED`; `arrived` (a 20 m do embarque) → `ARRIVED`; `start` → `IN_PROGRESS`; `complete{At: destino, DistM: 5000, DurS: 600}` → `{COMPLETED, FareCents: 2150}` (mock de `CompleteRide` devolve 2150). Verificar ordem das chamadas `ReleaseDriver` → `CompleteRide` → `ChargePayment{AmountCents: 2150}` (gravar ordem num slice dentro dos `.Run(...)`), e workflow termina sem erro.
-2. **Timeout e próximo candidato**: `[A, B]`; sem resposta → `ExpireOffer(holdA)` em `OfferTimeout`; `ReserveDriver` de B com `Seq = 2` e `Round = 1` (mesma rodada); aceite de B → `ASSIGNED`.
-3. **Aceite no último instante x timer**: aceite em `OfferTimeout - 1ms` → `ASSIGNED` e `ExpireOffer` **nunca** chamado. Variante: aceite em `OfferTimeout + 1ms` → recusado `offer_not_current`, `ExpireOffer` chamado uma vez.
-4. **Recusa**: `Accepted=false` → resultado `REJECTED`, `RejectOffer(holdA)` uma vez, segue para B.
-5. **LOST** (C04): `ConfirmRide` → `ErrFenceLost` → `ExpireOffer(holdA)` chamado **antes** de o Update responder `LOST` (ordem gravada nos `.Run`); `ReserveDriver(B)` com `Seq = 2` em seguida.
-6. **Motorista tomado**: `ReserveDriver(A)` → `ErrDriverTaken`; `ReserveDriver(B)` com `Seq = 2`; nenhum `ExpireOffer` para A; Query mostra `Status=REQUESTED` enquanto nenhum `Hold` foi obtido.
-7. **Cancel durante OFFERING**: cancel em 3 s → `ExpireOffer(holdA)`, `CancelRide{DriverID: nil}`, sem `ReleaseDriver`; resposta `CANCELLED`; aceite posterior → `offer_not_current`.
-7b. **Aceite depois do cancel, antes de o loop expirar** (C03): `ExpireOffer` mock com `.After(2*time.Second)`; cancel em 3 s e aceite da oferta atual em 3 s + 1 ms → aceite recusado `offer_not_current` pelo validator (`cancelRequested`), `ConfirmRide` **nunca** chamado.
-8. **Cancel durante CONFIRMING**: `ConfirmRide` mock com `.After(2*time.Second)`; cancel enviado 1 s depois do aceite → aceite responde `ASSIGNED`, cancel responde `CANCELLED`, chamadas `ReleaseDriver(holdA)` e `CancelRide{DriverID: &A}`.
-9. **Cancel em ASSIGNED** (e variante em `ARRIVED`): `ReleaseDriver` + `CancelRide{DriverID: &A}`.
-10. **No-show**: `arrived` e nada mais → após `ArrivalWait`, `ReleaseDriver` e `MarkNoShow{DriverID: A}`; `start` enviado depois → `invalid_state`.
-11. **Sem motorista**: `FindCandidates` vazio em todas as rodadas → `MarkNoDriver{Rounds: 3}`; raios recebidos `1000, 2000, 2000` (último repetido); chamadas de `FindCandidates` em `t = 0, 3 s, 6 s` (`RoundBackoff`, C09) e `MarkNoDriver` logo em seguida, em `t = 6 s` (sem espera depois da última rodada, C30; `env.Now()`); Query mostra `Status=REQUESTED` durante toda a busca (C10). Variante com candidatos: `Exclude` da rodada 2 contém os tentados da rodada 1 e não há espera entre rodadas com candidatos.
-12. **Updates duplicados por UpdateID**: o mesmo aceite (mesmo `UpdateID = offer_id`) enviado duas vezes → `ConfirmRide` executado uma vez (`.Once()`), ambos recebem `ASSIGNED`. O mesmo para `{ride_id}:complete`. Se a versão do `testsuite` não deduplicar por UpdateID, registre em "Notas do implementador" e deixe o teste equivalente para a integração da B08 (dev server).
-13. **Validators** (tabela em `validators_test.go`, chamando as funções puras): `arrived` a 150 m → `too_far`; `arrived` em `MATCHING` → `invalid_state`; `start` em `ASSIGNED` → `invalid_state`; `complete` longe → `too_far`; `complete` em `ARRIVED` → `invalid_state`; `cancel` em `IN_PROGRESS`/`CANCELLING`/`COMPLETED` → `invalid_state`; `cancel` em `REQUESTED` → aceito; `answer-offer` com `OfferID` ou `DriverID` errados, com `sub = CONFIRMING/EXPIRING`, ou com `cancelRequested` → `offer_not_current`; `set-mode` em `COMPLETED`/`NO_DRIVER` ou com modo inválido → `invalid_state`.
-14. **Query `state`**: durante a oferta devolve `Status=MATCHING, Sub=OFFERING, CurrentOffer=holdA, Mode="auto"` (a struct não tem `Version`).
-15. **Falha esgotada de `ExpireOffer`** (mock devolve erro retentável sempre) → 3 execuções e workflow termina com erro.
-16. **Aceite durante EXPIRING** (C03): sem resposta até `OfferTimeout`; `ExpireOffer` mock com `.After(2*time.Second)`; aceite enviado em `OfferTimeout + 500ms` (com `ExpireOffer` em execução) → `offer_not_current`, Query mostra `Sub=EXPIRING` nesse intervalo, `ConfirmRide` nunca chamado.
-17. **`complete` responde antes do pagamento** (C08): `ChargePayment` mock com `.After(30*time.Second)` → o callback `OnComplete` do Update `complete` recebe `{COMPLETED, 2150}` antes de `ChargePayment` terminar (comparar `env.Now()` no callback com o fim do mock); workflow só termina depois.
-18. **`set-mode`**: Update `set-mode{Mode:"manual"}` com UpdateID `{ride_id}:mode:1` em `ASSIGNED` → `SetMode{RideID, Mode:"manual"}` chamado uma vez, resposta `{Mode:"manual"}`, Query `Mode="manual"`; segundo Update `{ride_id}:mode:2` com `auto` → nova chamada; `SetMode` com erro esgotado → resposta com erro e Query volta ao modo anterior.
-19. **`ReserveDriver` com opções próprias**: o teste confere (via `env.SetOnActivityStartedListener` ou inspeção de `activity.GetInfo` no mock) `StartToCloseTimeout = 60s` e `ScheduleToCloseTimeout = 90s` para `ReserveDriver`, 5 s / 20 s para as demais.
+1. **Happy path**: `FindCandidates → [A]`, `ReserveDriver → holdA` (input with `Round=1`, `Seq=1`, `DistanceM` of the candidate); acceptance at 2 s → `ASSIGNED`; `arrived` (20 m from pickup) → `ARRIVED`; `start` → `IN_PROGRESS`; `complete{At: destino, DistM: 5000, DurS: 600}` → `{COMPLETED, FareCents: 2150}` (`CompleteRide` mock returns 2150). Verify the order of the calls `ReleaseDriver` → `CompleteRide` → `ChargePayment{AmountCents: 2150}` (record the order in a slice inside the `.Run(...)`), and the workflow finishes without error.
+2. **Timeout and next candidate**: `[A, B]`; no response → `ExpireOffer(holdA)` at `OfferTimeout`; `ReserveDriver` for B with `Seq = 2` and `Round = 1` (same round); acceptance from B → `ASSIGNED`.
+3. **Acceptance at the last instant vs. timer**: acceptance at `OfferTimeout - 1ms` → `ASSIGNED` and `ExpireOffer` **never** called. Variant: acceptance at `OfferTimeout + 1ms` → rejected `offer_not_current`, `ExpireOffer` called once.
+4. **Rejection**: `Accepted=false` → result `REJECTED`, `RejectOffer(holdA)` once, proceeds to B.
+5. **LOST** (C04): `ConfirmRide` → `ErrFenceLost` → `ExpireOffer(holdA)` called **before** the Update responds `LOST` (order recorded in the `.Run`); `ReserveDriver(B)` with `Seq = 2` afterwards.
+6. **Driver taken**: `ReserveDriver(A)` → `ErrDriverTaken`; `ReserveDriver(B)` with `Seq = 2`; no `ExpireOffer` for A; Query shows `Status=REQUESTED` while no `Hold` has been obtained.
+7. **Cancel during OFFERING**: cancel at 3 s → `ExpireOffer(holdA)`, `CancelRide{DriverID: nil}`, without `ReleaseDriver`; response `CANCELLED`; later acceptance → `offer_not_current`.
+7b. **Acceptance after cancel, before the loop expires** (C03): `ExpireOffer` mock with `.After(2*time.Second)`; cancel at 3 s and acceptance of the current offer at 3 s + 1 ms → acceptance rejected `offer_not_current` by the validator (`cancelRequested`), `ConfirmRide` **never** called.
+8. **Cancel during CONFIRMING**: `ConfirmRide` mock with `.After(2*time.Second)`; cancel sent 1 s after the acceptance → acceptance responds `ASSIGNED`, cancel responds `CANCELLED`, calls `ReleaseDriver(holdA)` and `CancelRide{DriverID: &A}`.
+9. **Cancel in ASSIGNED** (and variant in `ARRIVED`): `ReleaseDriver` + `CancelRide{DriverID: &A}`.
+10. **No-show**: `arrived` and nothing else → after `ArrivalWait`, `ReleaseDriver` and `MarkNoShow{DriverID: A}`; `start` sent afterwards → `invalid_state`.
+11. **No driver**: `FindCandidates` empty in all rounds → `MarkNoDriver{Rounds: 3}`; radii received `1000, 2000, 2000` (last one repeated); `FindCandidates` calls at `t = 0, 3 s, 6 s` (`RoundBackoff`, C09) and `MarkNoDriver` right afterwards, at `t = 6 s` (no wait after the last round, C30; `env.Now()`); Query shows `Status=REQUESTED` throughout the search (C10). Variant with candidates: `Exclude` of round 2 contains those tried in round 1 and there is no wait between rounds with candidates.
+12. **Duplicate Updates by UpdateID**: the same acceptance (same `UpdateID = offer_id`) sent twice → `ConfirmRide` executed once (`.Once()`), both receive `ASSIGNED`. The same for `{ride_id}:complete`. If the `testsuite` version does not deduplicate by UpdateID, record it in "Implementer notes" and leave the equivalent test for B08 integration (dev server).
+13. **Validators** (table in `validators_test.go`, calling the pure functions): `arrived` at 150 m → `too_far`; `arrived` in `MATCHING` → `invalid_state`; `start` in `ASSIGNED` → `invalid_state`; `complete` far away → `too_far`; `complete` in `ARRIVED` → `invalid_state`; `cancel` in `IN_PROGRESS`/`CANCELLING`/`COMPLETED` → `invalid_state`; `cancel` in `REQUESTED` → accepted; `answer-offer` with wrong `OfferID` or `DriverID`, with `sub = CONFIRMING/EXPIRING`, or with `cancelRequested` → `offer_not_current`; `set-mode` in `COMPLETED`/`NO_DRIVER` or with invalid mode → `invalid_state`.
+14. **Query `state`**: during the offer returns `Status=MATCHING, Sub=OFFERING, CurrentOffer=holdA, Mode="auto"` (the struct has no `Version`).
+15. **Exhausted failure of `ExpireOffer`** (mock always returns a retryable error) → 3 executions and the workflow finishes with an error.
+16. **Acceptance during EXPIRING** (C03): no response until `OfferTimeout`; `ExpireOffer` mock with `.After(2*time.Second)`; acceptance sent at `OfferTimeout + 500ms` (with `ExpireOffer` running) → `offer_not_current`, Query shows `Sub=EXPIRING` in that interval, `ConfirmRide` never called.
+17. **`complete` responds before payment** (C08): `ChargePayment` mock with `.After(30*time.Second)` → the `OnComplete` callback of the `complete` Update receives `{COMPLETED, 2150}` before `ChargePayment` finishes (compare `env.Now()` in the callback with the end of the mock); the workflow only finishes afterwards.
+18. **`set-mode`**: Update `set-mode{Mode:"manual"}` with UpdateID `{ride_id}:mode:1` in `ASSIGNED` → `SetMode{RideID, Mode:"manual"}` called once, response `{Mode:"manual"}`, Query `Mode="manual"`; second Update `{ride_id}:mode:2` with `auto` → new call; `SetMode` with exhausted error → response with error and Query returns to the previous mode.
+19. **`ReserveDriver` with its own options**: the test checks (via `env.SetOnActivityStartedListener` or inspection of `activity.GetInfo` in the mock) `StartToCloseTimeout = 60s` and `ScheduleToCloseTimeout = 90s` for `ReserveDriver`, 5 s / 20 s for the others.
 
-## Armadilhas
+## Pitfalls
 
-- **Não** mudar `sub` no handler de `cancel`: o loop é quem decide expirar. Mas o validator de `answer-offer` precisa olhar `cancelRequested`.
-- **Ordem na mesma workflow task**: quando o timer e o Update chegam juntos, o SDK entrega o Update ao handler antes de o loop retomar; por isso o teste 3 com `-1ms` deve dar `ASSIGNED`. Não "consertar" isso com lógica extra.
-- Esquecer de pôr `EXPIRING` antes de `ExpireOffer` permite aceitar uma oferta já expirada.
-- `AwaitWithTimeout` com duração ≤ 0 retorna imediatamente; calcule `wait` a partir de `expiresAt` (a reserva pode ter demorado).
-- `execMust` usa `workflow.Sleep`, nunca `time.Sleep`.
-- Passar `s.tried` sem copiar: o slice pode ser alterado depois e o histórico guarda o valor serializado mesmo assim, mas evite aliasing.
-- `ChargePayment` com `defaultAO` falharia em 20 s; use `chargeAO`. `ReserveDriver` com `defaultAO` estouraria durante a pausa de debug (35 s); use `reserveAO`.
-- Pôr `s.status = MATCHING` logo depois de `CreateRide` contradiz `rides.status` (C10); só depois do primeiro `Hold`.
-- Chamar `ChargePayment` dentro do handler `complete` atrasaria a resposta HTTP por até 10 min (C08).
-- Não guarde `Version` na Query nem tente inferir `rides.version` (C06).
-- Não retorne do workflow com handlers em andamento; use `AllHandlersFinished`.
-- `OnActivity` com nome string exige a activity registrada com esse nome; sem isso o teste falha com "activity not registered".
-- Não importar `internal/ride/activities` (criaria dependência com B05/B06 e quebraria o paralelismo).
+- **Do not** change `sub` in the `cancel` handler: the loop is what decides to expire. But the `answer-offer` validator needs to look at `cancelRequested`.
+- **Ordering within the same workflow task**: when the timer and the Update arrive together, the SDK delivers the Update to the handler before the loop resumes; therefore test 3 with `-1ms` should yield `ASSIGNED`. Do not "fix" this with extra logic.
+- Forgetting to set `EXPIRING` before `ExpireOffer` allows an already expired offer to be accepted.
+- `AwaitWithTimeout` with duration ≤ 0 returns immediately; compute `wait` from `expiresAt` (the reservation may have taken a while).
+- `execMust` uses `workflow.Sleep`, never `time.Sleep`.
+- Passing `s.tried` without copying: the slice may be modified later and the history stores the serialized value anyway, but avoid aliasing.
+- `ChargePayment` with `defaultAO` would fail in 20 s; use `chargeAO`. `ReserveDriver` with `defaultAO` would time out during the debug pause (35 s); use `reserveAO`.
+- Setting `s.status = MATCHING` right after `CreateRide` contradicts `rides.status` (C10); only after the first `Hold`.
+- Calling `ChargePayment` inside the `complete` handler would delay the HTTP response by up to 10 min (C08).
+- Do not store `Version` in the Query or try to infer `rides.version` (C06).
+- Do not return from the workflow with handlers in progress; use `AllHandlersFinished`.
+- `OnActivity` with a string name requires the activity to be registered under that name; otherwise the test fails with "activity not registered".
+- Do not import `internal/ride/activities` (it would create a dependency on B05/B06 and break parallelism).
 
-## Notas do implementador
-
+## Implementer notes

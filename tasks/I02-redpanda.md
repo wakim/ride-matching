@@ -1,6 +1,6 @@
 ---
 id: I02
-title: Redpanda e criação de tópicos
+title: Redpanda and topic creation
 track: infra
 status: todo
 assignee: ""
@@ -8,47 +8,47 @@ depends_on: [I01]
 contracts: [kafka.md, config.md]
 ---
 
-## Contexto
+## Context
 
-O Kafka do projeto é o Redpanda (API Kafka). Ele carrega os dois tópicos de domínio, `locations` e `ride-events`, mais a DLQ (`docs/contracts/kafka.md`). Nenhum serviço cria tópico sozinho (`auto_create_topics_enabled=false`), então esta tarefa também cria os tópicos com as partições e retenções do contrato. O Tilt base, o namespace `rm-infra` e o helper `deps()` vêm da I01.
+The project's Kafka is Redpanda (Kafka API). It hosts the two domain topics, `locations` and `ride-events`, plus the DLQ (`docs/contracts/kafka.md`). No service creates topics on its own (`auto_create_topics_enabled=false`), so this task also creates the topics with the partitions and retentions from the contract. The base Tilt, the `rm-infra` namespace, and the `deps()` helper come from I01.
 
-## Objetivo
+## Objective
 
-Redpanda de um broker rodando em `rm-infra`, acessível em `redpanda.rm-infra.svc:9092` sem TLS/SASL, com os três tópicos criados de forma idempotente por um Job.
+Single-broker Redpanda running in `rm-infra`, accessible at `redpanda.rm-infra.svc:9092` without TLS/SASL, with the three topics created idempotently by a Job.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Values do chart oficial do Redpanda.
-- Job de criação/ajuste de tópicos com `rpk`.
-- `deploy/infra/redpanda/Tiltfile` com os recursos `redpanda` e `redpanda-topics`.
+- Values for the official Redpanda chart.
+- Job to create/adjust topics with `rpk`.
+- `deploy/infra/redpanda/Tiltfile` with the `redpanda` and `redpanda-topics` resources.
 
-**Fora**
+**Out of scope**
 
-- Redpanda Console (opcional, desligado).
-- Scrape de métricas do Redpanda (I07 cria o monitor; aqui só garantimos labels e porta admin `9644`).
-- Testes de integração dos serviços (usam testcontainers, não o cluster).
+- Redpanda Console (optional, disabled).
+- Scraping of Redpanda metrics (I07 creates the monitor; here we only ensure labels and the admin port `9644`).
+- Service integration tests (they use testcontainers, not the cluster).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/change:
 
-- `deploy/infra/redpanda/**` (`values.yaml`, `topics-job.yaml`, `Tiltfile`, `README.md` opcional)
+- `deploy/infra/redpanda/**` (`values.yaml`, `topics-job.yaml`, `Tiltfile`, `README.md` optional)
 
-## Especificação
+## Specification
 
 ### 1. Chart
 
-- Repositório: `https://charts.redpanda.com` (nome local `redpanda`), chart `redpanda/redpanda`. Fixe uma versão 5.9.x (ou a mais recente da linha 5.x que suporte `v24.2.7`) e registre em comentário no `values.yaml`.
+- Repository: `https://charts.redpanda.com` (local name `redpanda`), chart `redpanda/redpanda`. Pin a 5.9.x version (or the latest in the 5.x line that supports `v24.2.7`) and record it in a comment in `values.yaml`.
 - Release `redpanda`, namespace `rm-infra`.
-- Imagem igual à dos testes de integração: `docker.redpanda.com/redpandadata/redpanda:v24.2.7`.
+- Image same as the integration tests: `docker.redpanda.com/redpandadata/redpanda:v24.2.7`.
 
-### 2. `deploy/infra/redpanda/values.yaml` (esqueleto)
+### 2. `deploy/infra/redpanda/values.yaml` (skeleton)
 
 ```yaml
-# chart redpanda/redpanda <versão fixada>
-fullnameOverride: redpanda          # Service headless "redpanda" → redpanda.rm-infra.svc
+# chart redpanda/redpanda <pinned version>
+fullnameOverride: redpanda          # Headless Service "redpanda" → redpanda.rm-infra.svc
 image:
   repository: docker.redpanda.com/redpandadata/redpanda
   tag: v24.2.7
@@ -66,7 +66,7 @@ external:
   enabled: false
 listeners:
   kafka:
-    port: 9092                      # o chart usa 9093 por padrão; o contrato exige 9092
+    port: 9092                      # the chart uses 9093 by default; the contract requires 9092
     tls:
       enabled: false
   admin:
@@ -74,7 +74,7 @@ listeners:
     tls:
       enabled: false
   http:
-    enabled: false                  # pandaproxy não é usado
+    enabled: false                  # pandaproxy is not used
   schemaRegistry:
     enabled: false
   rpc:
@@ -99,30 +99,30 @@ storage:
 console:
   enabled: false
 monitoring:
-  enabled: false                    # I07 cria o PodMonitor sem depender do CRD aqui
+  enabled: false                    # I07 creates the PodMonitor without depending on the CRD here
 tuning:
   tune_aio_events: false
 logging:
   logLevel: info
 ```
 
-Se a versão fixada do chart tiver chaves diferentes, ajuste mantendo os **resultados**: porta Kafka 9092, sem TLS/SASL, 1 réplica, auto-criação desligada, serviço `redpanda` em `rm-infra`.
+If the pinned chart version has different keys, adjust while keeping the **results**: Kafka port 9092, no TLS/SASL, 1 replica, auto-creation disabled, `redpanda` service in `rm-infra`.
 
-### 3. Tópicos (`kafka.md#tópicos`)
+### 3. Topics (`kafka.md#topics`)
 
-| Tópico | Partições | Replicação | `retention.ms` | `cleanup.policy` |
+| Topic | Partitions | Replication | `retention.ms` | `cleanup.policy` |
 |---|---|---|---|---|
 | `locations` | 12 | 1 | `3600000` (1 h) | `delete` |
 | `ride-events` | 12 | 1 | `604800000` (7 d) | `delete` |
 | `ride-events.dlq` | 1 | 1 | `604800000` (7 d) | `delete` |
 
-`deploy/infra/redpanda/topics-job.yaml`: `Job` `redpanda-topics` em `rm-infra`, imagem do Redpanda (tem `rpk`), `backoffLimit: 10`, `ttlSecondsAfterFinished` **ausente** (o Tilt precisa ver o Job concluído). Script idempotente:
+`deploy/infra/redpanda/topics-job.yaml`: `Job` `redpanda-topics` in `rm-infra`, Redpanda image (has `rpk`), `backoffLimit: 10`, `ttlSecondsAfterFinished` **absent** (Tilt needs to see the Job completed). Idempotent script:
 
 ```bash
 set -euo pipefail
 B=redpanda.rm-infra.svc:9092
 until rpk cluster info -X brokers=$B >/dev/null 2>&1; do echo "aguardando broker"; sleep 2; done
-ensure() {  # nome partições retenção
+ensure() {  # name partitions retention
   if rpk topic describe "$1" -X brokers=$B >/dev/null 2>&1; then
     rpk topic alter-config "$1" --set retention.ms="$3" --set cleanup.policy=delete -X brokers=$B
     have=$(rpk topic describe "$1" -X brokers=$B -p | tail -n +2 | wc -l)
@@ -137,7 +137,7 @@ ensure ride-events.dlq 1 604800000
 rpk topic list -X brokers=$B
 ```
 
-(Ajuste a contagem de partições ao formato de saída do `rpk` da versão usada; o importante é: existe → ajusta config, não existe → cria.)
+(Adjust the partition count to the output format of `rpk` in the version used; the important thing is: exists → adjust config, does not exist → create.)
 
 ### 4. `deploy/infra/redpanda/Tiltfile`
 
@@ -147,7 +147,7 @@ load('../../kind/lib/Tiltfile', 'deps')
 
 helm_repo('redpanda', 'https://charts.redpanda.com', resource_name='repo-redpanda', labels=['infra'])
 helm_resource('redpanda', 'redpanda/redpanda', namespace='rm-infra',
-              flags=['--version', '<versão fixada>', '-f', 'values.yaml', '--wait', '--timeout', '10m'],
+              flags=['--version', '<pinned version>', '-f', 'values.yaml', '--wait', '--timeout', '10m'],
               resource_deps=['repo-redpanda'] + deps('namespaces'),
               labels=['infra'])
 
@@ -155,24 +155,24 @@ k8s_yaml('topics-job.yaml')
 k8s_resource('redpanda-topics', resource_deps=['redpanda'], labels=['infra'])
 ```
 
-Serviços que produzem/consomem (I06) dependem de `redpanda-topics`, não de `redpanda`.
+Services that produce/consume (I06) depend on `redpanda-topics`, not `redpanda`.
 
-## Métricas e logs
+## Metrics and logs
 
-- O Redpanda expõe métricas em `:9644/public_metrics` (e `/metrics`). Garanta que o pod tenha a label `app.kubernetes.io/name: redpanda` e a porta de container `admin` 9644; a I07 usa isso no `PodMonitor`.
-- Métricas relevantes para dashboards (Q03): `redpanda_kafka_consumer_group_lag_sum` (ou equivalente da versão), `redpanda_kafka_request_bytes_total`.
+- Redpanda exposes metrics at `:9644/public_metrics` (and `/metrics`). Ensure the pod has the label `app.kubernetes.io/name: redpanda` and the container port `admin` 9644; I07 uses this in the `PodMonitor`.
+- Metrics relevant to dashboards (Q03): `redpanda_kafka_consumer_group_lag_sum` (or the version's equivalent), `redpanda_kafka_request_bytes_total`.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `tilt up` deixa `redpanda` e `redpanda-topics` verdes.
-- [ ] `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk topic list` mostra `locations` (12), `ride-events` (12), `ride-events.dlq` (1).
-- [ ] `rpk topic describe locations -c` mostra `retention.ms=3600000`; `ride-events` e `.dlq` mostram `604800000`.
-- [ ] `rpk cluster config get auto_create_topics_enabled` = `false`; produzir num tópico inexistente falha.
-- [ ] De um pod em `rm` (`kubectl run -n rm kcat --rm -it --image=edenhill/kcat:1.7.1 -- -b redpanda.rm-infra.svc:9092 -L`) os metadados listam o broker na porta 9092.
-- [ ] Rodar o Job de novo (`tilt trigger redpanda-topics`) termina com sucesso sem alterar partições.
-- [ ] Produzir e consumir: `rpk topic produce locations -k driver:1` + `rpk topic consume locations -n 1` funcionam.
+- [ ] `tilt up` leaves `redpanda` and `redpanda-topics` green.
+- [ ] `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk topic list` shows `locations` (12), `ride-events` (12), `ride-events.dlq` (1).
+- [ ] `rpk topic describe locations -c` shows `retention.ms=3600000`; `ride-events` and `.dlq` show `604800000`.
+- [ ] `rpk cluster config get auto_create_topics_enabled` = `false`; producing to a nonexistent topic fails.
+- [ ] From a pod in `rm` (`kubectl run -n rm kcat --rm -it --image=edenhill/kcat:1.7.1 -- -b redpanda.rm-infra.svc:9092 -L`) the metadata lists the broker on port 9092.
+- [ ] Running the Job again (`tilt trigger redpanda-topics`) finishes successfully without changing partitions.
+- [ ] Produce and consume: `rpk topic produce locations -k driver:1` + `rpk topic consume locations -n 1` work.
 
-## Como testar
+## How to test
 
 ```bash
 make up
@@ -183,14 +183,14 @@ kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk cluster config get auto_c
 tilt trigger redpanda-topics && kubectl -n rm-infra logs job/redpanda-topics
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Porta padrão do chart é 9093** para o listener interno. Sem `listeners.kafka.port: 9092`, todos os serviços quebram (o default de `KAFKA_BROKERS` é `:9092`).
-- **TLS ligado por padrão** no chart e, com ele, dependência de cert-manager. Desligue em `tls.enabled` **e** em cada listener.
-- **Advertised address**: o broker anuncia `redpanda-0.redpanda.rm-infra.svc.cluster.local.:9092`. Por isso port-forward do host para 9092 não funciona para clientes Kafka; use `kubectl exec ... rpk` para depuração.
-- **Recursos**: o Redpanda reserva memória agressivamente; `overprovisioned: true` e `memory.container.max` evitam que ele derrube o nó kind.
-- **Job imutável**: mudar o script exige recriar o Job; o Tilt faz isso ao detectar mudança, mas um `kubectl apply` manual falharia.
-- `ttlSecondsAfterFinished` faria o Job sumir e o Tilt recriá-lo em loop.
+- **The chart's default port is 9093** for the internal listener. Without `listeners.kafka.port: 9092`, all services break (the default for `KAFKA_BROKERS` is `:9092`).
+- **TLS enabled by default** in the chart and, with it, a dependency on cert-manager. Disable it in `tls.enabled` **and** in each listener.
+- **Advertised address**: the broker advertises `redpanda-0.redpanda.rm-infra.svc.cluster.local.:9092`. That's why host port-forwarding to 9092 doesn't work for Kafka clients; use `kubectl exec ... rpk` for debugging.
+- **Resources**: Redpanda reserves memory aggressively; `overprovisioned: true` and `memory.container.max` prevent it from taking down the kind node.
+- **Immutable Job**: changing the script requires recreating the Job; Tilt does this when it detects a change, but a manual `kubectl apply` would fail.
+- `ttlSecondsAfterFinished` would make the Job disappear and Tilt recreate it in a loop.
 
-## Notas do implementador
+## Implementer notes
 

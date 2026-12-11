@@ -1,29 +1,29 @@
-# Instruções para agentes
+# Instructions for agents
 
-Você vai implementar uma tarefa deste projeto em paralelo com outros agentes. Siga estas regras.
+You will implement one task of this project in parallel with other agents. Follow these rules.
 
-## Antes de começar
+## Before you start
 
-1. Leia `README.md`, `docs/architecture.md`, `docs/conventions.md` e **todos** os arquivos de `docs/contracts/` que a sua tarefa cita.
-2. Abra `TODO.md`, escolha uma tarefa com `status: todo` cujas dependências estejam todas `done`.
-3. No arquivo da tarefa (`tasks/<ID>-*.md`), mude o frontmatter para `status: in_progress` e `assignee: <seu nome de sessão>`. Esse é o único lugar onde o status vive; não edite o status no `TODO.md`.
-4. Crie a branch `task/<ID>-<slug>`.
+1. Read `README.md`, `docs/architecture.md`, `docs/conventions.md` and **all** files in `docs/contracts/` that your task cites.
+2. Open `TODO.md`, pick a task with `status: todo` whose dependencies are all `done`.
+3. In the task file (`tasks/<ID>-*.md`), change the frontmatter to `status: in_progress` and `assignee: <your session name>`. That is the only place where the status lives; do not edit the status in `TODO.md`.
+4. Create the branch `task/<ID>-<slug>`.
 
-## Durante
+## During
 
-- Os contratos em `docs/contracts/` são a fonte da verdade. Não invente nomes de tópicos, chaves, campos, Updates, tabelas ou variáveis de ambiente.
-- Se um contrato estiver errado ou incompleto para a sua tarefa: pare, descreva o problema na seção "Notas do implementador" do arquivo da tarefa e proponha a mudança no contrato no mesmo PR, em commit separado. Não altere contratos silenciosamente.
-- Toque só nos arquivos listados em "Arquivos" da tarefa. Arquivos compartilhados (`go.mod`, `go.sum`, `Makefile`, `Tiltfile`) podem receber acréscimos mínimos; descreva-os no PR.
-- Use os pacotes de `internal/platform` e `internal/contracts`. Se faltar algo neles, adicione de forma retrocompatível e mencione no PR.
-- Escreva os testes pedidos nos critérios de aceite. Uma tarefa sem testes não está pronta.
+- The contracts in `docs/contracts/` are the source of truth. Do not invent topic names, keys, fields, Updates, tables or environment variables.
+- If a contract is wrong or incomplete for your task: stop, describe the problem in the "Implementer notes" section of the task file and propose the contract change in the same PR, in a separate commit. Do not change contracts silently.
+- Touch only the files listed in "Files" of the task. Shared files (`go.mod`, `go.sum`, `Makefile`, `Tiltfile`) may receive minimal additions; describe them in the PR.
+- Use the packages from `internal/platform` and `internal/contracts`. If something is missing there, add it in a backward-compatible way and mention it in the PR.
+- Write the tests requested in the acceptance criteria. A task without tests is not done.
 
-## Ao terminar
+## When you finish
 
-1. Marque cada item de "Critérios de aceite" no arquivo da tarefa.
-2. Preencha "Notas do implementador": decisões tomadas, desvios, pendências.
-3. Mude para `status: review`. Quem revisar muda para `done`.
-4. Abra o PR seguindo `docs/conventions.md#git`.
+1. Check off each item of "Acceptance criteria" in the task file.
+2. Fill in "Implementer notes": decisions made, deviations, open items.
+3. Change to `status: review`. Whoever reviews it changes it to `done`.
+4. Open the PR following `docs/conventions.md#git`.
 
-## Se estiver bloqueado
+## If you are blocked
 
-Mude para `status: blocked`, explique em "Notas do implementador" o que falta e de qual tarefa depende, e escolha outra tarefa.
+Change to `status: blocked`, explain in "Implementer notes" what is missing and which task it depends on, and pick another task.

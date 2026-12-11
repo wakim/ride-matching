@@ -1,43 +1,43 @@
-# Decisões de arquitetura
+# Architecture decisions
 
-Formato curto: decisão, motivo, consequência. Mudar uma decisão exige atualizar este arquivo e os contratos afetados no mesmo PR.
+Short format: decision, reason, consequence. Changing a decision requires updating this file and the affected contracts in the same PR.
 
-### ADR-01 Comandos vão direto ao Temporal; fatos vão pelo Kafka
-- **Motivo:** comandos precisam de resposta síncrona e validação contra o estado atual (Temporal Update com validator). Fatos têm volume alto ou vários consumidores.
-- **Consequência:** só existem dois tópicos de domínio: `locations` e `ride-events`. Não existe tópico de pedidos.
+### ADR-01 Commands go directly to Temporal; facts go through Kafka
+- **Reason:** commands need a synchronous response and validation against current state (Temporal Update with validator). Facts have high volume or multiple consumers.
+- **Consequence:** there are only two domain topics: `locations` and `ride-events`. There is no orders topic.
 
-### ADR-02 O Postgres é o árbitro do double-match; o lock no Valkey é otimização
-- **Motivo:** `INCR` no Valkey não é fonte segura de fencing token (replicação assíncrona, restart zera). O token nasce no `UPDATE … fence = fence + 1 RETURNING fence`.
-- **Consequência:** toda escrita no motorista depois da reserva usa `WHERE fence = $t AND offer_ride = $r`. Se o Valkey cair, o sistema fica mais lento, nunca incorreto.
+### ADR-02 Postgres is the arbiter of double-match; the lock in Valkey is an optimization
+- **Reason:** `INCR` in Valkey is not a safe source of fencing token (asynchronous replication, restart resets it). The token originates in `UPDATE … fence = fence + 1 RETURNING fence`.
+- **Consequence:** every write to the driver after the reservation uses `WHERE fence = $t AND offer_ride = $r`. If Valkey goes down, the system becomes slower, never incorrect.
 
-### ADR-03 Um `RideWorkflow` por corrida, do pedido ao pagamento
-- **Motivo:** timers duráveis, retries e máquina de estados sem código de infraestrutura.
-- **Consequência:** o workflow só decide; todo I/O fica em activities idempotentes. `WorkflowID = ride-{ride_id}` com `REJECT_DUPLICATE`.
+### ADR-03 One `RideWorkflow` per ride, from request to payment
+- **Reason:** durable timers, retries, and a state machine without infrastructure code.
+- **Consequence:** the workflow only decides; all I/O stays in idempotent activities. `WorkflowID = ride-{ride_id}` with `REJECT_DUPLICATE`.
 
-### ADR-04 Outbox transacional + Relay com advisory lock
-- **Motivo:** evitar escrita dupla (Postgres e Kafka). Advisory lock numa sessão dedicada dá um líder único sem depender do Valkey.
-- **Consequência:** publicação at-least-once; consumidores deduplicam por `event_id`. O Relay lê `published_at IS NULL`, nunca por watermark de id.
+### ADR-04 Transactional outbox + Relay with advisory lock
+- **Reason:** avoid dual writes (Postgres and Kafka). An advisory lock in a dedicated session provides a single leader without depending on Valkey.
+- **Consequence:** at-least-once publication; consumers deduplicate by `event_id`. The Relay reads `published_at IS NULL`, never by id watermark.
 
-### ADR-05 Posições carregam `ride_id`, `phase`, `seq` e `sim_ts_ms`
-- **Motivo:** não existe ordem entre `locations` e `ride-events`. Com a corrida e a fase carimbadas na própria posição, o Processor não depende do outro tópico.
-- **Consequência:** o simulador precisa saber a fase de cada carro (segue `ride-events`). O Processor busca o alvo da corrida no Postgres no primeiro uso e guarda em `trip:{ride_id}`.
+### ADR-05 Positions carry `ride_id`, `phase`, `seq`, and `sim_ts_ms`
+- **Reason:** there is no ordering between `locations` and `ride-events`. With the ride and phase stamped on the position itself, the Processor does not depend on the other topic.
+- **Consequence:** the simulator needs to know each car's phase (it follows `ride-events`). The Processor fetches the ride target from Postgres on first use and stores it in `trip:{ride_id}`.
 
-### ADR-06 Location Processor único (GEO + geofence)
-- **Motivo:** mesmo tópico, mesmo armazenamento, mesma métrica de escala.
-- **Consequência:** um serviço, um consumer group. Lógica de corrida lenta atrasaria o GEO; aceitável no volume do projeto.
+### ADR-06 Single Location Processor (GEO + geofence)
+- **Reason:** same topic, same storage, same scaling metric.
+- **Consequence:** one service, one consumer group. Slow ride logic would delay GEO; acceptable at the project's volume.
 
-### ADR-07 Gateway com consumer group por pod, sem pub/sub
-- **Motivo:** com 2 pods e um operador, cada pod ler tudo é barato e elimina um salto.
-- **Consequência:** não escala para dezenas de pods; documentado como limite conhecido.
+### ADR-07 Gateway with a consumer group per pod, without pub/sub
+- **Reason:** with 2 pods and one operator, each pod reading everything is cheap and eliminates a hop.
+- **Consequence:** it does not scale to dozens of pods; documented as a known limit.
 
-### ADR-08 Sem app de motorista; o painel age em nome do motorista com token de dev
-- **Motivo:** foco no backend. A API é a mesma que um app real usaria.
-- **Consequência:** `DEV_MODE=true` habilita `POST /v1/dev/token`. A Ride API sempre confere `token.driver_id` contra a oferta.
+### ADR-08 No driver app; the dashboard acts on behalf of the driver with a dev token
+- **Reason:** focus on the backend. The API is the same one a real app would use.
+- **Consequence:** `DEV_MODE=true` enables `POST /v1/dev/token`. The Ride API always checks `token.driver_id` against the offer.
 
-### ADR-09 Simulador no cluster, rotas reais do OSRM, sharding por `driver_id % N`
-- **Motivo:** carga e movimento realistas; o simulador escala como qualquer serviço.
-- **Consequência:** mudar réplicas com a simulação pausada. Recuperação pós-restart por `GEOPOS drivers:all` e `GET /v1/rides?status=active`.
+### ADR-09 Simulator in the cluster, real OSRM routes, sharding by `driver_id % N`
+- **Reason:** realistic load and movement; the simulator scales like any service.
+- **Consequence:** change replicas with the simulation paused. Post-restart recovery via `GEOPOS drivers:all` and `GET /v1/rides?status=active`.
 
-### ADR-10 Testes de integração com testcontainers; cluster só para E2E
-- **Motivo:** permitir que tarefas de backend avancem em paralelo, sem esperar a infraestrutura do cluster.
-- **Consequência:** cada serviço tem testes que sobem Redpanda, Valkey e Postgres em containers; o Temporal usa `testsuite` (unidade) ou o dev server (integração).
+### ADR-10 Integration tests with testcontainers; cluster only for E2E
+- **Reason:** allow backend tasks to proceed in parallel without waiting for the cluster infrastructure.
+- **Consequence:** each service has tests that bring up Redpanda, Valkey, and Postgres in containers; Temporal uses `testsuite` (unit) or the dev server (integration).

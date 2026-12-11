@@ -1,100 +1,100 @@
-# Arquitetura
+# Architecture
 
-Versão em texto do [diagrama interativo](arquitetura.html). Os formatos exatos (payloads, chaves, tabelas) estão em [contracts/](contracts/); este documento explica o desenho e os porquês.
+Text version of the [interactive diagram](architecture.html). The exact formats (payloads, keys, tables) are in [contracts/](contracts/); this document explains the design and the why.
 
-## Visão geral
+## Overview
 
 ```
                          ┌──────────────────────── Cluster Kubernetes (kind) ────────────────────────┐
- Simulador GPS ──GPS──► Location Ingest ──► [locations] ──► Location Processor ──► Valkey (GEO, trips)
- (StatefulSet)  ◄─rota─ OSRM (Rio)              │                   │ arrived/complete (Update)
+ GPS Simulator ──GPS──► Location Ingest ──► [locations] ──► Location Processor ──► Valkey (GEO, trips)
+ (StatefulSet)  ◄route─ OSRM (Rio)              │                   │ arrived/complete (Update)
       ▲                                         │                   ▼
-      │ lê ride-events                          │              Temporal ◄──poll── Ride Worker ──► Postgres
+      │ reads ride-events                       │              Temporal ◄──poll── Ride Worker ──► Postgres
       │                                         │                   ▲               │ lock           │ outbox
- Painel ──pedido/aceite──► Ride API ──start/Updates──┘               │           Valkey          Outbox Relay
- (navegador) ◄──WS── Realtime Gateway ◄── [locations] + [ride-events] ◄──────────────────────────────┘
+ Panel ──request/accept──► Ride API ──start/Updates──┘               │           Valkey          Outbox Relay
+ (browser)   ◄──WS── Realtime Gateway ◄── [locations] + [ride-events] ◄──────────────────────────────┘
 ```
 
-Regra que organiza tudo:
+The rule that organizes everything:
 
-- **Comandos** (pedir corrida, aceitar, chegar, iniciar, finalizar, cancelar) vão **direto ao Temporal** pela Ride API ou pelo Location Processor. Precisam de resposta síncrona e de validação contra o estado atual da corrida.
-- **Fatos** (posição recebida, oferta feita, motorista atribuído…) vão pelo **Kafka**. Têm volume alto ou vários consumidores.
-- **Postgres decide**, **Valkey acelera**, **Temporal lembra**.
+- **Commands** (request a ride, accept, arrive, start, finish, cancel) go **straight to Temporal** through the Ride API or the Location Processor. They need a synchronous response and validation against the current state of the ride.
+- **Facts** (position received, offer made, driver assigned…) go through **Kafka**. They have high volume or multiple consumers.
+- **Postgres decides**, **Valkey accelerates**, **Temporal remembers**.
 
-## Componentes
+## Components
 
-| Serviço | Tipo k8s | Responsabilidade | Escala |
+| Service | k8s type | Responsibility | Scale |
 |---|---|---|---|
-| `simulator` | StatefulSet | Move carros e passageiros pelas ruas do Rio, envia posições ao Ingest, segue `ride-events` para saber para onde dirigir | réplicas (sharding `driver_id % N`) |
-| `osrm` | Deployment + Job | Rotas e "nearest" sobre o grafo OSM do Rio | fixa |
-| `ingest` | Deployment | Recebe lotes de posições, valida, produz em `locations` | HPA (CPU) |
-| `processor` | Deployment | Consome `locations`: GEO de motoristas/passageiros, `last_seen`, distância e geofence das corridas; envia Updates `arrived`/`complete` | KEDA (lag), máx. 12 |
-| `rideapi` | Deployment | API HTTP do painel: inicia workflows, envia Updates, snapshots de leitura, tokens de dev | HPA (CPU) |
-| `worker` | Deployment | Worker Temporal: `RideWorkflow` e activities (Valkey, Postgres, outbox) | KEDA (backlog da task queue) |
-| `relay` | Deployment (2 réplicas) | Lê a outbox e publica em `ride-events`; um só líder via advisory lock do Postgres | fixa |
-| `gateway` | StatefulSet (2 réplicas) | WebSocket para o painel; cada pod consome `locations` e `ride-events` com consumer group próprio | fixa |
-| `panel` | Deployment | TanStack Start: mapa, ofertas, corridas, controles do simulador | fixa |
+| `simulator` | StatefulSet | Moves cars and passengers through the streets of Rio, sends positions to Ingest, follows `ride-events` to know where to drive | replicas (sharding `driver_id % N`) |
+| `osrm` | Deployment + Job | Routes and "nearest" over the Rio OSM graph | fixed |
+| `ingest` | Deployment | Receives batches of positions, validates, produces to `locations` | HPA (CPU) |
+| `processor` | Deployment | Consumes `locations`: GEO of drivers/passengers, `last_seen`, distance and geofence of rides; sends `arrived`/`complete` Updates | KEDA (lag), max. 12 |
+| `rideapi` | Deployment | Panel HTTP API: starts workflows, sends Updates, read snapshots, dev tokens | HPA (CPU) |
+| `worker` | Deployment | Temporal worker: `RideWorkflow` and activities (Valkey, Postgres, outbox) | KEDA (task queue backlog) |
+| `relay` | Deployment (2 replicas) | Reads the outbox and publishes to `ride-events`; a single leader via Postgres advisory lock | fixed |
+| `gateway` | StatefulSet (2 replicas) | WebSocket for the panel; each pod consumes `locations` and `ride-events` with its own consumer group | fixed |
+| `panel` | Deployment | TanStack Start: map, offers, rides, simulator controls | fixed |
 | Infra | Helm | Redpanda, Valkey, Postgres, Temporal, KEDA, kube-prometheus-stack, Tempo, OTel Collector | — |
 
-## Fluxos
+## Flows
 
-### 1. Posição GPS
+### 1. GPS position
 
-1. A cada tick (2 s reais), cada pod do simulador envia **um lote** com a posição de todos os seus carros e passageiros para `POST /v1/locations` e espera a resposta antes do próximo lote. Cada item leva `seq` (crescente por entidade), `sim_ts_ms`, `speed_kmh` e, se o carro estiver em corrida, `ride_id` e `phase`.
-2. O Ingest valida e produz cada item em `locations` com chave `entity_id` (`driver:42`, `passenger:7`), e só responde depois do ack do Kafka. Como os lotes são sequenciais por pod e cada entidade pertence a um só pod, a ordem por entidade é preservada.
-3. O Location Processor (consumer group `processor`):
-   - `GEOADD drivers:all` ou `passengers:all` e `ZADD drivers:last_seen`;
-   - se o item é de motorista e tem `ride_id`, roda o script Lua `apply_trip_position` (descarta `seq` antigo, soma distância na fase `trip`, conta leituras na geofence) e, ao confirmar a geofence, envia o Update `arrived` ou `complete` ao workflow (modo `auto`).
-4. Cada pod do Gateway consome `locations` com consumer group próprio, mantém a última posição por entidade e envia ao painel, no máximo 1 vez por segundo, só o que está no viewport.
+1. On each tick (2 real seconds), each simulator pod sends **one batch** with the position of all its cars and passengers to `POST /v1/locations` and waits for the response before the next batch. Each item carries `seq` (increasing per entity), `sim_ts_ms`, `speed_kmh` and, if the car is on a ride, `ride_id` and `phase`.
+2. Ingest validates and produces each item to `locations` with key `entity_id` (`driver:42`, `passenger:7`), and only responds after the Kafka ack. Since batches are sequential per pod and each entity belongs to a single pod, the order per entity is preserved.
+3. The Location Processor (consumer group `processor`):
+   - `GEOADD drivers:all` or `passengers:all` and `ZADD drivers:last_seen`;
+   - if the item is from a driver and has `ride_id`, it runs the Lua script `apply_trip_position` (discards an old `seq`, adds distance in the `trip` phase, counts readings in the geofence) and, upon confirming the geofence, sends the `arrived` or `complete` Update to the workflow (`auto` mode).
+4. Each Gateway pod consumes `locations` with its own consumer group, keeps the last position per entity and sends to the panel, at most once per second, only what is in the viewport.
 
-### 2. Pedido de corrida e matching
+### 2. Ride request and matching
 
-1. No painel você escolhe um passageiro e um destino; o painel chama `POST /v1/rides` com `Idempotency-Key`.
-2. A Ride API deriva `ride_id = UUIDv5(namespace, Idempotency-Key)` e inicia `RideWorkflow` com `WorkflowID = ride-{ride_id}` e `WorkflowIDReusePolicy = REJECT_DUPLICATE`. `AlreadyStarted` é sucesso (retry). Responde `201 {ride_id}`.
-3. O workflow roda `CreateRide` (upsert da corrida + `RideCreated` na outbox) e entra no loop de rodadas:
-   - `FindCandidates`: `GEOSEARCH drivers:all` no raio da rodada, filtra por `status = AVAILABLE` no Postgres e `last_seen` recente, exclui já tentados;
-   - `ReserveDriver` para o primeiro candidato: lock no Valkey (otimização) + `UPDATE … fence = fence + 1 … RETURNING fence` no Postgres (decisão) + oferta + `DriverOffered` na outbox, numa transação;
-   - espera até 10 s por um Update `answer-offer`; sem resposta, `ExpireOffer`; recusa, `RejectOffer`; tenta o próximo.
-4. Rodada sem candidatos espera 3 s / `TIME_WARP`. Após `max_rounds` rodadas sem sucesso: `MarkNoDriver`.
+1. In the panel you choose a passenger and a destination; the panel calls `POST /v1/rides` with `Idempotency-Key`.
+2. The Ride API derives `ride_id = UUIDv5(namespace, Idempotency-Key)` and starts `RideWorkflow` with `WorkflowID = ride-{ride_id}` and `WorkflowIDReusePolicy = REJECT_DUPLICATE`. `AlreadyStarted` is success (retry). It responds `201 {ride_id}`.
+3. The workflow runs `CreateRide` (upsert of the ride + `RideCreated` in the outbox) and enters the round loop:
+   - `FindCandidates`: `GEOSEARCH drivers:all` within the round radius, filters by `status = AVAILABLE` in Postgres and recent `last_seen`, excludes those already tried;
+   - `ReserveDriver` for the first candidate: lock in Valkey (optimization) + `UPDATE … fence = fence + 1 … RETURNING fence` in Postgres (decision) + offer + `DriverOffered` in the outbox, in one transaction;
+   - waits up to 10 s for an `answer-offer` Update; no response, `ExpireOffer`; refusal, `RejectOffer`; tries the next one.
+4. A round with no candidates waits 3 s / `TIME_WARP`. After `max_rounds` unsuccessful rounds: `MarkNoDriver`.
 
-### 3. Aceite (você no papel do motorista)
+### 3. Accept (you in the driver role)
 
-1. O painel mostra a oferta (vinda de `DriverOffered` pelo Gateway) com contagem até `expires_at`.
-2. Aceitar chama `POST /v1/offers/{offer_id}/accept` com token de dev daquele motorista. A Ride API confere `token.driver_id == offer.driver_id` e envia o Update `answer-offer` com `UpdateID = offer_id`.
-3. O validator (sem I/O) exige que a oferta seja a atual e o estado `OFFERING`. O handler muda o estado para `CONFIRMING` **antes** de chamar qualquer activity; o timer da oferta só expira se o estado ainda for `OFFERING`.
-4. `ConfirmRide` grava corrida `ASSIGNED` e motorista `ON_TRIP` com `WHERE fence = $t AND offer_ride = $r`, mais `DriverAssigned` na outbox. O Update responde `ASSIGNED`.
+1. The panel shows the offer (coming from `DriverOffered` through the Gateway) with a countdown to `expires_at`.
+2. Accepting calls `POST /v1/offers/{offer_id}/accept` with that driver's dev token. The Ride API checks `token.driver_id == offer.driver_id` and sends the `answer-offer` Update with `UpdateID = offer_id`.
+3. The validator (no I/O) requires that the offer be the current one and the state `OFFERING`. The handler changes the state to `CONFIRMING` **before** calling any activity; the offer timer only expires if the state is still `OFFERING`.
+4. `ConfirmRide` writes ride `ASSIGNED` and driver `ON_TRIP` with `WHERE fence = $t AND offer_ride = $r`, plus `DriverAssigned` in the outbox. The Update responds `ASSIGNED`.
 
-### 4. Ciclo da corrida
+### 4. Ride cycle
 
-1. O simulador recebe `DriverAssigned` e leva o carro ao embarque (`phase = pickup`).
-2. Geofence (50 m, `speed_kmh < 5` em 2 leituras) → Update `arrived` com a posição; o validator confere a distância (sem I/O).
-3. Você clica em Iniciar → Update `start` → `TripStarted`; o simulador leva carro e passageiro ao destino (`phase = trip`) e o Processor soma a distância com `sim_ts_ms`.
-4. Geofence no destino → Update `complete {dist_m, dur_s}` → `ReleaseDriver`, `CompleteRide` (tarifa + `TripCompleted`) e, depois da resposta, `ChargePayment` (mock).
-5. Modo `manual` (por corrida): o Processor não envia Updates; você clica em Cheguei/Finalizar e a Ride API anexa a última posição (`GEOPOS`) e a distância acumulada (`trip:{ride}`).
+1. The simulator receives `DriverAssigned` and takes the car to the pickup point (`phase = pickup`).
+2. Geofence (50 m, `speed_kmh < 5` in 2 readings) → `arrived` Update with the position; the validator checks the distance (no I/O).
+3. You click Start → `start` Update → `TripStarted`; the simulator takes car and passenger to the destination (`phase = trip`) and the Processor adds up the distance with `sim_ts_ms`.
+4. Geofence at the destination → `complete {dist_m, dur_s}` Update → `ReleaseDriver`, `CompleteRide` (fare + `TripCompleted`) and, after the response, `ChargePayment` (mock).
+5. `manual` mode (per ride): the Processor does not send Updates; you click Arrived/Finish and the Ride API attaches the last position (`GEOPOS`) and the accumulated distance (`trip:{ride}`).
 
-### 5. Tempo real
+### 5. Real time
 
-O Relay publica cada evento da outbox em `ride-events` (chave `ride_id`, header `event_id`). Cada pod do Gateway consome com group próprio e repassa ao painel. Ao (re)conectar, o painel abre o WebSocket **antes** de buscar o snapshot (`GET /v1/rides?status=active`) e descarta eventos com `version` menor ou igual à do snapshot.
+The Relay publishes each outbox event to `ride-events` (key `ride_id`, header `event_id`). Each Gateway pod consumes with its own group and forwards to the panel. On (re)connect, the panel opens the WebSocket **before** fetching the snapshot (`GET /v1/rides?status=active`) and discards events with a `version` lower than or equal to the snapshot's.
 
 ## Anti double-match
 
-| Camada | Mecanismo | Garante |
+| Layer | Mechanism | Guarantees |
 |---|---|---|
-| Idempotência | `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, `UpdateID` determinístico | retries não criam corridas nem aceites duplicados |
-| Lock no Valkey | `SET lock:driver:{id} {ride_id} NX PX 30000`, release por Lua com dono | evita disputa inútil; **não** é a garantia |
-| Fence no Postgres | `UPDATE drivers SET status='OFFERED', fence=fence+1, offer_ride=$r WHERE id=$d AND status='AVAILABLE' RETURNING fence` | só um vence; o token nasce no banco que decide |
-| Escritas condicionadas | confirmar, soltar, expirar: `WHERE fence=$t AND offer_ride=$r` | escrita atrasada de outra posse afeta 0 linhas |
+| Idempotency | `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, deterministic `UpdateID` | retries do not create duplicate rides or accepts |
+| Lock in Valkey | `SET lock:driver:{id} {ride_id} NX PX 30000`, release via Lua with owner | avoids useless contention; it is **not** the guarantee |
+| Fence in Postgres | `UPDATE drivers SET status='OFFERED', fence=fence+1, offer_ride=$r WHERE id=$d AND status='AVAILABLE' RETURNING fence` | only one wins; the token is born in the database that decides |
+| Conditional writes | confirm, release, expire: `WHERE fence=$t AND offer_ride=$r` | a late write from another ownership affects 0 rows |
 
-## Casos de borda obrigatórios
+## Mandatory edge cases
 
-- Cancelar com aceite em voo: os dois Updates passam pelo mesmo workflow; o primeiro a mudar o estado vence.
-- Cancelar em `ASSIGNED`/`ARRIVED`: compensação `ReleaseDriver` + `RideCancelled`.
-- Carro sem posição há mais de 30 s: ignorado por `FindCandidates`.
-- `ChargePayment` falha: o motorista já foi solto; pagamento em retry, idempotente por `ride_id`.
-- Relay cai depois de publicar e antes de marcar: republica; consumidores deduplicam por `event_id`.
-- Dois Relays: impossível, só o dono de `pg_try_advisory_lock` numa sessão dedicada publica.
-- Valkey reinicia: perde locks, GEO e trips; o fence continua no Postgres; o GEO se refaz em 2 s; trips são recriados na próxima posição (distância parcial perdida é aceitável e registrada em métrica).
+- Cancel with an accept in flight: both Updates go through the same workflow; the first to change the state wins.
+- Cancel in `ASSIGNED`/`ARRIVED`: compensation `ReleaseDriver` + `RideCancelled`.
+- Car with no position for more than 30 s: ignored by `FindCandidates`.
+- `ChargePayment` fails: the driver has already been released; payment retrying, idempotent by `ride_id`.
+- Relay goes down after publishing and before marking: it republishes; consumers deduplicate by `event_id`.
+- Two Relays: impossible, only the owner of `pg_try_advisory_lock` in a dedicated session publishes.
+- Valkey restarts: it loses locks, GEO and trips; the fence remains in Postgres; the GEO is rebuilt in 2 s; trips are recreated at the next position (the partial distance lost is acceptable and recorded in a metric).
 
-## Tempo simulado
+## Simulated time
 
-`TIME_WARP` (padrão 1) acelera o simulador: cada tick de 2 s reais avança `2 s × TIME_WARP` no relógio simulado. Velocidade e duração da corrida usam `sim_ts_ms`. Timers do Temporal são reais: os timeouts do workflow são divididos por `TIME_WARP` (configurado no input do workflow).
+`TIME_WARP` (default 1) speeds up the simulator: each 2 real-second tick advances `2 s × TIME_WARP` on the simulated clock. Ride speed and duration use `sim_ts_ms`. Temporal timers are real: the workflow timeouts are divided by `TIME_WARP` (configured in the workflow input).

@@ -1,6 +1,6 @@
 ---
 id: I05
-title: Temporal (server + UI) sobre o Postgres
+title: Temporal (server + UI) on Postgres
 track: infra
 status: todo
 assignee: ""
@@ -8,42 +8,42 @@ depends_on: [I03]
 contracts: [temporal.md, database.md, config.md]
 ---
 
-## Contexto
+## Context
 
-Cada corrida é um `RideWorkflow` no Temporal (ADR-03). O worker (B07) faz poll na task queue `ride` do namespace `default`; a Ride API (B08) inicia workflows e envia Updates; o Processor (B02/B03) envia Updates `arrived`/`complete`. O KEDA (I08) escala o worker pelo backlog dessa task queue. O Temporal usa o mesmo servidor Postgres da aplicação, com bancos próprios `temporal` e `temporal_visibility`, criados pela I03 (`database.md`).
+Each ride is a `RideWorkflow` in Temporal (ADR-03). The worker (B07) polls the `ride` task queue in the `default` namespace; the Ride API (B08) starts workflows and sends Updates; the Processor (B02/B03) sends `arrived`/`complete` Updates. KEDA (I08) scales the worker based on the backlog of that task queue. Temporal uses the same Postgres server as the application, with its own `temporal` and `temporal_visibility` databases, created by I03 (`database.md`).
 
-## Objetivo
+## Objective
 
-Temporal server e UI em `rm-infra`, frontend em `temporal-frontend.rm-infra.svc:7233`, persistência e visibilidade no Postgres da I03, namespace `default` existente, UI acessível em `localhost:8233` via Tilt.
+Temporal server and UI in `rm-infra`, frontend at `temporal-frontend.rm-infra.svc:7233`, persistence and visibility in the I03 Postgres, existing `default` namespace, UI accessible at `localhost:8233` via Tilt.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Values do chart oficial `temporalio/temporal` apontando para `postgres.rm-infra.svc`.
-- Setup/upgrade de schema pelo próprio chart.
-- Garantia de que o namespace `default` exista.
-- `deploy/infra/temporal/Tiltfile` (recurso `temporal`, port-forward da UI).
+- Values from the official `temporalio/temporal` chart pointing to `postgres.rm-infra.svc`.
+- Schema setup/upgrade by the chart itself.
+- Guarantee that the `default` namespace exists.
+- `deploy/infra/temporal/Tiltfile` (`temporal` resource, UI port-forward).
 
-**Fora**
+**Out of scope**
 
-- Elasticsearch, Cassandra, MySQL, Prometheus/Grafana embutidos do chart (desligados).
-- Workflow e worker (B04–B07). Scrape de métricas (I07 usa as labels daqui).
+- Elasticsearch, Cassandra, MySQL, Prometheus/Grafana bundled with the chart (disabled).
+- Workflow and worker (B04–B07). Metrics scraping (I07 uses the labels from here).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+Can create/modify:
 
-- `deploy/infra/temporal/**` (`values.yaml`, `Tiltfile`, `namespace-job.yaml` se necessário, `README.md` opcional)
+- `deploy/infra/temporal/**` (`values.yaml`, `Tiltfile`, `namespace-job.yaml` if necessary, optional `README.md`)
 
-## Especificação
+## Specification
 
 ### 1. Chart
 
-- Repositório `https://go.temporal.io/helm-charts` (nome local `temporal`), chart `temporal/temporal`. Fixe a versão mais recente estável e registre em comentário; o server deve ser ≥ 1.25 (o scaler do KEDA para Temporal usa estatísticas de backlog da task queue).
+- Repository `https://go.temporal.io/helm-charts` (local name `temporal`), chart `temporal/temporal`. Pin the latest stable version and record it in a comment; the server must be ≥ 1.25 (the KEDA scaler for Temporal uses task queue backlog statistics).
 - Release `temporal`, namespace `rm-infra` → Services `temporal-frontend` (7233), `temporal-web` (8080), `temporal-history`, `temporal-matching`, `temporal-worker`, `temporal-admintools`.
 
-### 2. `deploy/infra/temporal/values.yaml` (esqueleto; ajuste as chaves ao `values.yaml` da versão fixada)
+### 2. `deploy/infra/temporal/values.yaml` (skeleton; adjust the keys to the pinned version's `values.yaml`)
 
 ```yaml
 server:
@@ -53,9 +53,9 @@ server:
     limits:   { cpu: "1",  memory: 1Gi }
   metrics:
     annotations: { enabled: false }
-    serviceMonitor: { enabled: false }   # I07 cria PodMonitor
+    serviceMonitor: { enabled: false }   # I07 creates PodMonitor
   config:
-    numHistoryShards: 64                 # imutável depois de criado; não mude
+    numHistoryShards: 64                 # immutable after creation; do not change
     persistence:
       defaultStore: default
       visibilityStore: visibility
@@ -94,7 +94,7 @@ server:
   worker:   { replicaCount: 1 }
 
 schema:
-  createDatabase: { enabled: false }   # bancos criados pela I03
+  createDatabase: { enabled: false }   # databases created by I03
   setup:  { enabled: true }
   update: { enabled: true }
 
@@ -112,11 +112,11 @@ prometheus:    { enabled: false }
 grafana:       { enabled: false }
 ```
 
-Versões recentes do chart podem usar outra estrutura (ex.: `server.config.persistence.datastores.<nome>.sql`). Siga o `values.yaml` da versão fixada; o **resultado** exigido é: store padrão e de visibilidade em Postgres (`postgres12`), bancos `temporal` e `temporal_visibility`, usuário `rm`, schema aplicado pelo chart, namespace `default`.
+Recent chart versions may use a different structure (e.g. `server.config.persistence.datastores.<nome>.sql`). Follow the pinned version's `values.yaml`; the required **result** is: default and visibility stores in Postgres (`postgres12`), `temporal` and `temporal_visibility` databases, `rm` user, schema applied by the chart, `default` namespace.
 
 ### 3. Namespace `default`
 
-Se a versão do chart não criar namespaces (`server.config.namespaces.create` inexistente), crie `namespace-job.yaml`: `Job temporal-namespace` em `rm-infra`, imagem `temporalio/admin-tools` (mesma tag do server), script idempotente:
+If the chart version does not create namespaces (`server.config.namespaces.create` absent), create `namespace-job.yaml`: `Job temporal-namespace` in `rm-infra`, image `temporalio/admin-tools` (same tag as the server), idempotent script:
 
 ```bash
 until temporal operator cluster health --address temporal-frontend.rm-infra.svc:7233 | grep -q SERVING; do sleep 2; done
@@ -132,35 +132,35 @@ load('../../kind/lib/Tiltfile', 'deps')
 
 helm_repo('temporal', 'https://go.temporal.io/helm-charts', resource_name='repo-temporal', labels=['infra'])
 helm_resource('temporal', 'temporal/temporal', namespace='rm-infra',
-              flags=['--version', '<versão>', '-f', 'values.yaml', '--wait', '--timeout', '15m'],
+              flags=['--version', '<version>', '-f', 'values.yaml', '--wait', '--timeout', '15m'],
               resource_deps=['repo-temporal'] + deps('postgres', 'migrate'),
-              port_forwards=['8233:8080'],   # UI; ver nota abaixo
+              port_forwards=['8233:8080'],   # UI; see note below
               labels=['infra'])
-# Se usar o Job de namespace:
+# If using the namespace Job:
 # k8s_yaml('namespace-job.yaml'); k8s_resource('temporal-namespace', resource_deps=['temporal'], labels=['infra'])
 ```
 
-`helm_resource` faz port-forward para o **primeiro pod** que ele acompanha; se não for o `temporal-web`, use `pod_readiness`/`k8s_resource` extra ou um `local_resource` com `kubectl -n rm-infra port-forward svc/temporal-web 8233:8080` (`serve_cmd`). O requisito é: `http://localhost:8233` abre a UI.
+`helm_resource` port-forwards to the **first pod** it watches; if that is not `temporal-web`, use extra `pod_readiness`/`k8s_resource` or a `local_resource` with `kubectl -n rm-infra port-forward svc/temporal-web 8233:8080` (`serve_cmd`). The requirement is: `http://localhost:8233` opens the UI.
 
-Se criar um recurso extra (`temporal-namespace`), adicione-o à tabela em `deploy/kind/lib/Tiltfile`? **Não**: esse arquivo é da I01. Em vez disso, garanta que `temporal` só fique verde quando o namespace existir (ex.: Job como hook `post-install,post-upgrade` num values `extraObjects`, ou fazendo o `helm_resource` depender do Job). Os serviços dependem apenas de `temporal`.
+If you create an extra resource (`temporal-namespace`), add it to the table in `deploy/kind/lib/Tiltfile`? **No**: that file belongs to I01. Instead, ensure that `temporal` only turns green when the namespace exists (e.g. Job as a `post-install,post-upgrade` hook in an `extraObjects` values file, or making the `helm_resource` depend on the Job). The services depend only on `temporal`.
 
-## Métricas e logs
+## Metrics and logs
 
-- Métricas do server em `:9090/metrics` nos pods com label `app.kubernetes.io/name: temporal` (padrão do chart); a I07 cria o `PodMonitor`. Métricas úteis: `persistence_latency`, `schedule_to_start_latency`, `task_queue_backlog` (nomes variam por versão).
-- A UI e o frontend logam em JSON no stdout (padrão do server).
+- Server metrics at `:9090/metrics` on pods with label `app.kubernetes.io/name: temporal` (chart default); I07 creates the `PodMonitor`. Useful metrics: `persistence_latency`, `schedule_to_start_latency`, `task_queue_backlog` (names vary by version).
+- The UI and frontend log in JSON to stdout (server default).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `tilt up` deixa `temporal` verde depois de `postgres`/`migrate`.
-- [ ] `kubectl -n rm-infra get svc temporal-frontend temporal-web` existem com portas 7233 e 8080.
-- [ ] `kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator namespace describe --namespace default --address temporal-frontend.rm-infra.svc:7233` mostra o namespace.
+- [ ] `tilt up` leaves `temporal` green after `postgres`/`migrate`.
+- [ ] `kubectl -n rm-infra get svc temporal-frontend temporal-web` exist with ports 7233 and 8080.
+- [ ] `kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator namespace describe --namespace default --address temporal-frontend.rm-infra.svc:7233` shows the namespace.
 - [ ] `kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator cluster health --address temporal-frontend.rm-infra.svc:7233` → `SERVING`.
-- [ ] `psql -d temporal -c '\dt'` mostra tabelas do Temporal (ex.: `executions`, `namespaces`) e `temporal_visibility` tem `executions_visibility`.
-- [ ] `http://localhost:8233` abre a UI listando o namespace `default`.
-- [ ] Smoke de workflow: `temporal workflow start --task-queue ride --type Smoke --workflow-id smoke-1 --address ...` cria a execução (fica pendente sem worker) e ela aparece na UI; depois `temporal workflow terminate --workflow-id smoke-1`.
-- [ ] Reiniciar o pod do frontend (`kubectl -n rm-infra rollout restart deploy/temporal-frontend`) não perde o namespace nem execuções.
+- [ ] `psql -d temporal -c '\dt'` shows Temporal tables (e.g. `executions`, `namespaces`) and `temporal_visibility` has `executions_visibility`.
+- [ ] `http://localhost:8233` opens the UI listing the `default` namespace.
+- [ ] Workflow smoke test: `temporal workflow start --task-queue ride --type Smoke --workflow-id smoke-1 --address ...` creates the execution (stays pending without a worker) and it appears in the UI; then `temporal workflow terminate --workflow-id smoke-1`.
+- [ ] Restarting the frontend pod (`kubectl -n rm-infra rollout restart deploy/temporal-frontend`) loses neither the namespace nor executions.
 
-## Como testar
+## How to test
 
 ```bash
 make up
@@ -172,15 +172,15 @@ kubectl -n rm-infra exec deploy/temporal-admintools -- temporal workflow start -
 open http://localhost:8233
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Ordem**: sem os bancos `temporal`/`temporal_visibility` (I03) o job de schema falha em loop. Dependa de `postgres` e `migrate` via `deps()`.
-- **`numHistoryShards`** não pode mudar depois do primeiro setup; mudar exige recriar os bancos.
-- **`createDatabase`** ligado tentaria `CREATE DATABASE` com o usuário `rm`; deixe desligado, os bancos já existem.
-- **Driver `postgres12`** (não `postgres`) é o que suporta a visibilidade avançada em SQL.
-- **Chart mudou de estrutura** entre versões; não copie values de tutoriais antigos sem conferir o `values.yaml` da versão fixada (`helm show values temporal/temporal --version X`).
-- **Workflow Updates**: Ride API e Processor usam Updates com `WaitForStage: Completed` (`temporal.md`, C16). Em versões do server em que Update ainda depende de dynamic config, ligue `frontend.enableUpdateWorkflowExecution: true` em `server.dynamicConfig`; com ≥ 1.25 já vem ligado.
-- **Memória**: quatro serviços do Temporal + UI + admintools consomem ~1,5 GB; mantenha 1 réplica de cada.
+- **Order**: without the `temporal`/`temporal_visibility` databases (I03) the schema job fails in a loop. Depend on `postgres` and `migrate` via `deps()`.
+- **`numHistoryShards`** cannot change after the first setup; changing it requires recreating the databases.
+- **`createDatabase`** if enabled would try `CREATE DATABASE` with the `rm` user; leave it disabled, the databases already exist.
+- **`postgres12` driver** (not `postgres`) is the one that supports advanced visibility in SQL.
+- **The chart's structure changed** between versions; do not copy values from old tutorials without checking the pinned version's `values.yaml` (`helm show values temporal/temporal --version X`).
+- **Workflow Updates**: Ride API and Processor use Updates with `WaitForStage: Completed` (`temporal.md`, C16). In server versions where Update still depends on dynamic config, enable `frontend.enableUpdateWorkflowExecution: true` in `server.dynamicConfig`; with ≥ 1.25 it is already enabled.
+- **Memory**: four Temporal services + UI + admintools consume ~1,5 GB; keep 1 replica of each.
 
-## Notas do implementador
+## Implementer notes
 

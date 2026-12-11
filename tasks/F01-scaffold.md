@@ -1,43 +1,43 @@
 ---
 id: F01
-title: Scaffold do repositório, Makefile, lint, Dockerfile, platform básico
-track: fundação
+title: Repository scaffold, Makefile, lint, Dockerfile, basic platform
+track: foundation
 status: todo
 assignee: ""
 depends_on: []
 contracts: [config.md]
 ---
 
-## Contexto
+## Context
 
-Primeira tarefa do projeto. Nada compila ainda: não existe `go.mod`, nem `Makefile`, nem os pacotes de infraestrutura compartilhada que todos os binários (`cmd/*`) vão usar. Todas as outras tarefas dependem, direta ou indiretamente, desta. O que for decidido aqui (assinaturas de `config`, `logx`, `otelx`, `httpx`) vira API usada por mais de dez tarefas em paralelo, então **as assinaturas abaixo são obrigatórias**; pode acrescentar funções, não renomear nem mudar as listadas.
+First task of the project. Nothing compiles yet: there is no `go.mod`, no `Makefile`, nor the shared infrastructure packages that all binaries (`cmd/*`) will use. Every other task depends, directly or indirectly, on this one. Whatever is decided here (`config`, `logx`, `otelx`, `httpx` signatures) becomes an API used by more than ten tasks in parallel, so **the signatures below are mandatory**; you may add functions, but do not rename or change the listed ones.
 
-Leia antes: `README.md`, `docs/conventions.md` (layout, Go, observabilidade, Makefile) e `docs/contracts/config.md` (variáveis de ambiente comuns e portas).
+Read first: `README.md`, `docs/conventions.md` (layout, Go, observability, Makefile) and `docs/contracts/config.md` (common environment variables and ports).
 
-## Objetivo
+## Objective
 
-Repositório Go `ridematching` compilando, com `make lint` e `make test` passando, um `Dockerfile` multi-stage que gera a imagem de qualquer serviço via `ARG SERVICE`, e os pacotes `internal/platform/{config,logx,otelx,httpx}` prontos e testados.
+Go repository `ridematching` compiling, with `make lint` and `make test` passing, a multi-stage `Dockerfile` that builds the image for any service via `ARG SERVICE`, and the `internal/platform/{config,logx,otelx,httpx}` packages ready and tested.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- `go.mod` (`module ridematching`, `go 1.23`) e `go.sum`.
-- `Makefile` com `lint`, `test`, `test-int`, e stubs de `up`, `down`, `e2e`.
+- `go.mod` (`module ridematching`, `go 1.23`) and `go.sum`.
+- `Makefile` with `lint`, `test`, `test-int`, and stubs for `up`, `down`, `e2e`.
 - `.golangci.yml` (golangci-lint v2).
-- `Dockerfile` multi-stage (distroless static).
-- `.gitignore` e `.dockerignore` (dono: F01, ver `CHANGES.md` C26).
-- Pacotes `internal/platform/config`, `logx`, `otelx`, `httpx` com testes de unidade.
+- Multi-stage `Dockerfile` (distroless static).
+- `.gitignore` and `.dockerignore` (owner: F01, see `CHANGES.md` C26).
+- `internal/platform/config`, `logx`, `otelx`, `httpx` packages with unit tests.
 
-**Fora**
+**Out of scope**
 
-- Tipos de contrato e clientes de Kafka/Valkey/Postgres/Temporal (F02).
-- Cluster kind, Tiltfile e implementação real de `make up/down` (I01). `make e2e` real (Q01).
-- Qualquer `cmd/<servico>/main.go`.
+- Contract types and Kafka/Valkey/Postgres/Temporal clients (F02).
+- kind cluster, Tiltfile and real implementation of `make up/down` (I01). Real `make e2e` (Q01).
+- Any `cmd/<servico>/main.go`.
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/change:
 
 - `go.mod`, `go.sum`
 - `Makefile`
@@ -50,7 +50,7 @@ Pode criar/alterar:
 - `internal/platform/otelx/**`
 - `internal/platform/httpx/**`
 
-## Especificação
+## Specification
 
 ### 1. `go.mod`
 
@@ -60,7 +60,7 @@ module ridematching
 go 1.23
 ```
 
-Dependências diretas que esta tarefa traz (as demais entram na F02):
+Direct dependencies that this task brings (the rest come in F02):
 
 - `github.com/prometheus/client_golang`
 - `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`, `go.opentelemetry.io/otel/sdk/metric`
@@ -69,14 +69,14 @@ Dependências diretas que esta tarefa traz (as demais entram na F02):
 - `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp`
 - `github.com/stretchr/testify`
 
-**Mantenha `go 1.23`.** Se `go get` tentar subir a diretiva `go` (algumas versões recentes de bibliotecas exigem 1.24+), fixe uma versão anterior da biblioteca compatível com 1.23. Não adicione linha `toolchain` acima de 1.23.x.
+**Keep `go 1.23`.** If `go get` tries to raise the `go` directive (some recent library versions require 1.24+), pin an earlier version of the library compatible with 1.23. Do not add a `toolchain` line above 1.23.x.
 
 ### 2. `Makefile`
 
 ```make
 SHELL := bash
 GO    ?= go
-RACE  ?= -race          # em Windows sem gcc: make test RACE=
+RACE  ?= -race          # on Windows without gcc: make test RACE=
 PKGS  ?= ./...
 
 .PHONY: lint test test-int build tidy fmt docker up down e2e
@@ -99,23 +99,23 @@ tidy:
 fmt:
 	golangci-lint fmt
 
-# Gera ridematching/<SERVICE>:dev. Uso: make docker SERVICE=ingest
+# Builds ridematching/<SERVICE>:dev. Usage: make docker SERVICE=ingest
 docker:
-	@test -n "$(SERVICE)" || (echo "SERVICE é obrigatório" && exit 1)
+	@test -n "$(SERVICE)" || (echo "SERVICE is required" && exit 1)
 	docker build --build-arg SERVICE=$(SERVICE) -t ridematching/$(SERVICE):dev .
 
-# --- Alvos de cluster: implementados pela I01 (up/down) e Q01 (e2e) ---
+# --- Cluster targets: implemented by I01 (up/down) and Q01 (e2e) ---
 up:
-	@echo "make up: ainda não implementado (tarefa I01)" && exit 1
+	@echo "make up: not implemented yet (task I01)" && exit 1
 
 down:
-	@echo "make down: ainda não implementado (tarefa I01)" && exit 1
+	@echo "make down: not implemented yet (task I01)" && exit 1
 
 e2e:
-	@echo "make e2e: ainda não implementado (tarefa Q01)" && exit 1
+	@echo "make e2e: not implemented yet (task Q01)" && exit 1
 ```
 
-Os stubs devem existir com estes nomes exatos para que I01 e Q01 apenas substituam o corpo.
+The stubs must exist with these exact names so that I01 and Q01 only replace the body.
 
 ### 3. `.golangci.yml` (golangci-lint v2)
 
@@ -152,7 +152,7 @@ formatters:
       local-prefixes: [ridematching]
 ```
 
-`misspell` com locale US não deve acusar comentários em português; se acusar, desligue `misspell` e anote.
+`misspell` with US locale must not flag Portuguese comments; if it does, disable `misspell` and note it.
 
 ### 4. `Dockerfile`
 
@@ -164,7 +164,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-RUN test -n "$SERVICE" || (echo "build-arg SERVICE obrigatório" && false)
+RUN test -n "$SERVICE" || (echo "build-arg SERVICE required" && false)
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/app ./cmd/${SERVICE}
@@ -175,50 +175,50 @@ USER nonroot:nonroot
 ENTRYPOINT ["/app"]
 ```
 
-A mesma imagem base serve para todos os serviços Go, inclusive `migrate`. Tag convencionada: `ridematching/<service>:dev`.
+The same base image serves all Go services, including `migrate`. Agreed tag: `ridematching/<service>:dev`.
 
-### 5. `.gitignore` e `.dockerignore`
+### 5. `.gitignore` and `.dockerignore`
 
-`.gitignore`, mínimo: `/bin/`, `/dist/`, `*.out`, `coverage*`, `.env`, `.env.*`, `tilt_modules/`, `.tilt-dev/`, `node_modules/`, `web/panel/.output/`, `web/panel/.vinxi/`, `.idea/`, `.vscode/`, `*.osm.pbf`, `*.osrm*`.
+`.gitignore`, minimum: `/bin/`, `/dist/`, `*.out`, `coverage*`, `.env`, `.env.*`, `tilt_modules/`, `.tilt-dev/`, `node_modules/`, `web/panel/.output/`, `web/panel/.vinxi/`, `.idea/`, `.vscode/`, `*.osm.pbf`, `*.osrm*`.
 
-`.dockerignore` (F01 é dona, `CHANGES.md` C26), mínimo: `.git`, `web/`, `loadtest/`, `tests/e2e/`, `**/node_modules`, `*.osm.pbf`, `*.osrm*`, `tilt_modules/`, `.tilt-dev/`. O painel tem Dockerfile próprio (W01) com contexto em `web/panel`, então excluir `web/` daqui não o afeta.
+`.dockerignore` (F01 owns it, `CHANGES.md` C26), minimum: `.git`, `web/`, `loadtest/`, `tests/e2e/`, `**/node_modules`, `*.osm.pbf`, `*.osrm*`, `tilt_modules/`, `.tilt-dev/`. The panel has its own Dockerfile (W01) with context in `web/panel`, so excluding `web/` here does not affect it.
 
 ### 6. `internal/platform/config`
 
-Lê as variáveis comuns de `config.md` e oferece um leitor para as específicas. Sem estado global; leitura injetável para teste.
+Reads the common variables from `config.md` and offers a reader for the specific ones. No global state; injectable read for testing.
 
 ```go
 package config
 
 type Common struct {
-    ServiceName       string   // SERVICE_NAME, default = defaultService passado a Load
+    ServiceName       string   // SERVICE_NAME, default = defaultService passed to Load
     HTTPAddr          string   // HTTP_ADDR, default ":8080"
     AdminAddr         string   // ADMIN_ADDR, default ":9090"
     LogLevel          string   // LOG_LEVEL, default "info" (debug|info|warn|error)
-    KafkaBrokers      []string // KAFKA_BROKERS, default "redpanda.rm-infra.svc:9092", separado por vírgula, itens com TrimSpace, vazios descartados
+    KafkaBrokers      []string // KAFKA_BROKERS, default "redpanda.rm-infra.svc:9092", comma-separated, items with TrimSpace, empty ones discarded
     ValkeyAddr        string   // VALKEY_ADDR, default "valkey.rm-infra.svc:6379"
     PGDSN             string   // PG_DSN, default "postgres://rm:rm@postgres.rm-infra.svc:5432/rm?sslmode=disable"
     TemporalAddr      string   // TEMPORAL_ADDR, default "temporal-frontend.rm-infra.svc:7233"
     TemporalNamespace string   // TEMPORAL_NAMESPACE, default "default"
-    OTLPEndpoint      string   // OTEL_EXPORTER_OTLP_ENDPOINT, default "http://otel-collector.rm-obs.svc:4317"; vazio desliga traces
+    OTLPEndpoint      string   // OTEL_EXPORTER_OTLP_ENDPOINT, default "http://otel-collector.rm-obs.svc:4317"; empty disables traces
     DevMode           bool     // DEV_MODE, default false
-    DevJWTSecret      string   // DEV_JWT_SECRET, obrigatório se DevMode
-    TimeWarp          int      // TIME_WARP, default 1, inteiro >= 1
-    SimEpochMS        int64    // SIM_EPOCH_MS, default 1767225600000 (2026-01-01 UTC), ver CHANGES.md C23
-    PodName           string   // POD_NAME (Downward API em todos os pods, C20), default os.Hostname()
+    DevJWTSecret      string   // DEV_JWT_SECRET, required if DevMode
+    TimeWarp          int      // TIME_WARP, default 1, integer >= 1
+    SimEpochMS        int64    // SIM_EPOCH_MS, default 1767225600000 (2026-01-01 UTC), see CHANGES.md C23
+    PodName           string   // POD_NAME (Downward API in all pods, C20), default os.Hostname()
 }
 
-// LookupFunc tem a assinatura de os.LookupEnv.
+// LookupFunc has the signature of os.LookupEnv.
 type LookupFunc func(key string) (string, bool)
 
-// Load lê as variáveis comuns do ambiente do processo.
+// Load reads the common variables from the process environment.
 func Load(defaultService string) (Common, error)
-// LoadFrom é Load com fonte injetável (testes).
+// LoadFrom is Load with an injectable source (tests).
 func LoadFrom(defaultService string, lookup LookupFunc) (Common, error)
 
-// Reader lê variáveis específicas acumulando erros de parse.
+// Reader reads specific variables accumulating parse errors.
 type Reader struct { /* lookup + []error */ }
-func NewReader() *Reader                       // usa os.LookupEnv
+func NewReader() *Reader                       // uses os.LookupEnv
 func NewReaderFrom(lookup LookupFunc) *Reader
 func (r *Reader) String(key, def string) string
 func (r *Reader) Int(key string, def int) int
@@ -227,18 +227,18 @@ func (r *Reader) Float64(key string, def float64) float64
 func (r *Reader) Bool(key string, def bool) bool
 func (r *Reader) Float64List(key string, def []float64) []float64 // "1000,2000,3000"
 func (r *Reader) StringList(key string, def []string) []string
-func (r *Reader) DurationMS(key string, def time.Duration) time.Duration // valor em ms inteiros
-func (r *Reader) DurationS(key string, def time.Duration) time.Duration  // valor em s inteiros
-func (r *Reader) Required(key string) string   // erro acumulado se ausente/vazio
-func (r *Reader) Err() error                    // errors.Join de todos os erros; nil se nenhum
+func (r *Reader) DurationMS(key string, def time.Duration) time.Duration // value in integer ms
+func (r *Reader) DurationS(key string, def time.Duration) time.Duration  // value in integer s
+func (r *Reader) Required(key string) string   // accumulated error if missing/empty
+func (r *Reader) Err() error                    // errors.Join of all errors; nil if none
 ```
 
-Regras:
+Rules:
 
-- Variável **definida mas vazia** usa o default, **exceto** `OTEL_EXPORTER_OTLP_ENDPOINT`: definida e vazia significa "desligado" (`OTLPEndpoint == ""`). Use `lookup` (não `os.Getenv`) para distinguir.
-- `Load` falha (erro com o nome da variável) se: `TIME_WARP` não for inteiro ≥ 1; `SIM_EPOCH_MS` não for inteiro ≥ 0; `LOG_LEVEL` fora de `debug|info|warn|error`; `DEV_MODE` não parseável por `strconv.ParseBool`; `DEV_MODE=true` sem `DEV_JWT_SECRET`.
-- Mensagens de erro: `config: TIME_WARP: must be integer >= 1, got "0"`.
-- Exemplo de uso num `main` (documente em `doc.go`):
+- A variable **defined but empty** uses the default, **except** `OTEL_EXPORTER_OTLP_ENDPOINT`: defined and empty means "disabled" (`OTLPEndpoint == ""`). Use `lookup` (not `os.Getenv`) to distinguish.
+- `Load` fails (error with the variable name) if: `TIME_WARP` is not an integer ≥ 1; `SIM_EPOCH_MS` is not an integer ≥ 0; `LOG_LEVEL` is outside `debug|info|warn|error`; `DEV_MODE` is not parseable by `strconv.ParseBool`; `DEV_MODE=true` without `DEV_JWT_SECRET`.
+- Error messages: `config: TIME_WARP: must be integer >= 1, got "0"`.
+- Example of use in a `main` (document in `doc.go`):
 
 ```go
 cfg, err := config.Load("ingest")
@@ -260,17 +260,17 @@ const (
     KeyDriverID = "driver_id"
 )
 
-// New cria logger JSON em w com atributo fixo service=<service> e nível level.
-// Nível inválido cai para info. Os registros feitos com *Context(ctx, ...) ganham
-// trace_id e span_id do span OTel ativo em ctx, se houver (span válido).
+// New creates a JSON logger in w with fixed attribute service=<service> and level level.
+// An invalid level falls back to info. Records made with *Context(ctx, ...) get
+// trace_id and span_id from the active OTel span in ctx, if any (valid span).
 func New(service, level string, w io.Writer) *slog.Logger
 func ParseLevel(s string) (slog.Level, error)
-// WithRide/WithDriver retornam logger com o atributo correspondente.
+// WithRide/WithDriver return a logger with the corresponding attribute.
 func WithRide(l *slog.Logger, rideID string) *slog.Logger
 func WithDriver(l *slog.Logger, driverID int) *slog.Logger
 ```
 
-Implementação: um `slog.Handler` que embrulha `slog.NewJSONHandler` e, em `Handle(ctx, rec)`, lê `trace.SpanContextFromContext(ctx)`; se `IsValid()`, adiciona `trace_id` (hex) e `span_id`. `WithAttrs`/`WithGroup` devem preservar o embrulho. Campo de tempo `time` em RFC 3339 (padrão do slog), `msg`, `level`.
+Implementation: a `slog.Handler` that wraps `slog.NewJSONHandler` and, in `Handle(ctx, rec)`, reads `trace.SpanContextFromContext(ctx)`; if `IsValid()`, adds `trace_id` (hex) and `span_id`. `WithAttrs`/`WithGroup` must preserve the wrapping. Time field `time` in RFC 3339 (slog default), `msg`, `level`.
 
 ### 8. `internal/platform/otelx`
 
@@ -279,81 +279,81 @@ package otelx
 
 type Options struct {
     ServiceName string // resource service.name
-    Version     string // resource service.version (opcional, default "dev")
+    Version     string // resource service.version (optional, default "dev")
     Endpoint    string // OTEL_EXPORTER_OTLP_ENDPOINT; "" = noop
-    PodName     string // resource k8s.pod.name (opcional)
+    PodName     string // resource k8s.pod.name (optional)
 }
 
-// Setup configura globais: TracerProvider, MeterProvider e TextMapPropagator
-// (TraceContext + Baggage). Com Endpoint vazio, instala providers noop, mas
-// SEMPRE instala o propagator (para repassar traceparent mesmo sem exportar).
-// Retorna shutdown que faz flush; seguro chamar com Endpoint vazio.
+// Setup configures globals: TracerProvider, MeterProvider and TextMapPropagator
+// (TraceContext + Baggage). With an empty Endpoint, installs noop providers, but
+// ALWAYS installs the propagator (to forward traceparent even without exporting).
+// Returns shutdown that flushes; safe to call with an empty Endpoint.
 func Setup(ctx context.Context, opts Options) (shutdown func(context.Context) error, err error)
 
-func Tracer(name string) trace.Tracer   // atalho para otel.Tracer
-func Meter(name string) metric.Meter    // atalho para otel.Meter
+func Tracer(name string) trace.Tracer   // shortcut for otel.Tracer
+func Meter(name string) metric.Meter    // shortcut for otel.Meter
 ```
 
-Detalhes:
+Details:
 
-- Exporters OTLP **gRPC**: `otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(opts.Endpoint))` e `otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpointURL(opts.Endpoint))`. Esquema `http://` implica conexão sem TLS.
-- Traces com `sdktrace.NewBatchSpanProcessor`, sampler `ParentBased(AlwaysSample)`.
-- Métricas OTel com `sdkmetric.NewPeriodicReader` (intervalo 15 s). As métricas "oficiais" do projeto (prefixo `rm_`) são Prometheus via `httpx`; o MeterProvider existe para instrumentações de bibliotecas (ex.: Temporal SDK).
-- `Setup` não pode bloquear se o Collector não existir: o exporter gRPC conecta de forma preguiçosa. Não use `WithBlock`.
-- Resource: `semconv` `service.name`, `service.version`, `k8s.pod.name` se houver.
+- OTLP **gRPC** exporters: `otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(opts.Endpoint))` and `otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpointURL(opts.Endpoint))`. The `http://` scheme implies a connection without TLS.
+- Traces with `sdktrace.NewBatchSpanProcessor`, sampler `ParentBased(AlwaysSample)`.
+- OTel metrics with `sdkmetric.NewPeriodicReader` (15 s interval). The project's "official" metrics (`rm_` prefix) are Prometheus via `httpx`; the MeterProvider exists for library instrumentation (e.g., Temporal SDK).
+- `Setup` must not block if the Collector does not exist: the gRPC exporter connects lazily. Do not use `WithBlock`.
+- Resource: `semconv` `service.name`, `service.version`, `k8s.pod.name` if present.
 
 ### 9. `internal/platform/httpx`
 
-Servidor admin, middleware e helpers JSON usados por todos os serviços.
+Admin server, middleware and JSON helpers used by all services.
 
 ```go
 package httpx
 
-// Check é uma verificação de prontidão (Postgres, Kafka, Valkey, Temporal...).
+// Check is a readiness check (Postgres, Kafka, Valkey, Temporal...).
 type Check struct {
     Name string
     Fn   func(ctx context.Context) error
 }
 
 type Admin struct {
-    Registry   *prometheus.Registry   // servido em /metrics
-    Registerer prometheus.Registerer  // = Registry embrulhado com label constante service=<service>
-    Mux        *http.ServeMux         // para rotas extras (ex.: worker /debug/pause)
-    // privados: addr, checks, server
+    Registry   *prometheus.Registry   // served at /metrics
+    Registerer prometheus.Registerer  // = Registry wrapped with constant label service=<service>
+    Mux        *http.ServeMux         // for extra routes (e.g.: worker /debug/pause)
+    // private: addr, checks, server
 }
 
-// NewAdmin cria o admin em addr com /healthz, /readyz e /metrics. O Registry
-// já inclui collectors.NewGoCollector() e collectors.NewProcessCollector(...).
+// NewAdmin creates the admin at addr with /healthz, /readyz and /metrics. The Registry
+// already includes collectors.NewGoCollector() and collectors.NewProcessCollector(...).
 func NewAdmin(service, addr string, checks ...Check) *Admin
 func (a *Admin) AddCheck(c Check)
 func (a *Admin) Server() *http.Server
 
-// Run sobe todos os servidores e bloqueia até ctx ser cancelado ou um servidor
-// falhar. No cancelamento, chama Shutdown em todos com timeout de 20 s.
-// Retorna nil em encerramento limpo (http.ErrServerClosed não é erro).
+// Run starts all servers and blocks until ctx is canceled or a server
+// fails. On cancellation, calls Shutdown on all of them with a 20 s timeout.
+// Returns nil on clean shutdown (http.ErrServerClosed is not an error).
 func Run(ctx context.Context, servers ...*http.Server) error
 
 // SignalContext = signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM).
 func SignalContext(parent context.Context) (context.Context, context.CancelFunc)
 
-// Middleware para a API pública: span OTel (otelhttp, propagação W3C),
-// métricas rm_http_* e recuperação de panic (500 + log).
+// Middleware for the public API: OTel span (otelhttp, W3C propagation),
+// rm_http_* metrics and panic recovery (500 + log).
 func Middleware(service string, reg prometheus.Registerer, next http.Handler) http.Handler
 
-// Helpers de resposta. Corpo de erro sempre {"error": code, "message": msg} (http-api.md).
+// Response helpers. Error body always {"error": code, "message": msg} (http-api.md).
 func WriteJSON(w http.ResponseWriter, status int, v any)
 func WriteError(w http.ResponseWriter, status int, code, message string)
-func DecodeJSON(r *http.Request, v any, maxBytes int64) error // DisallowUnknownFields NÃO; body vazio = erro
+func DecodeJSON(r *http.Request, v any, maxBytes int64) error // DisallowUnknownFields NO; empty body = error
 ```
 
-Comportamento:
+Behavior:
 
-- `GET /healthz` → `200 {"status":"ok"}` sempre que o processo estiver de pé.
-- `GET /readyz` → roda todos os checks em paralelo com timeout de 2 s cada; todos OK → `200 {"status":"ok"}`; algum falha → `503 {"status":"unavailable","failed":{"<name>":"<erro>"}}`.
+- `GET /healthz` → `200 {"status":"ok"}` whenever the process is up.
+- `GET /readyz` → runs all checks in parallel with a 2 s timeout each; all OK → `200 {"status":"ok"}`; any fails → `503 {"status":"unavailable","failed":{"<name>":"<erro>"}}`.
 - `GET /metrics` → `promhttp.HandlerFor(a.Registry, promhttp.HandlerOpts{})`.
-- `Middleware` usa como `route` o padrão do `http.ServeMux` (Go 1.22+: `r.Pattern`) para evitar cardinalidade alta; sem padrão, `"unmatched"`.
+- `Middleware` uses the `http.ServeMux` pattern (Go 1.22+: `r.Pattern`) as `route` to avoid high cardinality; without a pattern, `"unmatched"`.
 
-Exemplo de `main` (documente em `doc.go` do `httpx`):
+Example of `main` (document in `doc.go` of `httpx`):
 
 ```go
 ctx, stop := httpx.SignalContext(context.Background())
@@ -363,57 +363,57 @@ api := &http.Server{Addr: cfg.HTTPAddr, Handler: httpx.Middleware(cfg.ServiceNam
 if err := httpx.Run(ctx, admin.Server(), api); err != nil { logger.Error("run", "err", err) }
 ```
 
-## Métricas e logs
+## Metrics and logs
 
-Emitidas pelo `httpx.Middleware` (todas com label `service`, aplicada pelo `Registerer`):
+Emitted by `httpx.Middleware` (all with label `service`, applied by the `Registerer`):
 
-| Métrica | Tipo | Labels |
+| Metric | Type | Labels |
 |---|---|---|
 | `rm_http_requests_total` | counter | `route`, `method`, `code` |
-| `rm_http_request_duration_seconds` | histogram (buckets padrão do Prometheus) | `route`, `method` |
+| `rm_http_request_duration_seconds` | histogram (Prometheus default buckets) | `route`, `method` |
 | `rm_http_inflight_requests` | gauge | — |
 
-Logs: JSON em stdout com `time`, `level`, `msg`, `service`, e `trace_id`/`span_id` quando houver span. Panic recuperado no middleware loga em `error` com `route` e `panic`.
+Logs: JSON to stdout with `time`, `level`, `msg`, `service`, and `trace_id`/`span_id` when there is a span. A panic recovered in the middleware logs at `error` with `route` and `panic`.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `go build ./...` passa com `go 1.23` no `go.mod` (sem diretiva `go` maior).
-- [ ] `make lint` passa (golangci-lint v2).
-- [ ] `make test` passa; cada pacote de `internal/platform/{config,logx,otelx,httpx}` tem testes.
-- [ ] `config`: testes de tabela cobrindo defaults, override, `KAFKA_BROKERS` com espaços e vírgula final, `OTEL_EXPORTER_OTLP_ENDPOINT=""` desliga, `TIME_WARP=0` falha, `SIM_EPOCH_MS` com default `1767225600000`, `POD_NAME` lido do ambiente (e `os.Hostname()` sem ele), `DEV_MODE=true` sem segredo falha, `Reader` acumulando dois erros.
-- [ ] `logx`: teste que escreve num `bytes.Buffer`, decodifica o JSON e confere `service`, e confere `trace_id` presente quando o ctx tem span válido (use `sdktrace.NewTracerProvider()` em memória) e ausente sem span.
-- [ ] `otelx`: `Setup` com `Endpoint: ""` retorna sem erro e `shutdown` funciona; `otel.GetTextMapPropagator()` injeta `traceparent` num carrier após `Setup`; `Setup` com endpoint inalcançável (`http://127.0.0.1:1`) retorna em < 1 s.
-- [ ] `httpx`: testes com `httptest` para `/healthz` 200, `/readyz` 200 com check OK e 503 com check falhando (JSON com `failed`), `/metrics` contém `go_goroutines`; `Middleware` incrementa `rm_http_requests_total` com `route` do padrão; `WriteError` gera `{"error","message"}`.
-- [ ] `Run`: teste que cancela o ctx e verifica retorno `nil` em < 2 s.
-- [ ] `docker build --build-arg SERVICE=<x> .` funciona (verificar com um `cmd/hello/main.go` temporário **não commitado**, ver "Como testar").
-- [ ] `.dockerignore` existe e exclui ao menos `.git`, `web/`, `**/node_modules`, `*.osm.pbf` e `*.osrm*`.
-- [ ] `make up`, `make down`, `make e2e` existem e saem com código ≠ 0 e mensagem apontando I01/Q01.
+- [ ] `go build ./...` passes with `go 1.23` in `go.mod` (without a higher `go` directive).
+- [ ] `make lint` passes (golangci-lint v2).
+- [ ] `make test` passes; each package in `internal/platform/{config,logx,otelx,httpx}` has tests.
+- [ ] `config`: table tests covering defaults, override, `KAFKA_BROKERS` with spaces and a trailing comma, `OTEL_EXPORTER_OTLP_ENDPOINT=""` disables, `TIME_WARP=0` fails, `SIM_EPOCH_MS` with default `1767225600000`, `POD_NAME` read from the environment (and `os.Hostname()` without it), `DEV_MODE=true` without a secret fails, `Reader` accumulating two errors.
+- [ ] `logx`: test that writes to a `bytes.Buffer`, decodes the JSON and checks `service`, and checks `trace_id` is present when the ctx has a valid span (use `sdktrace.NewTracerProvider()` in memory) and absent without a span.
+- [ ] `otelx`: `Setup` with `Endpoint: ""` returns without error and `shutdown` works; `otel.GetTextMapPropagator()` injects `traceparent` into a carrier after `Setup`; `Setup` with an unreachable endpoint (`http://127.0.0.1:1`) returns in < 1 s.
+- [ ] `httpx`: tests with `httptest` for `/healthz` 200, `/readyz` 200 with check OK and 503 with check failing (JSON with `failed`), `/metrics` contains `go_goroutines`; `Middleware` increments `rm_http_requests_total` with `route` from the pattern; `WriteError` generates `{"error","message"}`.
+- [ ] `Run`: test that cancels the ctx and verifies `nil` return in < 2 s.
+- [ ] `docker build --build-arg SERVICE=<x> .` works (verify with a temporary **uncommitted** `cmd/hello/main.go`, see "How to test").
+- [ ] `.dockerignore` exists and excludes at least `.git`, `web/`, `**/node_modules`, `*.osm.pbf` and `*.osrm*`.
+- [ ] `make up`, `make down`, `make e2e` exist and exit with code ≠ 0 and a message pointing to I01/Q01.
 
-## Como testar
+## How to test
 
 ```bash
 go build ./...
 make lint
-make test            # em Windows sem gcc: make test RACE=
+make test            # on Windows without gcc: make test RACE=
 go test ./internal/platform/... -run . -v
 
-# Dockerfile (não commitar cmd/hello)
+# Dockerfile (do not commit cmd/hello)
 mkdir -p cmd/hello && printf 'package main\nfunc main(){println("ok")}\n' > cmd/hello/main.go
 docker build --build-arg SERVICE=hello -t ridematching/hello:dev .
-docker run --rm ridematching/hello:dev     # imprime ok
+docker run --rm ridematching/hello:dev     # prints ok
 rm -rf cmd/hello
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Diretiva `go` subindo sozinha.** `go get` de versões novas do OTel/testify pode reescrever `go 1.23` para `go 1.24`. Confira o `go.mod` depois de cada `go get` e fixe versões compatíveis.
-- **`-race` no Windows** exige cgo/gcc; por isso `RACE ?= -race` é sobrescrevível.
-- **`OTEL_EXPORTER_OTLP_ENDPOINT` vazio** precisa desligar traces; `os.Getenv` não distingue vazio de ausente: use `LookupFunc`.
-- **`WithEndpointURL` vs `WithEndpoint`.** `WithEndpoint` espera `host:port` sem esquema; o contrato usa URL com `http://`. Use `WithEndpointURL`.
-- **Registry global.** Não use `prometheus.DefaultRegisterer`; cada `Admin` tem o seu. Testes criam vários `Admin` no mesmo processo e o global causaria `duplicate metrics collector registration`.
-- **`r.Pattern`** só é preenchido quando o handler é chamado via `http.ServeMux`; o middleware deve ler o padrão **depois** de `next.ServeHTTP` (ou embrulhar cada rota). Teste isso.
-- **Contexto de build Docker grande**: sem `.dockerignore`, `web/panel/node_modules` e arquivos `.osrm` entram no contexto. Por isso o `.dockerignore` faz parte desta tarefa (seção 5).
-- Distroless `nonroot` não tem shell: nada de `HEALTHCHECK` com `curl`; os probes ficam no Kubernetes.
+- **`go` directive creeping up on its own.** `go get` of new OTel/testify versions can rewrite `go 1.23` to `go 1.24`. Check `go.mod` after each `go get` and pin compatible versions.
+- **`-race` on Windows** requires cgo/gcc; that is why `RACE ?= -race` is overridable.
+- **Empty `OTEL_EXPORTER_OTLP_ENDPOINT`** must disable traces; `os.Getenv` does not distinguish empty from absent: use `LookupFunc`.
+- **`WithEndpointURL` vs `WithEndpoint`.** `WithEndpoint` expects `host:port` without a scheme; the contract uses a URL with `http://`. Use `WithEndpointURL`.
+- **Global registry.** Do not use `prometheus.DefaultRegisterer`; each `Admin` has its own. Tests create several `Admin` instances in the same process and the global one would cause `duplicate metrics collector registration`.
+- **`r.Pattern`** is only populated when the handler is called via `http.ServeMux`; the middleware must read the pattern **after** `next.ServeHTTP` (or wrap each route). Test this.
+- **Large Docker build context**: without `.dockerignore`, `web/panel/node_modules` and `.osrm` files enter the context. That is why `.dockerignore` is part of this task (section 5).
+- Distroless `nonroot` has no shell: no `HEALTHCHECK` with `curl`; probes live in Kubernetes.
 
-## Notas do implementador
+## Implementer notes
 

@@ -1,73 +1,73 @@
 ---
 id: F02
-title: Tipos dos contratos, clientes de infraestrutura, geo, outbox, devauth
-track: fundação
+title: Contract types, infrastructure clients, geo, outbox, devauth
+track: foundation
 status: todo
 assignee: ""
 depends_on: [F01]
 contracts: [events.md, http-api.md, temporal.md, kafka.md, valkey.md, database.md, config.md]
 ---
 
-## Contexto
+## Context
 
-Depois da F01 o repositório compila, mas cada serviço ainda teria que redefinir payloads, nomes de Updates, chaves do Valkey e clientes de infraestrutura. Esta tarefa transforma `docs/contracts/` em **código Go compartilhado** para que as tarefas B01–B12 rodem em paralelo sem divergir. Tudo aqui é biblioteca: nenhum binário.
+After F01 the repository compiles, but each service would still have to redefine payloads, Update names, Valkey keys, and infrastructure clients. This task turns `docs/contracts/` into **shared Go code** so that tasks B01–B12 can run in parallel without diverging. Everything here is library code: no binaries.
 
-Leia antes, inteiros: todos os arquivos de `docs/contracts/`, `docs/conventions.md` e o código de `internal/platform/{config,logx,otelx,httpx}` (F01).
+Read beforehand, in full: all files in `docs/contracts/`, `docs/conventions.md`, and the code in `internal/platform/{config,logx,otelx,httpx}` (F01).
 
-## Objetivo
+## Objective
 
-Pacotes `internal/contracts/{events,api,ride}`, `internal/geo` e `internal/platform/{kafkax,valkeyx,pgx,temporalx,outbox,devauth}` implementados, documentados e testados, com nomes **idênticos** aos dos contratos.
+Packages `internal/contracts/{events,api,ride}`, `internal/geo`, and `internal/platform/{kafkax,valkeyx,pgx,temporalx,outbox,devauth}` implemented, documented, and tested, with names **identical** to those in the contracts.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Tipos Go de todos os payloads, requests/responses, inputs/outputs de workflow, Updates e activities, com tags JSON.
-- Constantes de nomes (tópicos, headers, grupos, chaves Valkey, Updates, activities, códigos de erro).
-- Validação de `LocationItem`.
-- Clientes/helpers de Kafka, Valkey (com scripts Lua embutidos), Postgres, Temporal.
-- Tudo o que entrou nos contratos pela rodada 2 (`docs/contracts/CHANGES.md` C01–C26): evento `RideModeChanged`, `seq` da oferta, `DistanceM` no `ReserveDriver`, Update `set-mode`, erro `ErrInvalidState`, `outbox.traceparent`, `removed` em `positions`, chave `debug:pause_until_ms`.
-- Helper de outbox, JWT de dev, funções geográficas puras.
-- Testes de unidade (e de integração com build tag `integration` para `valkeyx`, `pgx`, `outbox`, `kafkax`).
+- Go types for all payloads, requests/responses, workflow inputs/outputs, Updates, and activities, with JSON tags.
+- Name constants (topics, headers, groups, Valkey keys, Updates, activities, error codes).
+- `LocationItem` validation.
+- Kafka, Valkey (with embedded Lua scripts), Postgres, and Temporal clients/helpers.
+- Everything added to the contracts in round 2 (`docs/contracts/CHANGES.md` C01–C26): `RideModeChanged` event, offer `seq`, `DistanceM` in `ReserveDriver`, Update `set-mode`, error `ErrInvalidState`, `outbox.traceparent`, `removed` in `positions`, key `debug:pause_until_ms`.
+- Outbox helper, dev JWT, pure geographic functions.
+- Unit tests (and integration tests with build tag `integration` for `valkeyx`, `pgx`, `outbox`, `kafkax`).
 
-**Fora**
+**Out of scope**
 
-- Lógica de negócio (workflow, activities, processor, etc.).
-- `apply_trip_position.lua` (B03). Aqui só o mecanismo que o carrega automaticamente quando o arquivo existir.
-- Migrations SQL (I03). Os testes de integração de `outbox` criam só a tabela de que precisam.
+- Business logic (workflow, activities, processor, etc.).
+- `apply_trip_position.lua` (B03). Here only the mechanism that loads it automatically when the file exists.
+- SQL migrations (I03). The `outbox` integration tests create only the table they need.
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/change:
 
 - `internal/contracts/**` (`events/`, `api/`, `ride/`)
 - `internal/platform/kafkax/**`
-- `internal/platform/valkeyx/**` (inclui `scripts/release_lock.lua`)
+- `internal/platform/valkeyx/**` (includes `scripts/release_lock.lua`)
 - `internal/platform/pgx/**`
 - `internal/platform/temporalx/**`
 - `internal/platform/outbox/**`
 - `internal/platform/devauth/**`
 - `internal/geo/**`
-- `go.mod`, `go.sum` (acréscimos)
+- `go.mod`, `go.sum` (additions)
 
-## Especificação
+## Specification
 
-### Grafo de dependências entre pacotes (sem ciclos)
+### Dependency graph between packages (no cycles)
 
 ```
-geo            ← (nada do projeto)
+geo            ← (nothing from the project)
 contracts/events ← geo
 contracts/api    ← events, geo
-contracts/ride   ← geo   (+ go.temporal.io/sdk/temporal para erros)
+contracts/ride   ← geo   (+ go.temporal.io/sdk/temporal for errors)
 platform/kafkax  ← events
-platform/valkeyx ← (nada do projeto)
-platform/pgx     ← (nada do projeto)
-platform/outbox  ← events, platform/pgx (só tipos de jackc/pgx)
+platform/valkeyx ← (nothing from the project)
+platform/pgx     ← (nothing from the project)
+platform/outbox  ← events, platform/pgx (only jackc/pgx types)
 platform/temporalx ← platform/config
-platform/devauth ← (nada do projeto)
+platform/devauth ← (nothing from the project)
 ```
 
-`LatLng` é definido **uma vez** em `internal/geo` e reexportado por alias (`type LatLng = geo.LatLng`) em `events`, `api` e `ride`.
+`LatLng` is defined **once** in `internal/geo` and re-exported by alias (`type LatLng = geo.LatLng`) in `events`, `api`, and `ride`.
 
 ### 1. `internal/geo`
 
@@ -101,16 +101,16 @@ var Hotspots = []Hotspot{
 }
 const HotspotSpreadM = 1500.0
 
-func Haversine(a, b LatLng) float64          // metros; fórmula com atan2 (igual à do Lua em valkey.md)
-func Bearing(a, b LatLng) float64            // graus [0,360), 0 = norte, sentido horário
-func Lerp(a, b LatLng, t float64) LatLng     // interpolação linear em lat/lng, t limitado a [0,1]
-func InBBox(p LatLng, b BBox) bool           // bordas inclusivas
+func Haversine(a, b LatLng) float64          // meters; formula with atan2 (same as the Lua one in valkey.md)
+func Bearing(a, b LatLng) float64            // degrees [0,360), 0 = north, clockwise
+func Lerp(a, b LatLng, t float64) LatLng     // linear interpolation in lat/lng, t clamped to [0,1]
+func InBBox(p LatLng, b BBox) bool           // inclusive edges
 func (b BBox) Contains(p LatLng) bool        // = InBBox
-func Offset(p LatLng, distM, bearingDeg float64) LatLng // destino a distM no rumo dado (útil ao simulador)
+func Offset(p LatLng, distM, bearingDeg float64) LatLng // destination at distM on the given bearing (useful for the simulator)
 func WithinRadius(p, center LatLng, radiusM float64) bool // Haversine <= radiusM (geofence)
 ```
 
-Haversine exatamente como o Lua (para os testes de B03 compararem):
+Haversine exactly like the Lua (so B03 tests can compare):
 
 ```go
 dLat := rad(b.Lat-a.Lat); dLng := rad(b.Lng-a.Lng)
@@ -120,7 +120,7 @@ return EarthRadiusM * 2 * math.Atan2(math.Sqrt(h), math.Sqrt(1-h))
 
 ### 2. `internal/contracts/events`
 
-#### Nomes Kafka (`kafka.go`)
+#### Kafka names (`kafka.go`)
 
 ```go
 const (
@@ -170,31 +170,31 @@ type LocationItem struct {
 }
 
 func EntityID(kind EntityKind, id int) string            // "driver:42"
-func ParseEntityID(s string) (EntityKind, int, error)    // erro se prefixo/numero inválidos ou id <= 0
+func ParseEntityID(s string) (EntityKind, int, error)    // error if prefix/number invalid or id <= 0
 
-// Códigos de rejeição do Ingest (campo "reason"; lista fechada em events.md, CHANGES.md C18).
+// Ingest rejection codes ("reason" field; closed list in events.md, CHANGES.md C18).
 const (
-    RejectInvalidEntityID    = "invalid_entity_id"     // prefixo/número inválidos ou id <= 0
-    RejectKindMismatch       = "kind_mismatch"         // kind diferente do prefixo de entity_id
-    RejectOutsideArea        = "outside_area"          // fora de geo.RioBBox (também NaN/Inf)
+    RejectInvalidEntityID    = "invalid_entity_id"     // invalid prefix/number or id <= 0
+    RejectKindMismatch       = "kind_mismatch"         // kind different from the entity_id prefix
+    RejectOutsideArea        = "outside_area"          // outside geo.RioBBox (also NaN/Inf)
     RejectInvalidSeq         = "invalid_seq"           // seq <= 0
-    RejectInvalidSpeed       = "invalid_speed"         // speed_kmh < 0, NaN ou Inf
-    RejectInvalidHeading     = "invalid_heading"       // fora de [0,360], NaN ou Inf
-    RejectInvalidPhase       = "invalid_phase"         // phase não vazia e diferente de pickup/trip, ou phase sem ride_id
-    RejectRideIDWithoutPhase = "ride_id_without_phase" // ride_id presente sem phase
+    RejectInvalidSpeed       = "invalid_speed"         // speed_kmh < 0, NaN or Inf
+    RejectInvalidHeading     = "invalid_heading"       // outside [0,360], NaN or Inf
+    RejectInvalidPhase       = "invalid_phase"         // non-empty phase and different from pickup/trip, or phase without ride_id
+    RejectRideIDWithoutPhase = "ride_id_without_phase" // ride_id present without phase
 )
 
-// ValidationError carrega o código; Error() devolve o código.
+// ValidationError carries the code; Error() returns the code.
 type ValidationError struct{ Reason string }
 
-// Validate aplica as regras de events.md. Ordem: entity_id, kind, seq,
+// Validate applies the rules from events.md. Order: entity_id, kind, seq,
 // lat/lng (geo.RioBBox), speed, heading, phase/ride_id.
 func (it LocationItem) Validate() error
 ```
 
-Os códigos são exatamente os de `events.md` (C18); não invente outros. O contrato não define código para `sim_ts_ms`/`sent_at_ms`, então `Validate` não os checa.
+The codes are exactly those from `events.md` (C18); do not invent others. The contract does not define a code for `sim_ts_ms`/`sent_at_ms`, so `Validate` does not check them.
 
-#### `Envelope` e payloads (`envelope.go`, `payloads.go`)
+#### `Envelope` and payloads (`envelope.go`, `payloads.go`)
 
 ```go
 type EventType string
@@ -213,14 +213,14 @@ const (
     TypeNoDriverFound   EventType = "NoDriverFound"
     TypePaymentCaptured EventType = "PaymentCaptured"
 )
-var AllTypes = []EventType{ /* os 13 acima, nesta ordem (a de events.md) */ }
+var AllTypes = []EventType{ /* the 13 above, in this order (as in events.md) */ }
 
 type Envelope struct {
     EventID    string          `json:"event_id"`
     Type       EventType       `json:"type"`
     RideID     string          `json:"ride_id"`
     Version    int             `json:"version"`
-    OccurredAt time.Time       `json:"occurred_at"`   // = outbox.created_at (C13); serializar em UTC, RFC 3339 com ms
+    OccurredAt time.Time       `json:"occurred_at"`   // = outbox.created_at (C13); serialize in UTC, RFC 3339 with ms
     Payload    json.RawMessage `json:"payload"`
 }
 
@@ -234,33 +234,33 @@ type DriverAssigned  struct { OfferID string `json:"offer_id"`; DriverID int `js
 type DriverArrived   struct { DriverID int `json:"driver_id"`; At LatLng `json:"at"` }
 type TripStarted     struct { DriverID int `json:"driver_id"`; PassengerID int `json:"passenger_id"`; Dest LatLng `json:"dest"` }
 type TripCompleted   struct { DriverID int `json:"driver_id"`; DistM float64 `json:"dist_m"`; DurS float64 `json:"dur_s"`; FareCents int `json:"fare_cents"` }
-type RideCancelled   struct { DriverID *int `json:"driver_id,omitempty"`; Reason string `json:"reason"` } // omitido quando não havia motorista (C12)
+type RideCancelled   struct { DriverID *int `json:"driver_id,omitempty"`; Reason string `json:"reason"` } // omitted when there was no driver (C12)
 type RideModeChanged struct { Mode string `json:"mode"` } // "auto" | "manual" (C11)
 type PassengerNoShow struct { DriverID int `json:"driver_id"` }
 type NoDriverFound   struct { Rounds int `json:"rounds"` }
 type PaymentCaptured struct { AmountCents int `json:"amount_cents"` }
 
-// Payload é implementado por todos os structs acima.
+// Payload is implemented by all the structs above.
 type Payload interface{ EventType() EventType }
 
-// NewEnvelope serializa o payload; Type vem de p.EventType(); OccurredAt em UTC truncado a ms.
+// NewEnvelope serializes the payload; Type comes from p.EventType(); OccurredAt in UTC truncated to ms.
 func NewEnvelope(eventID, rideID string, version int, occurredAt time.Time, p Payload) (Envelope, error)
-// DecodePayload devolve o struct concreto (ponteiro) conforme env.Type; tipo desconhecido = erro.
+// DecodePayload returns the concrete struct (pointer) according to env.Type; unknown type = error.
 func DecodePayload(env Envelope) (Payload, error)
-// Decode é atalho genérico: var p DriverOffered; err := events.Decode(env, &p) (confere o tipo).
+// Decode is a generic shortcut: var p DriverOffered; err := events.Decode(env, &p) (checks the type).
 func Decode[T Payload](env Envelope, dst *T) error
-func OfferID(rideID string, seq int) string              // "<ride_id>:<seq>", seq sequencial por corrida (C01)
-func ParseOfferID(s string) (rideID string, seq int, err error) // erro se seq <= 0 ou formato inválido
+func OfferID(rideID string, seq int) string              // "<ride_id>:<seq>", seq sequential per ride (C01)
+func ParseOfferID(s string) (rideID string, seq int, err error) // error if seq <= 0 or invalid format
 ```
 
-Serialização de opcionais: campos opcionais são **omitidos** quando ausentes (`omitempty`), nunca `null` (`events.md`, C12). Vale para `ride_id`/`phase` de `LocationItem` e `driver_id` de `RideCancelled`.
+Optional-field serialization: optional fields are **omitted** when absent (`omitempty`), never `null` (`events.md`, C12). Applies to `ride_id`/`phase` of `LocationItem` and `driver_id` of `RideCancelled`.
 
 ### 3. `internal/contracts/api`
 
 ```go
 type LatLng = geo.LatLng
 
-// Erros (http-api.md): corpo {"error","message"}
+// Errors (http-api.md): body {"error","message"}
 type ErrorResponse struct { Error string `json:"error"`; Message string `json:"message"` }
 const (
     ErrInvalidBody           = "invalid_body"
@@ -274,12 +274,12 @@ const (
     ErrTooFar                = "too_far"
     ErrNoPosition            = "no_position"
     ErrKafkaUnavailable      = "kafka_unavailable"
-    ErrBatchTooLarge         = "batch_too_large"        // 413, acima de INGEST_MAX_BATCH (C18)
-    ErrBodyTooLarge          = "body_too_large"         // 413, corpo acima de 8 MiB (C18)
-    ErrUnauthorized          = "unauthorized"           // 401 sem token ou token inválido (C19)
-    ErrForbidden             = "forbidden"              // 403 papel errado (C19)
+    ErrBatchTooLarge         = "batch_too_large"        // 413, above INGEST_MAX_BATCH (C18)
+    ErrBodyTooLarge          = "body_too_large"         // 413, body above 8 MiB (C18)
+    ErrUnauthorized          = "unauthorized"           // 401 without token or invalid token (C19)
+    ErrForbidden             = "forbidden"              // 403 wrong role (C19)
     ErrInvalidQuery          = "invalid_query"          // 400 (C19)
-    ErrDependencyUnavailable = "dependency_unavailable" // 503 Temporal, Postgres ou Valkey fora (C19)
+    ErrDependencyUnavailable = "dependency_unavailable" // 503 Temporal, Postgres or Valkey down (C19)
 )
 const IngestMaxBodyBytes = 8 << 20 // 8 MiB
 const HeaderIdempotencyKey = "Idempotency-Key"
@@ -316,25 +316,25 @@ type DevTokenResponse struct { Token string `json:"token"` }
 // Ingest
 type LocationBatch         struct { Items []events.LocationItem `json:"items"` }
 type ItemRejection         struct { Index int `json:"index"`; Reason string `json:"reason"` }
-type LocationBatchResponse struct { Accepted int `json:"accepted"`; Rejected []ItemRejection `json:"rejected"` } // [] e não null
+type LocationBatchResponse struct { Accepted int `json:"accepted"`; Rejected []ItemRejection `json:"rejected"` } // [] and not null
 
-// Gateway (WebSocket), campo discriminador "t"
+// Gateway (WebSocket), discriminator field "t"
 const ( MsgViewport = "viewport"; MsgPing = "ping"; MsgHello = "hello"; MsgPositions = "positions"; MsgRideEvent = "ride_event"; MsgPong = "pong" )
 type ClientMessage struct { T string `json:"t"`; BBox *[4]float64 `json:"bbox,omitempty"` } // [minLng,minLat,maxLng,maxLat]
 type HelloMessage     struct { T string `json:"t"`; Pod string `json:"pod"`; ServerTimeMs int64 `json:"server_time_ms"` }
 type PositionItem     struct { ID string `json:"id"`; Lat float64 `json:"lat"`; Lng float64 `json:"lng"`; Heading float64 `json:"heading"`; SpeedKmh float64 `json:"speed_kmh"`; RideID string `json:"ride_id,omitempty"`; Phase string `json:"phase,omitempty"` }
-type PositionsMessage struct { T string `json:"t"`; TsMs int64 `json:"ts_ms"`; Items []PositionItem `json:"items"`; Removed []string `json:"removed"`; Full bool `json:"full"` } // ID e Removed = entity_id completo (C21); Items/Removed vazios = []
+type PositionsMessage struct { T string `json:"t"`; TsMs int64 `json:"ts_ms"`; Items []PositionItem `json:"items"`; Removed []string `json:"removed"`; Full bool `json:"full"` } // ID and Removed = full entity_id (C21); empty Items/Removed = []
 type RideEventMessage struct { T string `json:"t"`; Event events.Envelope `json:"event"` }
 type PongMessage      struct { T string `json:"t"` }
 
-// Simulador
+// Simulator
 type SimConfig struct {
     Paused bool `json:"paused"`; SpeedKmh float64 `json:"speed_kmh"`; SpeedMode string `json:"speed_mode"`
     SpeedJitter float64 `json:"speed_jitter"`; Stops bool `json:"stops"`; GPSNoiseM float64 `json:"gps_noise_m"`
     ActiveDrivers int `json:"active_drivers"`; ActivePassengers int `json:"active_passengers"`
 }
-// SimConfigPatch: PUT parcial (merge). Campos ponteiro; nil = não alterar.
-type SimConfigPatch struct { Paused *bool `json:"paused,omitempty"`; /* ... mesmo conjunto, todos ponteiros */ }
+// SimConfigPatch: partial PUT (merge). Pointer fields; nil = do not change.
+type SimConfigPatch struct { Paused *bool `json:"paused,omitempty"`; /* ... same set, all pointers */ }
 func (c SimConfig) Apply(p SimConfigPatch) SimConfig
 func DefaultSimConfig() SimConfig // {false, 40, "fixed", 0.15, false, 4, 500, 200}
 type SimStats struct { Pod string `json:"pod"`; Drivers int `json:"drivers"`; Passengers int `json:"passengers"`; OnTrip int `json:"on_trip"`; Ticks int64 `json:"ticks"`; LastTickMs int64 `json:"last_tick_ms"` }
@@ -363,7 +363,7 @@ const (
     UpdateCancel      = "cancel"
     UpdateSetMode     = "set-mode" // C11
 
-    // Códigos de recusa do validator (err.Error() exatamente igual)
+    // Validator rejection codes (err.Error() exactly equal)
     RejectOfferNotCurrent = "offer_not_current"
     RejectInvalidState    = "invalid_state"
     RejectTooFar          = "too_far"
@@ -375,10 +375,10 @@ func UpdateIDArrived(rideID string) string             // "<ride_id>:arrived"
 func UpdateIDStart(rideID string) string               // "<ride_id>:start"
 func UpdateIDComplete(rideID string) string            // "<ride_id>:complete"
 func UpdateIDCancel(rideID string) string              // "<ride_id>:cancel"
-func UpdateIDSetMode(rideID string, n int) string      // "<ride_id>:mode:<n>" (n = contador do chamador)
-// answer-offer usa UpdateID = OfferID
+func UpdateIDSetMode(rideID string, n int) string      // "<ride_id>:mode:<n>" (n = caller counter)
+// answer-offer uses UpdateID = OfferID
 
-// Activities (nomes registrados no worker)
+// Activities (names registered in the worker)
 const (
     ActCreateRide = "CreateRide"; ActFindCandidates = "FindCandidates"; ActReserveDriver = "ReserveDriver"
     ActExpireOffer = "ExpireOffer"; ActRejectOffer = "RejectOffer"; ActConfirmRide = "ConfirmRide"
@@ -398,16 +398,16 @@ type Sub string
 const ( SubNone Sub = ""; SubSearching Sub = "SEARCHING"; SubOffering Sub = "OFFERING"; SubConfirming Sub = "CONFIRMING"; SubExpiring Sub = "EXPIRING" ) // C03
 const ( ResultAssigned = "ASSIGNED"; ResultRejected = "REJECTED"; ResultLost = "LOST" ) // answer-offer
 
-// Input/estado
+// Input/state
 type Timing struct {
     OfferTimeout time.Duration; MaxRounds int; SearchRadiiM []float64; ArrivalWait time.Duration; ArrivalTolM float64
     RoundBackoff time.Duration // 3s / TIME_WARP (C09)
 }
 const RoundBackoffBase = 3 * time.Second
-func (t Timing) RadiusForRound(round int) float64 // round começa em 1; usa SearchRadiiM[min(round-1, len-1)]
+func (t Timing) RadiusForRound(round int) float64 // round starts at 1; uses SearchRadiiM[min(round-1, len-1)]
 type RideInput struct { RideID string; PassengerID int; Pickup LatLng; Dest LatLng; Timing Timing }
 type Hold struct { OfferID string; RideID string; DriverID int; Fence int64; Round int; Seq int }
-type RideState struct { Status Status; Sub Sub; Round int; CurrentOffer *Hold; DriverID int; Mode string } // sem Version (C06)
+type RideState struct { Status Status; Sub Sub; Round int; CurrentOffer *Hold; DriverID int; Mode string } // no Version (C06)
 
 // Updates
 type AnswerOfferInput  struct { OfferID string; DriverID int; Accepted bool }
@@ -436,25 +436,25 @@ type MarkNoShowInput     struct { RideID string; DriverID int }
 type MarkNoDriverInput   struct { RideID string; Rounds int }
 type SetModeActInput     struct { RideID string; Mode string } // activity SetMode (C11)
 
-// Tarifa (temporal.md#activities)
+// Fare (temporal.md#activities)
 const ( FareBaseCents = 500; FarePerKmCents = 250; FarePerMinCents = 40 )
 func Fare(distM, durS float64) int // 500 + round(distM/1000*250) + round(durS/60*40), math.Round
 
-// Opções de activity
+// Activity options
 const (
     ActStartToClose      = 5 * time.Second
     ActScheduleToClose   = 20 * time.Second
     ActRetryInitial      = 200 * time.Millisecond
     ActRetryBackoff      = 2.0
     ActRetryMaxAttempts  = 5
-    ChargeScheduleToClose = 10 * time.Minute // e tentativas ilimitadas
-    ReserveStartToClose   = 60 * time.Second // ReserveDriver cobre a pausa de debug (C05)
+    ChargeScheduleToClose = 10 * time.Minute // and unlimited attempts
+    ReserveStartToClose   = 60 * time.Second // ReserveDriver covers the debug pause (C05)
     ReserveScheduleToClose = 90 * time.Second
     CandidateLimit       = 10
     GeoSearchCount       = 50
 )
 
-// Erros não retentáveis: tipo do ApplicationError = nome
+// Non-retryable errors: ApplicationError type = name
 const ( ErrTypeDriverTaken = "ErrDriverTaken"; ErrTypeFenceLost = "ErrFenceLost"; ErrTypeInvalidState = "ErrInvalidState" ) // C07
 func NewErrDriverTaken(msg string) error // temporal.NewNonRetryableApplicationError(msg, ErrTypeDriverTaken, nil)
 func NewErrFenceLost(msg string) error
@@ -462,52 +462,52 @@ func NewErrInvalidState(msg string) error
 func IsDriverTaken(err error) bool       // errors.As(*temporal.ApplicationError) && Type()==ErrTypeDriverTaken
 func IsFenceLost(err error) bool
 func IsInvalidState(err error) bool
-// Erros de domínio para uso dentro das activities antes de converter:
+// Domain errors for use inside activities before converting:
 var ErrDriverTaken   = errors.New("ErrDriverTaken")
 var ErrFenceLost     = errors.New("ErrFenceLost")
 var ErrInvalidState  = errors.New("ErrInvalidState")
 ```
 
-Os structs de workflow/activities **não** têm tags JSON (o contrato os define sem tags; o data converter do Temporal usa os nomes dos campos). Não adicione tags para não divergir entre chamador e worker.
+The workflow/activities structs **do not** have JSON tags (the contract defines them without tags; the Temporal data converter uses the field names). Do not add tags so as not to diverge between caller and worker.
 
 ### 5. `internal/platform/kafkax`
 
 ```go
-// NewClient cria um *kgo.Client com defaults do contrato: SeedBrokers, RequiredAcks(AllISRAcks),
-// ProducerLinger(5ms), ProducerBatchCompression(SnappyCompression()), idempotência (padrão do franz-go).
-// opts extras são anexados (ex.: kgo.ConsumerGroup, kgo.ConsumeTopics, kgo.Balancers(kgo.CooperativeStickyBalancer())).
+// NewClient creates a *kgo.Client with contract defaults: SeedBrokers, RequiredAcks(AllISRAcks),
+// ProducerLinger(5ms), ProducerBatchCompression(SnappyCompression()), idempotency (franz-go default).
+// extra opts are appended (e.g.: kgo.ConsumerGroup, kgo.ConsumeTopics, kgo.Balancers(kgo.CooperativeStickyBalancer())).
 func NewClient(brokers []string, opts ...kgo.Opt) (*kgo.Client, error)
 
-// SyncProduce produz todos os registros e espera ack de todos; devolve o primeiro erro.
+// SyncProduce produces all records and waits for ack from all; returns the first error.
 func SyncProduce(ctx context.Context, cl *kgo.Client, recs ...*kgo.Record) error
 
-// Ping para httpx.Check.
+// Ping for httpx.Check.
 func Ping(ctx context.Context, cl *kgo.Client) error
 
 // Headers
-func SetHeader(r *kgo.Record, key, value string)   // substitui se já existir
+func SetHeader(r *kgo.Record, key, value string)   // replaces if it already exists
 func Header(r *kgo.Record, key string) (string, bool)
-// Trace W3C: usa otel.GetTextMapPropagator() com um carrier sobre r.Headers.
+// W3C Trace: uses otel.GetTextMapPropagator() with a carrier over r.Headers.
 func InjectTrace(ctx context.Context, r *kgo.Record)
 func ExtractTrace(ctx context.Context, r *kgo.Record) context.Context
-type RecordCarrier struct{ R *kgo.Record } // implementa propagation.TextMapCarrier
+type RecordCarrier struct{ R *kgo.Record } // implements propagation.TextMapCarrier
 
-// Construtores de registro
+// Record constructors
 func LocationRecord(ctx context.Context, it events.LocationItem) (*kgo.Record, error)  // topic locations, key entity_id, traceparent
 func RideEventRecord(ctx context.Context, env events.Envelope) (*kgo.Record, error)    // topic ride-events, key ride_id, headers event_id/type/traceparent
-// ContextFromTraceparent cria um ctx a partir de um traceparent em texto (coluna outbox.traceparent, C13); "" devolve parent.
+// ContextFromTraceparent creates a ctx from a traceparent in text (outbox.traceparent column, C13); "" returns parent.
 func ContextFromTraceparent(parent context.Context, traceparent string) context.Context
-func DLQRecord(src *kgo.Record, cause error) *kgo.Record                                // topic ride-events.dlq, mesma key/valor, headers originais + error
+func DLQRecord(src *kgo.Record, cause error) *kgo.Record                                // topic ride-events.dlq, same key/value, original headers + error
 
-// Dedup para consumidores de ride-events (kafka.md#regras)
-type Deduper struct{ /* LRU de event_id + mapa ride_id -> última version */ }
-func NewDeduper(size int) *Deduper  // size 10000 recomendado
-// Seen devolve true se o evento deve ser IGNORADO (event_id já visto ou version <= última do ride).
-// Caso contrário registra e devolve false. Seguro para uso concorrente.
+// Dedup for ride-events consumers (kafka.md#consumption)
+type Deduper struct{ /* LRU of event_id + map ride_id -> last version */ }
+func NewDeduper(size int) *Deduper  // size 10000 recommended
+// Seen returns true if the event should be IGNORED (event_id already seen or version <= last of the ride).
+// Otherwise it records it and returns false. Safe for concurrent use.
 func (d *Deduper) Seen(env events.Envelope) bool
 ```
 
-O LRU pode ser implementado com `container/list` (sem dependência nova). O mapa `ride_id → version` também deve ter limite (descarte LRU com o mesmo tamanho).
+The LRU can be implemented with `container/list` (no new dependency). The `ride_id → version` map must also have a limit (LRU eviction with the same size).
 
 ### 6. `internal/platform/valkeyx`
 
@@ -526,7 +526,7 @@ func KeyDriverLock(driverID int) string  // "lock:driver:42"
 func KeyTrip(rideID string) string       // "trip:<ride_id>"
 func KeyRideMode(rideID string) string   // "ride:<ride_id>:mode"
 
-// Campos do hash trip:{ride_id}
+// Fields of the trip:{ride_id} hash
 const (
     TripDriverID = "driver_id"; TripPhase = "phase"; TripTargetLat = "target_lat"; TripTargetLng = "target_lng"
     TripLastSeq = "last_seq"; TripLastLat = "last_lat"; TripLastLng = "last_lng"; TripLastSimTsMs = "last_sim_ts_ms"
@@ -534,10 +534,10 @@ const (
     TripArrivedAcked = "arrived_acked"; TripCompleteAcked = "complete_acked"
 )
 
-// Nomes de scripts = nome do arquivo sem .lua
+// Script names = file name without .lua
 const (
     ScriptReleaseLock       = "release_lock"
-    ScriptApplyTripPosition = "apply_trip_position" // arquivo entregue pela B03
+    ScriptApplyTripPosition = "apply_trip_position" // file delivered by B03
 )
 
 func NewClient(addr string) (valkey.Client, error) // valkey.NewClient(valkey.ClientOption{InitAddress: []string{addr}, DisableCache: true})
@@ -548,37 +548,37 @@ var scriptFS embed.FS
 
 type Scripts struct{ /* map[string]*valkey.Lua */ }
 
-// LoadScripts lê todos os scripts/*.lua embutidos, cria valkey.NewLuaScript para cada um
-// e faz SCRIPT LOAD no servidor (aquecimento). Falha de SCRIPT LOAD não é fatal (EVALSHA faz fallback).
+// LoadScripts reads all embedded scripts/*.lua, creates valkey.NewLuaScript for each
+// and does SCRIPT LOAD on the server (warm-up). SCRIPT LOAD failure is not fatal (EVALSHA falls back).
 func LoadScripts(ctx context.Context, c valkey.Client) (*Scripts, error)
 func (s *Scripts) Has(name string) bool
-// Exec roda por EVALSHA com fallback automático para EVAL em NOSCRIPT (valkey.Lua.Exec faz isso).
-// Script inexistente → ErrScriptNotFound.
+// Exec runs via EVALSHA with automatic fallback to EVAL on NOSCRIPT (valkey.Lua.Exec does this).
+// Nonexistent script → ErrScriptNotFound.
 func (s *Scripts) Exec(ctx context.Context, c valkey.Client, name string, keys, args []string) valkey.ValkeyResult
 var ErrScriptNotFound = errors.New("valkeyx: script not found")
-func Names() []string // nomes embutidos, ordenados
+func Names() []string // embedded names, sorted
 
-// Helpers de lock (valkey.md#aquisição-do-lock)
-// AcquireDriverLock: SET NX PX; se nil, GET; mesmo rideID → PEXPIRE e true; outro → false.
+// Lock helpers (valkey.md#lock-acquisition-without-script)
+// AcquireDriverLock: SET NX PX; if nil, GET; same rideID → PEXPIRE and true; other → false.
 func AcquireDriverLock(ctx context.Context, c valkey.Client, driverID int, rideID string, ttl time.Duration) (bool, error)
-// ReleaseDriverLock: release_lock.lua; devolve true se apagou.
+// ReleaseDriverLock: release_lock.lua; returns true if it deleted.
 func (s *Scripts) ReleaseDriverLock(ctx context.Context, c valkey.Client, driverID int, rideID string) (bool, error)
 ```
 
-`scripts/release_lock.lua` com o conteúdo exato de `valkey.md`. **Mecanismo de extensão para a B03:** o `//go:embed scripts/*.lua` pega qualquer arquivo novo da pasta; a B03 só adiciona `scripts/apply_trip_position.lua` e passa a chamar `s.Exec(ctx, c, valkeyx.ScriptApplyTripPosition, ...)`. Nada nesta tarefa pode listar arquivos à mão.
+`scripts/release_lock.lua` with the exact content from `valkey.md`. **Extension mechanism for B03:** `//go:embed scripts/*.lua` picks up any new file in the folder; B03 only adds `scripts/apply_trip_position.lua` and starts calling `s.Exec(ctx, c, valkeyx.ScriptApplyTripPosition, ...)`. Nothing in this task may list files by hand.
 
 ### 7. `internal/platform/pgx`
 
-Pacote com nome `pgx` (igual ao diretório). Quem importar junto com `github.com/jackc/pgx/v5` usa alias: `rmpg "ridematching/internal/platform/pgx"`.
+Package named `pgx` (same as the directory). Anyone importing it together with `github.com/jackc/pgx/v5` uses an alias: `rmpg "ridematching/internal/platform/pgx"`.
 
 ```go
-// NewPool: pgxpool.ParseConfig(dsn), MaxConns 10 (sobrescrevível por opts), tracer OTel opcional, Ping inicial
-// com retry até ctx (backoff 500 ms) para tolerar Postgres subindo.
+// NewPool: pgxpool.ParseConfig(dsn), MaxConns 10 (overridable via opts), optional OTel tracer, initial Ping
+// with retry until ctx (500 ms backoff) to tolerate Postgres starting up.
 func NewPool(ctx context.Context, dsn string, opts ...Option) (*pgxpool.Pool, error)
 type Option func(*pgxpool.Config)
 func WithMaxConns(n int32) Option
 
-// WithTx abre transação (ReadCommitted), chama fn, faz commit; rollback em erro ou panic (repanica).
+// WithTx opens a transaction (ReadCommitted), calls fn, commits; rollback on error or panic (repanics).
 func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error) error
 func Ping(ctx context.Context, pool *pgxpool.Pool) error
 ```
@@ -586,35 +586,35 @@ func Ping(ctx context.Context, pool *pgxpool.Pool) error
 ### 8. `internal/platform/outbox`
 
 ```go
-// Insert grava o envelope na tabela outbox (database.md) dentro de tx.
+// Insert writes the envelope to the outbox table (database.md) inside tx.
 // INSERT INTO outbox (event_id, ride_id, type, version, payload, traceparent) VALUES (...)
 // ON CONFLICT (event_id) DO NOTHING. payload = env.Payload.
-// created_at fica com o DEFAULT now() do Postgres: é ele que vira occurred_at do envelope
-// publicado pelo Relay (C13); env.OccurredAt é ignorado. Devolve o created_at gravado.
-// traceparent = contexto W3C do span ativo em ctx (otel.GetTextMapPropagator()); NULL sem span válido.
+// created_at keeps Postgres's DEFAULT now(): it is what becomes occurred_at of the envelope
+// published by the Relay (C13); env.OccurredAt is ignored. Returns the created_at written.
+// traceparent = W3C context of the active span in ctx (otel.GetTextMapPropagator()); NULL without a valid span.
 func Insert(ctx context.Context, tx pgx.Tx, env events.Envelope) (createdAt time.Time, err error)
 
 // BumpVersion: UPDATE rides SET version = version + 1, updated_at = now() WHERE id = $1 RETURNING version.
-// Sem linha → ErrRideNotFound.
+// No row → ErrRideNotFound.
 func BumpVersion(ctx context.Context, tx pgx.Tx, rideID string) (int, error)
 var ErrRideNotFound = errors.New("outbox: ride not found")
 
 // Emit = BumpVersion + NewEnvelope(uuid.NewString(), rideID, version, now.UTC(), p) + Insert.
-// Atalho usado pelas activities; devolve o envelope gravado, com OccurredAt = created_at devolvido por Insert.
+// Shortcut used by the activities; returns the stored envelope, with OccurredAt = created_at returned by Insert.
 func Emit(ctx context.Context, tx pgx.Tx, rideID string, now time.Time, p events.Payload) (events.Envelope, error)
 ```
 
-Observação: `CreateRide` cria a corrida já com `version=1` (temporal.md); ela **não** usa `BumpVersion`, e sim `NewEnvelope(..., version=1, ...)` + `Insert`. Documente isso no `doc.go`.
+Note: `CreateRide` creates the ride already with `version=1` (temporal.md); it **does not** use `BumpVersion`, but rather `NewEnvelope(..., version=1, ...)` + `Insert`. Document this in `doc.go`.
 
 ### 9. `internal/platform/temporalx`
 
 ```go
-// Dial conecta ao Temporal com:
+// Dial connects to Temporal with:
 //  - HostPort = cfg.TemporalAddr, Namespace = cfg.TemporalNamespace
 //  - Logger = log.NewStructuredLogger(logger) (go.temporal.io/sdk/log)
 //  - Interceptors = opentelemetry.NewTracingInterceptor (go.temporal.io/sdk/contrib/opentelemetry)
-//  - MetricsHandler = opentelemetry.NewMetricsHandler com otel.GetMeterProvider()
-// Tenta de novo até ctx expirar (Temporal pode subir depois do serviço).
+//  - MetricsHandler = opentelemetry.NewMetricsHandler with otel.GetMeterProvider()
+// Retries until ctx expires (Temporal may start after the service).
 func Dial(ctx context.Context, cfg config.Common, logger *slog.Logger) (client.Client, error)
 func Ping(ctx context.Context, c client.Client) error // c.CheckHealth
 ```
@@ -630,67 +630,67 @@ type Claims struct {
     Role        Role `json:"role"`
     DriverID    int  `json:"driver_id,omitempty"`
     PassengerID int  `json:"passenger_id,omitempty"`
-    jwt.RegisteredClaims // só exp e iat são usados
+    jwt.RegisteredClaims // only exp and iat are used
 }
 
-// Issue: HS256. role=driver exige id>0 em DriverID; passenger idem em PassengerID; ops ignora id.
+// Issue: HS256. role=driver requires id>0 in DriverID; passenger likewise in PassengerID; ops ignores id.
 func Issue(secret []byte, role Role, id int, now time.Time, ttl time.Duration) (string, error)
-// Verify: só aceita HS256 (jwt.WithValidMethods), exige exp, valida role conhecida.
+// Verify: only accepts HS256 (jwt.WithValidMethods), requires exp, validates known role.
 func Verify(secret []byte, token string, now time.Time) (*Claims, error)
 var ErrInvalidToken = errors.New("devauth: invalid token")
 
-// Middleware HTTP: lê "Authorization: Bearer <jwt>", verifica, põe Claims no contexto.
-// Sem token ou inválido → 401 {"error":"unauthorized"}.
+// HTTP Middleware: reads "Authorization: Bearer <jwt>", verifies, puts Claims in the context.
+// No token or invalid → 401 {"error":"unauthorized"}.
 func Middleware(secret []byte, next http.Handler) http.Handler
 func ClaimsFrom(ctx context.Context) (*Claims, bool)
 ```
 
-## Métricas e logs
+## Metrics and logs
 
-Esta tarefa não define métricas de negócio. Opcional, mas se fizer, use estes nomes (label `service` vem do `Registerer` do `httpx`):
+This task does not define business metrics. Optional, but if you do, use these names (the `service` label comes from `httpx`'s `Registerer`):
 
-- `rm_kafka_produce_duration_seconds` (histogram, label `topic`) em `SyncProduce` quando receber um `prometheus.Registerer` via opção.
+- `rm_kafka_produce_duration_seconds` (histogram, label `topic`) in `SyncProduce` when it receives a `prometheus.Registerer` via an option.
 
-Logs: nenhum pacote aqui loga por conta própria, exceto `temporalx` (via logger recebido) e `pgx.NewPool` (retry em `debug`).
+Logs: no package here logs on its own, except `temporalx` (via the logger it receives) and `pgx.NewPool` (retry at `debug`).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `make lint` e `make test` passam; `go.mod` continua com `go 1.23`.
-- [ ] `events`: para **cada** um dos 13 tipos (inclui `RideModeChanged`) existe um arquivo `internal/contracts/events/testdata/<Type>.json` com um envelope completo (campos de `events.md`, valores realistas do Rio, `offer_id` no formato `<ride_id>:<seq>` e `DriverOffered` com `seq`); o teste decodifica com `json.Unmarshal` em `Envelope`, chama `DecodePayload`, re-serializa e compara com `assert.JSONEq`. Também `LocationItem.json` (exemplo de `events.md` com UUID real) e `LocationItem_no_ride.json` (sem `ride_id`/`phase`, que **não** podem aparecer na saída).
-- [ ] `events`: teste que garante que `RideCancelled{DriverID: nil}` serializa **sem** a chave `driver_id` (C12) e nenhum JSON de saída contém `null`.
-- [ ] `events`: testes de tabela de `Validate` cobrindo cada um dos 8 códigos de `events.md` (C18) e um item válido; `ParseEntityID`/`OfferID`/`ParseOfferID` com casos inválidos (`OfferID("r", 3) == "r:3"`).
-- [ ] `api`: round-trip JSON de `RideView` (sem `driver_id`/`dist_m`/`fare_cents` quando nil: chaves ausentes), `Snapshot`, `LocationBatchResponse` (rejeitados vazio = `[]`), `PositionsMessage` (com `removed`, vazio = `[]`), `SimConfig` e `SimConfig.Apply` de patch parcial; constantes `batch_too_large`, `body_too_large`, `invalid_query`, `dependency_unavailable` existem.
-- [ ] `ride`: `UpdateSetMode`, `UpdateIDSetMode("r", 2) == "r:mode:2"`, `ActSetMode`, `SubExpiring`, `Hold.Seq`, `ReserveDriverInput.{Seq,DistanceM}`, `Timing.RoundBackoff` existem; `RideState` não tem `Version`; `IsInvalidState(NewErrInvalidState("x"))` verdadeiro e o erro é não retentável.
-- [ ] `ride`: `Fare` com casos (0 m/0 s = 500; 5 000 m/600 s = 500+1250+400 = 2150; arredondamento 1 234 m/61 s = 500+309+41 = 850); `RadiusForRound` (rodada 1 → 1000, rodada 9 → 8000); `IsDriverTaken(NewErrDriverTaken("x"))` verdadeiro e `IsFenceLost` falso para ele; `WorkflowID`/UpdateIDs.
-- [ ] `geo`: Haversine Centro→Copacabana ≈ 7 530 m (±1%) e distância zero; `Bearing` norte=0 e leste≈90; `Lerp` t=0/0.5/1 e clamp; `InBBox` nas bordas; `Offset` seguido de `Haversine` devolve a distância (±0,5 m); todos os `Hotspots` dentro de `RioBBox`.
-- [ ] `kafkax`: unidade para headers, `InjectTrace`/`ExtractTrace` (round-trip de span context), `RideEventRecord` (key, headers `event_id`/`type`), `DLQRecord` (header `error`), `Deduper` (event_id repetido, version menor, evicção LRU). Integração (`//go:build integration`, Redpanda `v24.2.7` via testcontainers): criar tópico, `SyncProduce` 100 registros, consumir e conferir.
-- [ ] `valkeyx`: unidade para nomes de chave (inclui `debug:pause_until_ms`) e `Names()` contendo `release_lock`. Integração (`valkey/valkey:8.0`): `LoadScripts`; `AcquireDriverLock` (mesmo ride renova, outro ride nega); `ReleaseDriverLock` só apaga do dono; `Exec` após `SCRIPT FLUSH` ainda funciona (fallback EVAL); `Exec` de nome inexistente → `ErrScriptNotFound`.
-- [ ] `pgx`/`outbox` integração (`postgres:16`): criar `rides` e `outbox` conforme `database.md` no teste; `WithTx` faz rollback em erro; `Emit` incrementa `version` e grava a linha com `payload` JSONB igual a `env.Payload`, `traceparent` preenchido quando o ctx tem span válido (NULL sem span) e `created_at` do Postgres devolvido como `OccurredAt`; `Insert` repetido do mesmo `event_id` não duplica.
-- [ ] `devauth`: emitir/verificar os três papéis; token expirado, assinatura errada e `alg: none` rejeitados; `Middleware` 401 sem header e põe claims no ctx com header válido.
-- [ ] `temporalx`: teste de unidade que `Dial` com ctx curto contra endereço inalcançável retorna erro (sem pendurar).
-- [ ] Nenhum ciclo de import (`go vet ./...` passa) e o grafo segue a seção "Grafo de dependências".
+- [ ] `make lint` and `make test` pass; `go.mod` still has `go 1.23`.
+- [ ] `events`: for **each** of the 13 types (includes `RideModeChanged`) there is a file `internal/contracts/events/testdata/<Type>.json` with a complete envelope (fields from `events.md`, realistic Rio values, `offer_id` in the format `<ride_id>:<seq>`, and `DriverOffered` with `seq`); the test decodes with `json.Unmarshal` into `Envelope`, calls `DecodePayload`, re-serializes, and compares with `assert.JSONEq`. Also `LocationItem.json` (example from `events.md` with a real UUID) and `LocationItem_no_ride.json` (without `ride_id`/`phase`, which **must not** appear in the output).
+- [ ] `events`: test that ensures `RideCancelled{DriverID: nil}` serializes **without** the `driver_id` key (C12) and that no output JSON contains `null`.
+- [ ] `events`: table tests for `Validate` covering each of the 8 codes from `events.md` (C18) and a valid item; `ParseEntityID`/`OfferID`/`ParseOfferID` with invalid cases (`OfferID("r", 3) == "r:3"`).
+- [ ] `api`: JSON round-trip of `RideView` (without `driver_id`/`dist_m`/`fare_cents` when nil: keys absent), `Snapshot`, `LocationBatchResponse` (rejected empty = `[]`), `PositionsMessage` (with `removed`, empty = `[]`), `SimConfig`, and `SimConfig.Apply` for a partial patch; constants `batch_too_large`, `body_too_large`, `invalid_query`, `dependency_unavailable` exist.
+- [ ] `ride`: `UpdateSetMode`, `UpdateIDSetMode("r", 2) == "r:mode:2"`, `ActSetMode`, `SubExpiring`, `Hold.Seq`, `ReserveDriverInput.{Seq,DistanceM}`, `Timing.RoundBackoff` exist; `RideState` has no `Version`; `IsInvalidState(NewErrInvalidState("x"))` is true and the error is non-retryable.
+- [ ] `ride`: `Fare` with cases (0 m/0 s = 500; 5 000 m/600 s = 500+1250+400 = 2150; rounding 1 234 m/61 s = 500+309+41 = 850); `RadiusForRound` (round 1 → 1000, round 9 → 8000); `IsDriverTaken(NewErrDriverTaken("x"))` is true and `IsFenceLost` is false for it; `WorkflowID`/UpdateIDs.
+- [ ] `geo`: Haversine Centro→Copacabana ≈ 7 530 m (±1%) and zero distance; `Bearing` north=0 and east≈90; `Lerp` t=0/0.5/1 and clamp; `InBBox` at the edges; `Offset` followed by `Haversine` returns the distance (±0,5 m); all `Hotspots` within `RioBBox`.
+- [ ] `kafkax`: unit tests for headers, `InjectTrace`/`ExtractTrace` (span context round-trip), `RideEventRecord` (key, `event_id`/`type` headers), `DLQRecord` (`error` header), `Deduper` (repeated event_id, lower version, LRU eviction). Integration (`//go:build integration`, Redpanda `v24.2.7` via testcontainers): create a topic, `SyncProduce` 100 records, consume and verify.
+- [ ] `valkeyx`: unit tests for key names (includes `debug:pause_until_ms`) and `Names()` containing `release_lock`. Integration (`valkey/valkey:8.0`): `LoadScripts`; `AcquireDriverLock` (same ride renews, another ride is denied); `ReleaseDriverLock` only deletes from the owner; `Exec` after `SCRIPT FLUSH` still works (EVAL fallback); `Exec` of a nonexistent name → `ErrScriptNotFound`.
+- [ ] `pgx`/`outbox` integration (`postgres:16`): create `rides` and `outbox` according to `database.md` in the test; `WithTx` rolls back on error; `Emit` increments `version` and writes the row with `payload` JSONB equal to `env.Payload`, `traceparent` populated when the ctx has a valid span (NULL without a span), and `created_at` from Postgres returned as `OccurredAt`; repeated `Insert` of the same `event_id` does not duplicate.
+- [ ] `devauth`: issue/verify the three roles; expired token, wrong signature, and `alg: none` rejected; `Middleware` returns 401 without a header and puts claims in the ctx with a valid header.
+- [ ] `temporalx`: unit test that `Dial` with a short ctx against an unreachable address returns an error (without hanging).
+- [ ] No import cycle (`go vet ./...` passes) and the graph follows the "Dependency graph" section.
 
-## Como testar
+## How to test
 
 ```bash
 make lint
 make test
-go test -tags=integration ./internal/platform/... -count=1 -v   # requer Docker
+go test -tags=integration ./internal/platform/... -count=1 -v   # requires Docker
 go test ./internal/contracts/... ./internal/geo/... -v
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Tags JSON nos structs de Temporal.** Não coloque: o Ride API e o worker precisam serializar igual; mudar só um lado quebra Updates silenciosamente.
-- **`null` em JSON**: o contrato proíbe (C12). Todo campo opcional (ponteiro ou string vazia) leva `omitempty`; slices obrigatórias (`items`, `removed`, `rejected`) saem `[]`.
-- **`time.Time` em JSON**: `OccurredAt`/`ExpiresAt` devem sair em UTC. Use `.UTC().Truncate(time.Millisecond)` ao construir; o teste de round-trip compara strings exatas.
-- **`json.RawMessage` e JSONB**: o Postgres reordena chaves e remove espaços do `jsonb`. Ao comparar no teste de outbox, use `JSONEq`, não igualdade de bytes.
-- **`go:embed` com glob sem arquivos** falha na compilação; `release_lock.lua` garante ao menos um. Não use `scripts/*` (pegaria arquivos não-Lua).
-- **valkey-go `DisableCache`**: client-side caching exige RESP3/tracking; deixe desligado para não confundir leituras de `trip:*`.
-- **Pacote `pgx` homônimo**: sempre alias no import (`rmpg`); explique no `doc.go`.
-- **Testcontainers no Windows/WSL**: Ryuk pode falhar; documente `TESTCONTAINERS_RYUK_DISABLED=true` como alternativa, sem deixar no código.
-- **`go.temporal.io/sdk/contrib/opentelemetry`** é um módulo separado; pinar versão compatível com o SDK e com Go 1.23.
-- **Versões que exigem Go ≥ 1.24** (testcontainers-go, otel recentes): fixe versões anteriores em vez de subir a diretiva `go`.
+- **JSON tags on Temporal structs.** Do not add them: the Ride API and the worker must serialize identically; changing only one side breaks Updates silently.
+- **`null` in JSON**: the contract forbids it (C12). Every optional field (pointer or empty string) gets `omitempty`; required slices (`items`, `removed`, `rejected`) come out as `[]`.
+- **`time.Time` in JSON**: `OccurredAt`/`ExpiresAt` must come out in UTC. Use `.UTC().Truncate(time.Millisecond)` when constructing them; the round-trip test compares exact strings.
+- **`json.RawMessage` and JSONB**: Postgres reorders keys and removes spaces from `jsonb`. When comparing in the outbox test, use `JSONEq`, not byte equality.
+- **`go:embed` with a glob that matches no files** fails to compile; `release_lock.lua` guarantees at least one. Do not use `scripts/*` (it would catch non-Lua files).
+- **valkey-go `DisableCache`**: client-side caching requires RESP3/tracking; leave it disabled so it does not confuse `trip:*` reads.
+- **Package `pgx` with the same name**: always alias it in the import (`rmpg`); explain it in `doc.go`.
+- **Testcontainers on Windows/WSL**: Ryuk may fail; document `TESTCONTAINERS_RYUK_DISABLED=true` as an alternative, without leaving it in the code.
+- **`go.temporal.io/sdk/contrib/opentelemetry`** is a separate module; pin a version compatible with the SDK and with Go 1.23.
+- **Versions that require Go ≥ 1.24** (testcontainers-go, recent otel): pin earlier versions instead of raising the `go` directive.
 
-## Notas do implementador
+## Implementer notes
 

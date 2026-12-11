@@ -1,6 +1,6 @@
 ---
 id: B06
-title: "Activities de ciclo: chegada, início, fim, tarifa, pagamento, cancelamento"
+title: "Lifecycle activities: arrival, start, completion, fare, payment, cancellation"
 track: backend
 status: todo
 assignee: ""
@@ -8,76 +8,76 @@ depends_on: [F02]
 contracts: [temporal.md, database.md, valkey.md, events.md]
 ---
 
-## Contexto
+## Context
 
-Depois que o `RideWorkflow` (B04) confirma um motorista, a corrida percorre `ASSIGNED → ARRIVED → IN_PROGRESS → COMPLETED`, ou termina em `CANCELLED` / `NO_SHOW`. Cada passo é uma activity idempotente que grava no Postgres e emite um evento na outbox (o Relay publica em `ride-events`, que o simulador e o painel consomem). Esta tarefa implementa essas activities, a fórmula da tarifa, o pagamento mock e a activity `SetMode` (o modo da corrida passa pelo workflow; CHANGES.md C11).
+After `RideWorkflow` (B04) confirms a driver, the ride goes through `ASSIGNED → ARRIVED → IN_PROGRESS → COMPLETED`, or ends in `CANCELLED` / `NO_SHOW`. Each step is an idempotent activity that writes to Postgres and emits an event to the outbox (the Relay publishes to `ride-events`, which the simulator and the dashboard consume). This task implements those activities, the fare formula, the mock payment, and the `SetMode` activity (the ride mode goes through the workflow; CHANGES.md C11).
 
-B05 (matching) e B06 trabalham **no mesmo pacote** `internal/ride/activities`, em arquivos distintos, em paralelo. A B06 usa o núcleo compartilhado `repo.go`, que pertence à B05 (regra abaixo, idêntica na B05).
+B05 (matching) and B06 work **in the same package** `internal/ride/activities`, in separate files, in parallel. B06 uses the shared core `repo.go`, which belongs to B05 (rule below, identical in B05).
 
-## Objetivo
+## Objective
 
-Entregar `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `ChargePayment`, `CancelRide`, `MarkNoShow` e `SetMode` como métodos de `*Activities`, idempotentes, com transição de status condicionada, `rides.version` + outbox na mesma transação e release do motorista condicionado pelo fence; mais a função pura `Fare`.
+Deliver `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `ChargePayment`, `CancelRide`, `MarkNoShow`, and `SetMode` as methods of `*Activities`, idempotent, with conditional status transition, `rides.version` + outbox in the same transaction, and driver release conditioned by the fence; plus the pure function `Fare`.
 
-## Escopo
+## Scope
 
-**Dentro**
-- `internal/ride/activities/lifecycle*.go`: as 8 activities, `Fare`, testes.
+**In scope**
+- `internal/ride/activities/lifecycle*.go`: the 8 activities, `Fare`, tests.
 
-**Fora**
-- `repo.go` (núcleo compartilhado), activities de matching, portão de pausa (só no `ReserveDriver`, C05): B05.
-- Workflow e ordem das chamadas (B04); registro no worker (B07).
-- Pagamento real (é mock: uma linha em `payments`).
+**Out of scope**
+- `repo.go` (shared core), matching activities, pause gate (only in `ReserveDriver`, C05): B05.
+- Workflow and call order (B04); worker registration (B07).
+- Real payment (it is a mock: one row in `payments`).
 
-## Arquivos
+## Files
 
-Somente `internal/ride/activities/lifecycle*`:
+Only `internal/ride/activities/lifecycle*`:
 
-| Arquivo | Conteúdo |
+| File | Contents |
 |---|---|
 | `lifecycle.go` | `MarkArrived`, `MarkStarted`, `MarkNoShow`, `CancelRide`, helper `transition` |
 | `lifecycle_release.go` | `ReleaseDriver` |
 | `lifecycle_complete.go` | `CompleteRide`, `ChargePayment` |
 | `lifecycle_fare.go` | `func Fare(distM, durS float64) int` |
 | `lifecycle_mode.go` | `SetMode` |
-| `lifecycle_fare_test.go` | unidade |
-| `lifecycle_testenv_integration_test.go` | containers + schema + fixtures (prefixo `lc`) |
-| `lifecycle_integration_test.go` | integração |
+| `lifecycle_fare_test.go` | unit |
+| `lifecycle_testenv_integration_test.go` | containers + schema + fixtures (prefix `lc`) |
+| `lifecycle_integration_test.go` | integration |
 
-Acréscimos mínimos em `go.mod`/`go.sum`.
+Minimal additions to `go.mod`/`go.sum`.
 
-## Especificação
+## Specification
 
-### 1. Regra de divisão B05 / B06 (idêntica nas duas tarefas)
+### 1. B05 / B06 split rule (identical in both tasks)
 
-- `repo.go` pertence à **B05** e é o **único** arquivo compartilhado. Seu conteúdo literal está em `tasks/B05-matching-activities.md`, seção 1. A regra está também em `TODO.md` ("Donos de arquivos").
-- A B05 abre, na primeira hora, um PR só com `repo.go` (`B05: núcleo compartilhado de activities`), mergeado com prioridade.
-- **A B06 começa imediatamente**: copia o bloco literal da B05 para `internal/ride/activities/repo.go` **localmente, sem commitar** (adicione a `.git/info/exclude`). Quando o PR do núcleo estiver em `main`: apague a cópia local, `git rebase origin/main`. **Nunca commite `repo.go`.**
-- A B06 usa só a API do núcleo: campos `DB`, `Valkey`, `Clock`, `Cfg`, `Log`, `M` de `Activities`; métodos `inTx`, `emit`, `releaseLock`; função `nonRetryable`; constantes de erro de `internal/contracts/ride` (`ride.ErrTypeInvalidState` = `"ErrInvalidState"`, C07); métricas `M.FencedNoop`, `M.Idempotent`, `M.InvalidState`, `M.RidesFinished`, `M.FareCents`, `M.Payments`, `M.LockErrors`. O campo `Pause` não é usado aqui: a pausa de debug só existe no `ReserveDriver` (C05).
-- Se precisar de algo novo no núcleo, peça à B05 (nota nas duas tarefas); não adicione em `repo.go`.
-- Helpers de teste com prefixo `lc…` (a B05 usa `mt…`) para não colidir no mesmo pacote.
+- `repo.go` belongs to **B05** and is the **only** shared file. Its literal content is in `tasks/B05-matching-activities.md`, section 1. The rule is also in `TODO.md` ("File owners").
+- B05 opens, in the first hour, a PR with only `repo.go` (`B05: shared activities core`), merged with priority.
+- **B06 starts immediately**: copies B05's literal block to `internal/ride/activities/repo.go` **locally, without committing** (add it to `.git/info/exclude`). When the core PR is in `main`: delete the local copy, `git rebase origin/main`. **Never commit `repo.go`.**
+- B06 uses only the core API: fields `DB`, `Valkey`, `Clock`, `Cfg`, `Log`, `M` of `Activities`; methods `inTx`, `emit`, `releaseLock`; function `nonRetryable`; error constants from `internal/contracts/ride` (`ride.ErrTypeInvalidState` = `"ErrInvalidState"`, C07); metrics `M.FencedNoop`, `M.Idempotent`, `M.InvalidState`, `M.RidesFinished`, `M.FareCents`, `M.Payments`, `M.LockErrors`. The `Pause` field is not used here: the debug pause exists only in `ReserveDriver` (C05).
+- If you need something new in the core, ask B05 (note in both tasks); do not add it to `repo.go`.
+- Test helpers with prefix `lc…` (B05 uses `mt…`) to avoid collisions in the same package.
 
-### 2. Convenções
+### 2. Conventions
 
-- Nome do método = nome no contrato (o worker registra com `RegisterActivity(acts)`).
-- Tipos de input/output de `internal/contracts/ride` (`MarkArrivedInput{RideID, At}`, `MarkStartedInput{RideID}`, `ReleaseDriverInput{RideID, Hold}`, `CompleteRideInput{RideID, DistM, DurS}`, `CompleteRideOutput{FareCents}`, `ChargePaymentInput{RideID, AmountCents}`, `CancelRideInput{RideID, Reason, DriverID *int}`, `MarkNoShowInput{RideID, DriverID}`, `SetModeInput{RideID, Mode}`; use os nomes de F02).
-- Ordem dentro de cada activity: `a.inTx(ctx, …)` → pós-commit (best effort, exceto o `SET` do Valkey em `SetMode`). Sem portão de pausa.
-- Toda transação começa com `SELECT … FROM rides WHERE id = $1 FOR UPDATE` (serializa tentativas concorrentes da mesma activity, ex.: re-execução por `execMust` da B04 com a tentativa anterior ainda viva).
-- Mudança de status: `UPDATE rides SET status = … , updated_at = now() WHERE id = $1` **sem** tocar `version`; depois `a.emit(...)`, que faz `version = version + 1 … RETURNING version` e insere na outbox. Um evento = um incremento.
-- Corrida inexistente → `nonRetryable(ride.ErrTypeInvalidState, "ride not found")`.
-- Transição impossível → `nonRetryable(ride.ErrTypeInvalidState, "<activity>: status <x>")`, `M.InvalidState{activity}.Inc()`.
-- Payloads com campos opcionais usam `omitempty` (C12): campo ausente é omitido, nunca `null`.
-- "Já aplicado" → `nil` (ou o resultado anterior), **sem** evento, `M.Idempotent{activity}.Inc()`.
+- Method name = name in the contract (the worker registers with `RegisterActivity(acts)`).
+- Input/output types from `internal/contracts/ride` (`MarkArrivedInput{RideID, At}`, `MarkStartedInput{RideID}`, `ReleaseDriverInput{RideID, Hold}`, `CompleteRideInput{RideID, DistM, DurS}`, `CompleteRideOutput{FareCents}`, `ChargePaymentInput{RideID, AmountCents}`, `CancelRideInput{RideID, Reason, DriverID *int}`, `MarkNoShowInput{RideID, DriverID}`, `SetModeInput{RideID, Mode}`; use F02's names).
+- Order within each activity: `a.inTx(ctx, …)` → post-commit (best effort, except the Valkey `SET` in `SetMode`). No pause gate.
+- Every transaction starts with `SELECT … FROM rides WHERE id = $1 FOR UPDATE` (serializes concurrent attempts of the same activity, e.g.: re-execution by B04's `execMust` with the previous attempt still alive).
+- Status change: `UPDATE rides SET status = … , updated_at = now() WHERE id = $1` **without** touching `version`; then `a.emit(...)`, which does `version = version + 1 … RETURNING version` and inserts into the outbox. One event = one increment.
+- Nonexistent ride → `nonRetryable(ride.ErrTypeInvalidState, "ride not found")`.
+- Impossible transition → `nonRetryable(ride.ErrTypeInvalidState, "<activity>: status <x>")`, `M.InvalidState{activity}.Inc()`.
+- Payloads with optional fields use `omitempty` (C12): a missing field is omitted, never `null`.
+- "Already applied" → `nil` (or the previous result), **without** an event, `M.Idempotent{activity}.Inc()`.
 
 ### 3. Helper `transition`
 
 ```go
-// trava a corrida, confere o status e aplica from → to com evento.
-// done: status que significam "já aplicado" (devolve applied=false, err=nil).
+// locks the ride, checks the status, and applies from → to with an event.
+// done: statuses that mean "already applied" (returns applied=false, err=nil).
 func (a *Activities) transition(ctx context.Context, tx pgx.Tx, rideID string,
     from []string, to string, done []string) (r rideRow, applied bool, err error)
 ```
 
-`rideRow` lido com:
+`rideRow` read with:
 
 ```sql
 SELECT status, mode, passenger_id, driver_id, dest_lat, dest_lng, fare_cents
@@ -88,39 +88,39 @@ SELECT status, mode, passenger_id, driver_id, dest_lat, dest_lng, fare_cents
 
 #### `MarkArrived(ctx, in MarkArrivedInput) error`
 
-| status atual | ação |
+| current status | action |
 |---|---|
 | `ASSIGNED` | `UPDATE rides SET status='ARRIVED'`; `emit("DriverArrived", {driver_id: rides.driver_id, at: in.At})` |
-| `ARRIVED`, `IN_PROGRESS`, `COMPLETED` | já aplicado → `nil` |
-| outro | `ErrInvalidState` |
+| `ARRIVED`, `IN_PROGRESS`, `COMPLETED` | already applied → `nil` |
+| other | `ErrInvalidState` |
 
 #### `MarkStarted(ctx, in MarkStartedInput) error`
 
-| status atual | ação |
+| current status | action |
 |---|---|
 | `ARRIVED` | `UPDATE rides SET status='IN_PROGRESS'`; `emit("TripStarted", {driver_id, passenger_id, dest: {dest_lat, dest_lng}})` |
-| `IN_PROGRESS`, `COMPLETED` | já aplicado |
-| outro | `ErrInvalidState` |
+| `IN_PROGRESS`, `COMPLETED` | already applied |
+| other | `ErrInvalidState` |
 
 #### `ReleaseDriver(ctx, in ReleaseDriverInput) error`
 
-Sem evento, sem mudança em `rides`, sem `version`.
+No event, no change to `rides`, no `version`.
 
 ```sql
 UPDATE drivers SET status = 'AVAILABLE', offer_ride = NULL, updated_at = now()
  WHERE id = $driver_id AND fence = $fence AND offer_ride = $ride_id;
--- 0 linhas → já solto ou outra posse: sucesso sem efeito (idempotente)
+-- 0 rows → already released or owned by another: success with no effect (idempotent)
 ```
 
-- `$driver_id`, `$fence`, `$ride_id` vêm de `in.Hold` (`in.RideID` deve ser igual a `in.Hold.RideID`; se diferir, `ErrInvalidState`).
-- 0 linhas → `M.FencedNoop{activity="ReleaseDriver"}.Inc()`, log `INFO` "release no-op" (`driver_id`, `fence`).
-- Pós-commit: `a.releaseLock(driverID, rideID)` (best effort; normalmente o lock já foi liberado no `ConfirmRide`).
-- Uma liberação atrasada com fence antigo afeta 0 linhas (condição do `WHERE`); não há portão de pausa aqui.
-- Não precisa de `FOR UPDATE` em `rides` (o próprio `UPDATE` condicionado é atômico).
+- `$driver_id`, `$fence`, `$ride_id` come from `in.Hold` (`in.RideID` must equal `in.Hold.RideID`; if it differs, `ErrInvalidState`).
+- 0 rows → `M.FencedNoop{activity="ReleaseDriver"}.Inc()`, log `INFO` "release no-op" (`driver_id`, `fence`).
+- Post-commit: `a.releaseLock(driverID, rideID)` (best effort; normally the lock has already been released in `ConfirmRide`).
+- A delayed release with an old fence affects 0 rows (`WHERE` condition); there is no pause gate here.
+- No `FOR UPDATE` on `rides` is needed (the conditional `UPDATE` itself is atomic).
 
 #### `CompleteRide(ctx, in CompleteRideInput) (CompleteRideOutput, error)`
 
-Tarifa (centavos), em `lifecycle_fare.go`:
+Fare (cents), in `lifecycle_fare.go`:
 
 ```go
 // fare = 500 + round(DistM/1000*250) + round(DurS/60*40)
@@ -131,19 +131,19 @@ func Fare(distM, durS float64) int {
 }
 ```
 
-`math.Round` arredonda meio para longe de zero. Exemplos: `Fare(0,0)=500`; `Fare(5000,600)=2150`; `Fare(1234,95)=872` (308,5→309; 63,33→63); `Fare(999.9,0)=750`.
+`math.Round` rounds half away from zero. Examples: `Fare(0,0)=500`; `Fare(5000,600)=2150`; `Fare(1234,95)=872` (308,5→309; 63,33→63); `Fare(999.9,0)=750`.
 
-| status atual | ação |
+| current status | action |
 |---|---|
-| `IN_PROGRESS` | `fare := Fare(in.DistM, in.DurS)`; `UPDATE rides SET status='COMPLETED', dist_m=$2, dur_s=$3, fare_cents=$4`; `emit("TripCompleted", {driver_id, dist_m, dur_s, fare_cents})`; devolve `{FareCents: fare}` |
-| `COMPLETED` | já aplicado → devolve `{FareCents: rides.fare_cents}` **gravado** (não recalcula) |
-| outro | `ErrInvalidState` |
+| `IN_PROGRESS` | `fare := Fare(in.DistM, in.DurS)`; `UPDATE rides SET status='COMPLETED', dist_m=$2, dur_s=$3, fare_cents=$4`; `emit("TripCompleted", {driver_id, dist_m, dur_s, fare_cents})`; returns `{FareCents: fare}` |
+| `COMPLETED` | already applied → returns `{FareCents: rides.fare_cents}` **stored** (does not recalculate) |
+| other | `ErrInvalidState` |
 
-Pós-commit (só quando aplicou agora): `M.RidesFinished{status="COMPLETED"}`, `M.FareCents.Observe(fare)`.
+Post-commit (only when it applied just now): `M.RidesFinished{status="COMPLETED"}`, `M.FareCents.Observe(fare)`.
 
 #### `ChargePayment(ctx, in ChargePaymentInput) error`
 
-Mock idempotente por `ride_id`. O workflow chama no corpo principal, **depois** de o Update `complete` responder (C08), com retry ilimitado por até 10 min.
+Idempotent mock by `ride_id`. The workflow calls it in the main body, **after** the `complete` Update responds (C08), with unlimited retry for up to 10 min.
 
 ```sql
 INSERT INTO payments (ride_id, amount_cents, status)
@@ -152,88 +152,88 @@ ON CONFLICT (ride_id) DO NOTHING
 RETURNING ride_id;
 ```
 
-- inseriu → `emit("PaymentCaptured", {amount_cents})`; `M.Payments.Inc()`.
-- não inseriu → já aplicado, `nil`, sem evento.
-- Mesma transação; antes, `SELECT status FROM rides WHERE id=$1 FOR UPDATE` e exigir `COMPLETED` (senão `ErrInvalidState`).
+- inserted → `emit("PaymentCaptured", {amount_cents})`; `M.Payments.Inc()`.
+- did not insert → already applied, `nil`, no event.
+- Same transaction; beforehand, `SELECT status FROM rides WHERE id=$1 FOR UPDATE` and require `COMPLETED` (otherwise `ErrInvalidState`).
 
 #### `CancelRide(ctx, in CancelRideInput) error`
 
-| status atual | ação |
+| current status | action |
 |---|---|
-| `REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED` | `UPDATE rides SET status='CANCELLED'`; limpeza: `UPDATE offers SET status='EXPIRED' WHERE ride_id=$1 AND status='PENDING'` (sem evento; normalmente 0 linhas porque o workflow já chamou `ExpireOffer`); `emit("RideCancelled", {driver_id: in.DriverID (omitido se nil, C12), reason: in.Reason})` |
-| `CANCELLED` | já aplicado |
-| outro | `ErrInvalidState` |
+| `REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED` | `UPDATE rides SET status='CANCELLED'`; cleanup: `UPDATE offers SET status='EXPIRED' WHERE ride_id=$1 AND status='PENDING'` (no event; usually 0 rows because the workflow has already called `ExpireOffer`); `emit("RideCancelled", {driver_id: in.DriverID (omitido se nil, C12), reason: in.Reason})` |
+| `CANCELLED` | already applied |
+| other | `ErrInvalidState` |
 
-- `CancelRide` **não** solta o motorista: o workflow chama `ReleaseDriver` antes (compensação). `driver_id` do evento vem do input, não do banco.
-- `reason` vazio → grave `"unspecified"`.
-- Pós-commit: `M.RidesFinished{status="CANCELLED"}`.
+- `CancelRide` **does not** release the driver: the workflow calls `ReleaseDriver` first (compensation). The event's `driver_id` comes from the input, not the database.
+- empty `reason` → write `"unspecified"`.
+- Post-commit: `M.RidesFinished{status="CANCELLED"}`.
 
 #### `MarkNoShow(ctx, in MarkNoShowInput) error`
 
-| status atual | ação |
+| current status | action |
 |---|---|
 | `ARRIVED` | `UPDATE rides SET status='NO_SHOW'`; `emit("PassengerNoShow", {driver_id: in.DriverID})` |
-| `NO_SHOW` | já aplicado |
-| outro | `ErrInvalidState` |
+| `NO_SHOW` | already applied |
+| other | `ErrInvalidState` |
 
-O workflow chama `ReleaseDriver` antes. Pós-commit: `M.RidesFinished{status="NO_SHOW"}`.
+The workflow calls `ReleaseDriver` first. Post-commit: `M.RidesFinished{status="NO_SHOW"}`.
 
 #### `SetMode(ctx, in SetModeInput) error`
 
-Contrato: `temporal.md` (activity `SetMode`, Update `set-mode`), `events.md` (`RideModeChanged {mode}`), `valkey.md` (`ride:{ride_id}:mode`), CHANGES.md C11. A Ride API não escreve mais em `rides`.
+Contract: `temporal.md` (activity `SetMode`, Update `set-mode`), `events.md` (`RideModeChanged {mode}`), `valkey.md` (`ride:{ride_id}:mode`), CHANGES.md C11. The Ride API no longer writes to `rides`.
 
-| status atual | `rides.mode` | ação |
+| current status | `rides.mode` | action |
 |---|---|---|
-| não terminal | diferente de `in.Mode` | `UPDATE rides SET mode = $2, updated_at = now()`; `emit("RideModeChanged", {mode: in.Mode})` |
-| não terminal | igual a `in.Mode` | já aplicado (sem evento) |
+| non-terminal | different from `in.Mode` | `UPDATE rides SET mode = $2, updated_at = now()`; `emit("RideModeChanged", {mode: in.Mode})` |
+| non-terminal | equal to `in.Mode` | already applied (no event) |
 | terminal (`COMPLETED`, `CANCELLED`, `NO_SHOW`, `NO_DRIVER`) | — | `ErrInvalidState` |
 
-- `in.Mode` fora de {`auto`, `manual`} → `ErrInvalidState` (o validator da B04 já recusa; defesa extra).
-- Depois do commit (também no caminho "já aplicado"): `SET ride:{ride_id}:mode <mode> EX 86400`. Erro do Valkey → erro **retentável** (o Processor lê o modo só dessa chave; a re-execução encontra o banco já aplicado e só repete o `SET`).
-- Sem métrica de fim de corrida; `M.Idempotent{activity="SetMode"}` no caminho "já aplicado".
+- `in.Mode` outside {`auto`, `manual`} → `ErrInvalidState` (the B04 validator already rejects it; extra defense).
+- After commit (also on the "already applied" path): `SET ride:{ride_id}:mode <mode> EX 86400`. Valkey error → **retryable** error (the Processor reads the mode only from this key; re-execution finds the database already applied and only repeats the `SET`).
+- No ride-end metric; `M.Idempotent{activity="SetMode"}` on the "already applied" path.
 
-### 5. Tabela de idempotência
+### 5. Idempotency table
 
-| Activity | "Já aplicado" quando | Devolve | Evento no retry |
+| Activity | "Already applied" when | Returns | Event on retry |
 |---|---|---|---|
-| MarkArrived | status ∈ {ARRIVED, IN_PROGRESS, COMPLETED} | `nil` | não |
-| MarkStarted | status ∈ {IN_PROGRESS, COMPLETED} | `nil` | não |
-| ReleaseDriver | `UPDATE` condicionado afeta 0 linhas | `nil` | nunca há evento |
-| CompleteRide | status = COMPLETED | `fare_cents` gravado | não |
-| ChargePayment | linha em `payments` já existe | `nil` | não |
-| CancelRide | status = CANCELLED | `nil` | não |
-| MarkNoShow | status = NO_SHOW | `nil` | não |
-| SetMode | `rides.mode = in.Mode` | `nil` (repete o `SET` no Valkey) | não |
+| MarkArrived | status ∈ {ARRIVED, IN_PROGRESS, COMPLETED} | `nil` | no |
+| MarkStarted | status ∈ {IN_PROGRESS, COMPLETED} | `nil` | no |
+| ReleaseDriver | conditional `UPDATE` affects 0 rows | `nil` | never an event |
+| CompleteRide | status = COMPLETED | `fare_cents` recorded | no |
+| ChargePayment | row in `payments` already exists | `nil` | no |
+| CancelRide | status = CANCELLED | `nil` | no |
+| MarkNoShow | status = NO_SHOW | `nil` | no |
+| SetMode | `rides.mode = in.Mode` | `nil` (repeats the `SET` in Valkey) | no |
 
-## Métricas e logs
+## Metrics and logs
 
-Métricas declaradas em `repo.go` (B05); a B06 só incrementa:
+Metrics declared in `repo.go` (B05); B06 only increments:
 
-| Métrica | Quando |
+| Metric | When |
 |---|---|
-| `rm_worker_fenced_noop_total{activity="ReleaseDriver"}` | release com 0 linhas |
-| `rm_worker_activity_idempotent_total{activity}` | caminho "já aplicado" |
+| `rm_worker_fenced_noop_total{activity="ReleaseDriver"}` | release with 0 rows |
+| `rm_worker_activity_idempotent_total{activity}` | "already applied" path |
 | `rm_worker_invalid_state_total{activity}` | `ErrInvalidState` |
-| `rm_rides_finished_total{status}` | `COMPLETED`, `CANCELLED`, `NO_SHOW` (só quando aplicou agora) |
-| `rm_ride_fare_cents` | tarifa calculada |
-| `rm_payments_captured_total` | pagamento inserido |
+| `rm_rides_finished_total{status}` | `COMPLETED`, `CANCELLED`, `NO_SHOW` (only when applied now) |
+| `rm_ride_fare_cents` | calculated fare |
+| `rm_payments_captured_total` | payment inserted |
 
-Logs (`a.Log`, JSON): `INFO` em cada transição aplicada (`ride_id`, `driver_id`, `from`, `to`, `version`); `INFO` "activity already applied"; `WARN` "invalid ride state" (`activity`, `status`); `INFO` "release no-op".
+Logs (`a.Log`, JSON): `INFO` on each applied transition (`ride_id`, `driver_id`, `from`, `to`, `version`); `INFO` "activity already applied"; `WARN` "invalid ride state" (`activity`, `status`); `INFO` "release no-op".
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] As 8 activities com nomes exatos do contrato (inclusive `SetMode`), métodos de `*Activities`, sem commitar `repo.go`; branch rebaseada sobre o PR pequeno do `repo.go` da B05.
-- [ ] Transições condicionadas pelo status atual, com `SELECT … FOR UPDATE`.
-- [ ] Cada evento incrementa `rides.version` exatamente uma vez, na mesma transação da mudança.
-- [ ] Retries não duplicam eventos nem linhas (`payments`), `CompleteRide` devolve a mesma tarifa no retry.
-- [ ] `ReleaseDriver` usa exatamente o SQL condicionado de `database.md`; fence antigo → 0 linhas, sucesso.
-- [ ] `Fare` com a fórmula do contrato e testes de arredondamento.
-- [ ] Transições impossíveis → `ApplicationError` não retentável com tipo `ErrInvalidState` (C07).
-- [ ] `SetMode` grava `rides.mode`, `RideModeChanged` e `ride:{id}:mode` (EX 86400), idempotente (C11).
-- [ ] Nenhuma activity desta tarefa passa por portão de pausa (C05).
-- [ ] Testes de integração passando com `make test-int`.
+- [ ] The 8 activities with exact contract names (including `SetMode`), methods of `*Activities`, without committing `repo.go`; branch rebased onto the small `repo.go` PR from B05.
+- [ ] Transitions conditioned on the current status, with `SELECT … FOR UPDATE`.
+- [ ] Each event increments `rides.version` exactly once, in the same transaction as the change.
+- [ ] Retries do not duplicate events or rows (`payments`); `CompleteRide` returns the same fare on retry.
+- [ ] `ReleaseDriver` uses exactly the conditional SQL from `database.md`; old fence → 0 rows, success.
+- [ ] `Fare` with the contract formula and rounding tests.
+- [ ] Impossible transitions → non-retryable `ApplicationError` with type `ErrInvalidState` (C07).
+- [ ] `SetMode` writes `rides.mode`, `RideModeChanged` and `ride:{id}:mode` (EX 86400), idempotent (C11).
+- [ ] No activity in this task goes through a pause gate (C05).
+- [ ] Integration tests passing with `make test-int`.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/ride/activities/... -race -count=1 -run Fare
@@ -241,34 +241,34 @@ go test -tags integration ./internal/ride/activities/... -race -count=1 -run 'Li
 make test-int
 ```
 
-Ambiente (`lifecycle_testenv_integration_test.go`, prefixo `lc`): `postgres:16` e `valkey/valkey:8.0` via testcontainers; schema de `../../../db/migrations/001_init.up.sql` se existir, senão da constante `lcSchema` (cópia literal de `database.md`). Fixtures por SQL **direto** (não dependem de `ReserveDriver` da B05): passageiro 1, motorista 42 `ON_TRIP` com `fence=7`, `offer_ride=$ride`; corrida em `ASSIGNED` com `driver_id=42`, `fence=7`, `version=5`. `Pause: nil`; `Metrics` com registry novo por teste.
+Environment (`lifecycle_testenv_integration_test.go`, prefix `lc`): `postgres:16` and `valkey/valkey:8.0` via testcontainers; schema from `../../../db/migrations/001_init.up.sql` if it exists, otherwise from the `lcSchema` constant (literal copy of `database.md`). Fixtures via **direct** SQL (they do not depend on `ReserveDriver` from B05): passenger 1, driver 42 `ON_TRIP` with `fence=7`, `offer_ride=$ride`; ride in `ASSIGNED` with `driver_id=42`, `fence=7`, `version=5`. `Pause: nil`; `Metrics` with a new registry per test.
 
-Testes obrigatórios:
+Required tests:
 
-1. **Ciclo completo**: `MarkArrived` → `MarkStarted` → `ReleaseDriver` → `CompleteRide{5000, 600}` (= 2150) → `ChargePayment{2150}`; outbox com `DriverArrived`(v6), `TripStarted`(v7), `TripCompleted`(v8), `PaymentCaptured`(v9); `rides.version = 9`; motorista `AVAILABLE`, `offer_ride` nulo; payloads conferidos (inclusive `dest` de `TripStarted` e `fare_cents`).
-2. **Retries idempotentes**: cada activity chamada duas vezes → mesmo resultado, nenhum evento a mais, `version` igual; `CompleteRide` no retry devolve a tarifa gravada mesmo com input diferente; `ChargePayment` 2× → uma linha em `payments`, um evento.
-3. **Concorrência**: duas `CompleteRide` simultâneas → um único `TripCompleted`.
-4. **Release com fence antigo**: motorista com `fence=8`, `offer_ride=<outra corrida>`; `ReleaseDriver` com `Hold{Fence: 7}` → `nil`, motorista intacto, `rm_worker_fenced_noop_total{activity="ReleaseDriver"}` = 1. Release correto duas vezes → segunda é no-op.
-5. **Lock**: depois de `ReleaseDriver`, `lock:driver:42` com valor `ride_id` foi apagado; com valor de outra corrida, preservado.
-6. **Cancelamentos**: `CancelRide` em `MATCHING` com `DriverID=nil` → payload **sem** a chave `driver_id` (C12), oferta `PENDING` vira `EXPIRED`; em `REQUESTED` (antes da primeira oferta, C10) → `CANCELLED`; em `ASSIGNED` com `DriverID=&42` → `driver_id: 42`; em `IN_PROGRESS` → `ErrInvalidState` não retentável (`errors.As` em `*temporal.ApplicationError`, `Type()=="ErrInvalidState"`, `NonRetryable()`).
-7. **No-show**: `ARRIVED` → `NO_SHOW` com `PassengerNoShow{driver_id: 42}`; retry sem evento; em `ASSIGNED` → `ErrInvalidState`.
-8. **Transições inválidas**: `MarkStarted` em `ASSIGNED`, `CompleteRide` em `ARRIVED`, `ChargePayment` em `IN_PROGRESS` → `ErrInvalidState`.
-9. **Fare** (unidade, tabela): `(0,0)=500`, `(5000,600)=2150`, `(1234,95)=872`, `(999.9,0)=750`, negativos/NaN tratados como 0.
-10. **SetMode**: em `ASSIGNED` com `manual` → `rides.mode='manual'`, um `RideModeChanged{mode:"manual"}` com a próxima `version`, `GET ride:{id}:mode` = `manual` com TTL ≈ 86400; retry → sem evento novo, `SET` repetido; depois `auto` → segundo evento; em `COMPLETED` → `ErrInvalidState`; com o Valkey parado → erro retentável e o banco já gravado (a re-execução não duplica o evento).
+1. **Full cycle**: `MarkArrived` → `MarkStarted` → `ReleaseDriver` → `CompleteRide{5000, 600}` (= 2150) → `ChargePayment{2150}`; outbox with `DriverArrived`(v6), `TripStarted`(v7), `TripCompleted`(v8), `PaymentCaptured`(v9); `rides.version = 9`; driver `AVAILABLE`, `offer_ride` null; payloads checked (including `dest` of `TripStarted` and `fare_cents`).
+2. **Idempotent retries**: each activity called twice → same result, no extra event, same `version`; `CompleteRide` on retry returns the recorded fare even with a different input; `ChargePayment` 2× → one row in `payments`, one event.
+3. **Concurrency**: two simultaneous `CompleteRide` → a single `TripCompleted`.
+4. **Release with old fence**: driver with `fence=8`, `offer_ride=<outra corrida>`; `ReleaseDriver` with `Hold{Fence: 7}` → `nil`, driver intact, `rm_worker_fenced_noop_total{activity="ReleaseDriver"}` = 1. Correct release twice → the second is a no-op.
+5. **Lock**: after `ReleaseDriver`, `lock:driver:42` with value `ride_id` was deleted; with a value from another ride, preserved.
+6. **Cancellations**: `CancelRide` in `MATCHING` with `DriverID=nil` → payload **without** the `driver_id` key (C12), offer `PENDING` becomes `EXPIRED`; in `REQUESTED` (before the first offer, C10) → `CANCELLED`; in `ASSIGNED` with `DriverID=&42` → `driver_id: 42`; in `IN_PROGRESS` → non-retryable `ErrInvalidState` (`errors.As` on `*temporal.ApplicationError`, `Type()=="ErrInvalidState"`, `NonRetryable()`).
+7. **No-show**: `ARRIVED` → `NO_SHOW` with `PassengerNoShow{driver_id: 42}`; retry with no event; in `ASSIGNED` → `ErrInvalidState`.
+8. **Invalid transitions**: `MarkStarted` in `ASSIGNED`, `CompleteRide` in `ARRIVED`, `ChargePayment` in `IN_PROGRESS` → `ErrInvalidState`.
+9. **Fare** (unit, table): `(0,0)=500`, `(5000,600)=2150`, `(1234,95)=872`, `(999.9,0)=750`, negatives/NaN treated as 0.
+10. **SetMode**: in `ASSIGNED` with `manual` → `rides.mode='manual'`, one `RideModeChanged{mode:"manual"}` with the next `version`, `GET ride:{id}:mode` = `manual` with TTL ≈ 86400; retry → no new event, repeated `SET`; then `auto` → second event; in `COMPLETED` → `ErrInvalidState`; with Valkey down → retryable error and the database already written (re-execution does not duplicate the event).
 
-## Armadilhas
+## Pitfalls
 
-- Não commitar `repo.go` (nem uma cópia "temporária"); apagar a cópia local antes do rebase, senão o git recusa sobrescrever arquivo não rastreado.
-- Não incrementar `version` no `UPDATE … SET status`; só `emit` incrementa. Dois incrementos quebram a deduplicação por versão no painel e no simulador.
-- `CompleteRide` no retry deve devolver o `fare_cents` **gravado**: o workflow usa o valor para `ChargePayment`.
-- `ReleaseDriver` não muda `rides` e não emite evento; o evento que "solta" o carro no simulador é `TripCompleted`/`RideCancelled`/`PassengerNoShow`.
-- `ReleaseDriver` sem `AND offer_ride = $ride_id` soltaria motorista de outra corrida.
-- `RideCancelled.driver_id` é opcional: omita a chave (`omitempty`, C12), nunca `null` nem `0`.
-- `ChargePayment` não deve depender do Valkey nem falhar por ele.
-- Não chamar `activity.GetInfo` (as activities são chamadas diretamente nos testes).
-- Não usar portão de pausa nem `writeCtx` (não existe mais no núcleo): a pausa de debug é só do `ReserveDriver` (C05).
-- `SetMode` sem o `SET` no Valkey não muda o comportamento do Processor (ele só lê `ride:{id}:mode`).
-- Funções/constantes de teste com prefixo `lc`, para não colidir com os helpers da B05 no mesmo pacote.
+- Do not commit `repo.go` (not even a "temporary" copy); delete the local copy before rebasing, otherwise git refuses to overwrite an untracked file.
+- Do not increment `version` in `UPDATE … SET status`; only `emit` increments. Two increments break version-based deduplication in the dashboard and simulator.
+- `CompleteRide` on retry must return the **recorded** `fare_cents`: the workflow uses the value for `ChargePayment`.
+- `ReleaseDriver` does not change `rides` and does not emit an event; the event that "releases" the car in the simulator is `TripCompleted`/`RideCancelled`/`PassengerNoShow`.
+- `ReleaseDriver` without `AND offer_ride = $ride_id` would release the driver from another ride.
+- `RideCancelled.driver_id` is optional: omit the key (`omitempty`, C12), never `null` or `0`.
+- `ChargePayment` must not depend on Valkey or fail because of it.
+- Do not call `activity.GetInfo` (the activities are called directly in the tests).
+- Do not use a pause gate or `writeCtx` (it no longer exists in the core): the debug pause is only in `ReserveDriver` (C05).
+- `SetMode` without the `SET` in Valkey does not change the Processor behavior (it only reads `ride:{id}:mode`).
+- Test functions/constants with the `lc` prefix, to avoid colliding with B05 helpers in the same package.
 
-## Notas do implementador
+## Implementer notes
 

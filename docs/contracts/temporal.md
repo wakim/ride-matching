@@ -1,17 +1,17 @@
-# Contrato: Temporal
+# Contract: Temporal
 
-Tipos e constantes Go em `internal/contracts/ride`. Workflow em `internal/ride/workflow`, activities em `internal/ride/activities`, registro em `cmd/worker`.
+Go types and constants in `internal/contracts/ride`. Workflow in `internal/ride/workflow`, activities in `internal/ride/activities`, registration in `cmd/worker`.
 
-## Identificação
+## Identification
 
-| Item | Valor |
+| Item | Value |
 |---|---|
 | Namespace | `default` |
 | Task queue | `ride` |
 | Workflow type | `RideWorkflow` |
 | WorkflowID | `ride-{ride_id}` |
 | ID reuse policy | `WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE` |
-| ID conflict policy | `WORKFLOW_ID_CONFLICT_POLICY_FAIL` (o chamador trata `WorkflowExecutionAlreadyStarted` como sucesso) |
+| ID conflict policy | `WORKFLOW_ID_CONFLICT_POLICY_FAIL` (the caller treats `WorkflowExecutionAlreadyStarted` as success) |
 
 ## Input
 
@@ -26,48 +26,48 @@ type RideInput struct {
 type Timing struct {
     OfferTimeout   time.Duration // OFFER_TIMEOUT_S / TIME_WARP
     MaxRounds      int           // MAX_ROUNDS
-    SearchRadiiM   []float64     // SEARCH_RADII_M; rodada i usa min(i, len-1)
+    SearchRadiiM   []float64     // SEARCH_RADII_M; round i uses min(i, len-1)
     ArrivalWait    time.Duration // ARRIVAL_WAIT_S / TIME_WARP
-    ArrivalTolM    float64       // 100: tolerância dos validators de arrived/complete
-    RoundBackoff   time.Duration // 3s / TIME_WARP: espera entre rodadas sem candidatos
+    ArrivalTolM    float64       // 100: tolerance of the arrived/complete validators
+    RoundBackoff   time.Duration // 3s / TIME_WARP: wait between rounds without candidates
 }
 ```
 
-A Ride API monta o `Timing` a partir das suas variáveis de ambiente (ver `config.md`).
+The Ride API builds `Timing` from its environment variables (see `config.md`).
 
-## Estados
+## States
 
-`Status` (igual a `rides.status`): `REQUESTED → MATCHING → ASSIGNED → ARRIVED → IN_PROGRESS → COMPLETED`, terminais `CANCELLED`, `NO_SHOW`, `NO_DRIVER`.
+`Status` (same as `rides.status`): `REQUESTED → MATCHING → ASSIGNED → ARRIVED → IN_PROGRESS → COMPLETED`, terminal `CANCELLED`, `NO_SHOW`, `NO_DRIVER`.
 
-Subestado durante a busca (`REQUESTED`/`MATCHING`): `SEARCHING`, `OFFERING` (oferta pendente), `CONFIRMING` (aceite ou recusa em processamento), `EXPIRING` (o loop está expirando a oferta). `rides.status` fica `REQUESTED` até a primeira oferta.
+Substate during search (`REQUESTED`/`MATCHING`): `SEARCHING`, `OFFERING` (pending offer), `CONFIRMING` (acceptance or rejection being processed), `EXPIRING` (the loop is expiring the offer). `rides.status` remains `REQUESTED` until the first offer.
 
 ## Updates
 
-Todos com validator **sem I/O** (só lê o estado do workflow). Recusa do validator = erro com código em `err.Error()` exatamente igual à coluna "Código de recusa".
+All with a validator **without I/O** (only reads workflow state). Validator rejection = error with code in `err.Error()` exactly equal to the "Rejection code" column.
 
-| Update | Input | Resultado | Validator aceita se | Código de recusa | UpdateID |
+| Update | Input | Result | Validator accepts if | Rejection code | UpdateID |
 |---|---|---|---|---|---|
-| `answer-offer` | `{OfferID string, DriverID int, Accepted bool}` | `{Status: "ASSIGNED" \| "REJECTED" \| "LOST"}` | `Sub == OFFERING`, sem cancelamento pedido, e `OfferID` e `DriverID` iguais à oferta atual | `offer_not_current` | `OfferID` |
-| `arrived` | `{At LatLng}` | `{Status: "ARRIVED"}` | `Status == ASSIGNED` e `haversine(At, Pickup) <= ArrivalTolM` | `invalid_state` / `too_far` | `{ride_id}:arrived` |
+| `answer-offer` | `{OfferID string, DriverID int, Accepted bool}` | `{Status: "ASSIGNED" \| "REJECTED" \| "LOST"}` | `Sub == OFFERING`, no cancellation requested, and `OfferID` and `DriverID` equal to the current offer | `offer_not_current` | `OfferID` |
+| `arrived` | `{At LatLng}` | `{Status: "ARRIVED"}` | `Status == ASSIGNED` and `haversine(At, Pickup) <= ArrivalTolM` | `invalid_state` / `too_far` | `{ride_id}:arrived` |
 | `start` | `{}` | `{Status: "IN_PROGRESS"}` | `Status == ARRIVED` | `invalid_state` | `{ride_id}:start` |
-| `complete` | `{At LatLng, DistM float64, DurS float64}` | `{Status: "COMPLETED", FareCents int}` | `Status == IN_PROGRESS` e `haversine(At, Dest) <= ArrivalTolM` | `invalid_state` / `too_far` | `{ride_id}:complete` |
-| `cancel` | `{Reason string}` | `{Status: "CANCELLED"}` | `Status` em `REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED` | `invalid_state` | `{ride_id}:cancel` |
-| `set-mode` | `{Mode string}` (`auto` \| `manual`) | `{Mode}` | `Status` não terminal; `Mode` válido | `invalid_state` / `invalid_mode` | `{ride_id}:mode:{n}` (n = contador do chamador; o modo pode mudar várias vezes) |
+| `complete` | `{At LatLng, DistM float64, DurS float64}` | `{Status: "COMPLETED", FareCents int}` | `Status == IN_PROGRESS` and `haversine(At, Dest) <= ArrivalTolM` | `invalid_state` / `too_far` | `{ride_id}:complete` |
+| `cancel` | `{Reason string}` | `{Status: "CANCELLED"}` | `Status` in `REQUESTED`, `MATCHING`, `ASSIGNED`, `ARRIVED` | `invalid_state` | `{ride_id}:cancel` |
+| `set-mode` | `{Mode string}` (`auto` \| `manual`) | `{Mode}` | `Status` non-terminal; `Mode` valid | `invalid_state` / `invalid_mode` | `{ride_id}:mode:{n}` (n = caller counter; the mode can change several times) |
 
-Regras dos handlers:
+Handler rules:
 
-1. A primeira linha de cada handler muda o estado de forma síncrona (`Sub = CONFIRMING`, `Status = CANCELLING` interno etc.) **antes** de qualquer `ExecuteActivity` ou `Await`.
-2. O handler espera o efeito terminar (`workflow.Await`) e só então retorna, para que a resposta HTTP reflita o resultado.
-3. `answer-offer` com `Accepted=true`: `ConfirmRide`; `ErrFenceLost` → `ExpireOffer` (marca a oferta `EXPIRED`; a soltura afeta 0 linhas, como esperado) e resultado `LOST`; o loop segue para o próximo candidato.
-4. `answer-offer` com `Accepted=false`: `RejectOffer` → `REJECTED`.
-5. `complete` responde depois de `ReleaseDriver` e `CompleteRide` (status `COMPLETED` e tarifa gravados). `ChargePayment` roda depois, no corpo principal.
-6. `set-mode`: activity `SetMode` e responde.
+1. The first line of each handler changes state synchronously (`Sub = CONFIRMING`, `Status = CANCELLING` internal etc.) **before** any `ExecuteActivity` or `Await`.
+2. The handler waits for the effect to finish (`workflow.Await`) and only then returns, so that the HTTP response reflects the result.
+3. `answer-offer` with `Accepted=true`: `ConfirmRide`; `ErrFenceLost` → `ExpireOffer` (marks the offer `EXPIRED`; the release affects 0 rows, as expected) and result `LOST`; the loop proceeds to the next candidate.
+4. `answer-offer` with `Accepted=false`: `RejectOffer` → `REJECTED`.
+5. `complete` responds after `ReleaseDriver` and `CompleteRide` (status `COMPLETED` and fare recorded). `ChargePayment` runs afterwards, in the main body.
+6. `set-mode`: `SetMode` activity and responds.
 
 ## Query
 
-`state` → `RideState{Status, Sub, Round, CurrentOffer *Hold, DriverID int, Mode string}` (para debug).
+`state` → `RideState{Status, Sub, Round, CurrentOffer *Hold, DriverID int, Mode string}` (for debugging).
 
-## Fluxo do workflow (pseudocódigo)
+## Workflow flow (pseudocode)
 
 ```text
 CreateRide
@@ -86,14 +86,14 @@ for round in 1..MaxRounds:
         Sub = OFFERING; current = hold
         timerFired = false; start timer(OfferTimeout) -> timerFired = true
         Await(timerFired || Sub != OFFERING || cancelRequested)
-        if Sub == OFFERING:              # ninguém respondeu, ou cancelamento chegou
-            Sub = EXPIRING               # síncrono: a partir daqui o validator recusa aceites
+        if Sub == OFFERING:              # nobody responded, or a cancellation arrived
+            Sub = EXPIRING               # synchronous: from here on the validator rejects acceptances
             ExpireOffer(hold)
             if cancelRequested: goto cancel
             continue
-        Await(Sub != CONFIRMING)         # handler terminou ConfirmRide/RejectOffer
+        Await(Sub != CONFIRMING)         # handler finished ConfirmRide/RejectOffer
         if Status == ASSIGNED: goto assigned
-        # REJECTED ou LOST: próximo candidato
+        # REJECTED or LOST: next candidate
     if cancelRequested: goto cancel
 MarkNoDriver; return
 
@@ -102,36 +102,36 @@ assigned:
     ARRIVED: ok = AwaitWithTimeout(ArrivalWait, Status != ARRIVED)
              if !ok: ReleaseDriver; MarkNoShow; return
     Await(Status in {COMPLETING, CANCELLING})
-    COMPLETING: (handler) ReleaseDriver; fare = CompleteRide(dist, dur) → responde; (corpo) ChargePayment(fare); return
+    COMPLETING: (handler) ReleaseDriver; fare = CompleteRide(dist, dur) → responds; (body) ChargePayment(fare); return
 cancel / CANCELLING: if driver held: ReleaseDriver; CancelRide; return
 ```
 
-Restrições: workflow determinístico (`workflow.Now`, `workflow.NewTimer`, sem goroutines nativas, sem I/O). Histórico máximo esperado < 200 eventos; sem `ContinueAsNew`.
+Constraints: deterministic workflow (`workflow.Now`, `workflow.NewTimer`, no native goroutines, no I/O). Expected maximum history < 200 events; no `ContinueAsNew`.
 
 ## Activities
 
-Opções padrão: `StartToCloseTimeout 5s`, `ScheduleToCloseTimeout 20s`, retry inicial 200 ms, backoff 2, máximo 5 tentativas. Exceções: `ReserveDriver` com `StartToCloseTimeout 60s` e `ScheduleToCloseTimeout 90s` (cobre a pausa de debug); `ChargePayment` com `ScheduleToCloseTimeout 10m` e tentativas ilimitadas. Erros não retentáveis: `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState` (via `temporal.NewNonRetryableApplicationError` com o tipo igual ao nome).
+Default options: `StartToCloseTimeout 5s`, `ScheduleToCloseTimeout 20s`, initial retry 200 ms, backoff 2, maximum 5 attempts. Exceptions: `ReserveDriver` with `StartToCloseTimeout 60s` and `ScheduleToCloseTimeout 90s` (covers the debug pause); `ChargePayment` with `ScheduleToCloseTimeout 10m` and unlimited attempts. Non-retryable errors: `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState` (via `temporal.NewNonRetryableApplicationError` with the type equal to the name).
 
-| Activity | Input | Output | Efeito (ver `database.md` e `valkey.md`) | Evento |
+| Activity | Input | Output | Effect (see `database.md` and `valkey.md`) | Event |
 |---|---|---|---|---|
-| `CreateRide` | `RideInput` | — | upsert em `rides` (`REQUESTED`, `version=1`) | `RideCreated` |
-| `FindCandidates` | `{RideID, Pickup, RadiusM, Exclude []int, Limit=10}` | `[]Candidate{DriverID, DistanceM}` | `GEOSEARCH drivers:all … ASC COUNT 50`, filtra `last_seen` ≥ agora − `DRIVER_STALE_S` e `drivers.status='AVAILABLE'` | — |
-| `ReserveDriver` | `{RideID, DriverID, Round, Seq, ExpiresAt, DistanceM}` | `Hold{OfferID, RideID, DriverID, Fence, Round, Seq}` | lock no Valkey; ponto de pausa de debug; `UPDATE … fence+1 RETURNING`; oferta; `rides.status=MATCHING` | `DriverOffered` |
-| `ExpireOffer` | `Hold` | — | solta motorista com fence; `offers.status=EXPIRED`; `release_lock` | `OfferExpired` |
-| `RejectOffer` | `Hold` | — | idem com `REJECTED` | `OfferRejected` |
-| `ConfirmRide` | `Hold` | — | `drivers ON_TRIP` com fence; `offers ACCEPTED`; `rides ASSIGNED, driver_id, fence`; `release_lock` | `DriverAssigned` |
+| `CreateRide` | `RideInput` | — | upsert into `rides` (`REQUESTED`, `version=1`) | `RideCreated` |
+| `FindCandidates` | `{RideID, Pickup, RadiusM, Exclude []int, Limit=10}` | `[]Candidate{DriverID, DistanceM}` | `GEOSEARCH drivers:all … ASC COUNT 50`, filters `last_seen` ≥ now − `DRIVER_STALE_S` and `drivers.status='AVAILABLE'` | — |
+| `ReserveDriver` | `{RideID, DriverID, Round, Seq, ExpiresAt, DistanceM}` | `Hold{OfferID, RideID, DriverID, Fence, Round, Seq}` | lock in Valkey; debug pause point; `UPDATE … fence+1 RETURNING`; offer; `rides.status=MATCHING` | `DriverOffered` |
+| `ExpireOffer` | `Hold` | — | releases the driver with fence; `offers.status=EXPIRED`; `release_lock` | `OfferExpired` |
+| `RejectOffer` | `Hold` | — | same with `REJECTED` | `OfferRejected` |
+| `ConfirmRide` | `Hold` | — | `drivers ON_TRIP` with fence; `offers ACCEPTED`; `rides ASSIGNED, driver_id, fence`; `release_lock` | `DriverAssigned` |
 | `MarkArrived` | `{RideID, At}` | — | `rides ARRIVED` | `DriverArrived` |
 | `MarkStarted` | `{RideID}` | — | `rides IN_PROGRESS` | `TripStarted` |
-| `ReleaseDriver` | `{RideID, Hold}` | — | solta motorista com fence (idempotente) | — |
+| `ReleaseDriver` | `{RideID, Hold}` | — | releases the driver with fence (idempotent) | — |
 | `CompleteRide` | `{RideID, DistM, DurS}` | `{FareCents}` | `fare = 500 + round(DistM/1000*250) + round(DurS/60*40)`; `rides COMPLETED, dist_m, dur_s, fare_cents` | `TripCompleted` |
 | `ChargePayment` | `{RideID, AmountCents}` | — | `INSERT payments … ON CONFLICT DO NOTHING` (mock) | `PaymentCaptured` |
 | `CancelRide` | `{RideID, Reason, DriverID?}` | — | `rides CANCELLED` | `RideCancelled` |
 | `MarkNoShow` | `{RideID, DriverID}` | — | `rides NO_SHOW` | `PassengerNoShow` |
 | `MarkNoDriver` | `{RideID, Rounds}` | — | `rides NO_DRIVER` | `NoDriverFound` |
-| `SetMode` | `{RideID, Mode}` | — | `rides.mode`; `SET ride:{id}:mode` no Valkey (24 h) | `RideModeChanged` |
+| `SetMode` | `{RideID, Mode}` | — | `rides.mode`; `SET ride:{id}:mode` in Valkey (24 h) | `RideModeChanged` |
 
-## Pausa de debug
+## Debug pause
 
-Com `DEV_MODE=true`, `POST /debug/pause {"seconds": 35}` no admin de qualquer pod do worker grava `debug:pause_until_ms` no Valkey (máximo 60 s). Todo `ReserveDriver`, em qualquer pod, que esteja **entre adquirir o lock e o `UPDATE` no Postgres** enquanto `agora < pause_until_ms` espera até o fim da pausa (checagem a cada 200 ms, ignorando o cancelamento do contexto da activity para simular um processo "zumbi").
+With `DEV_MODE=true`, `POST /debug/pause {"seconds": 35}` on the admin of any worker pod writes `debug:pause_until_ms` to Valkey (maximum 60 s). Every `ReserveDriver`, in any pod, that is **between acquiring the lock and the `UPDATE` in Postgres** while `now < pause_until_ms` waits until the end of the pause (check every 200 ms, ignoring cancellation of the activity context to simulate a "zombie" process).
 
-Demonstração: a corrida A pega o lock do motorista e congela; o lock expira (30 s); a corrida B pega o mesmo lock, o que prova que o lock sozinho não protege. Como a pausa é global, B também congela no mesmo ponto; quando a pausa acaba, A e B fazem o `UPDATE … WHERE status='AVAILABLE'` e **exatamente uma** vence (qualquer uma), a outra recebe 0 linhas e `ErrDriverTaken`, e `drivers.fence` incrementa uma única vez. O lock falhou; o Postgres decidiu. Testes verificam esse invariante, não qual corrida vence.
+Demonstration: ride A acquires the driver lock and freezes; the lock expires (30 s); ride B acquires the same lock, which proves that the lock alone does not protect. Since the pause is global, B also freezes at the same point; when the pause ends, A and B perform the `UPDATE … WHERE status='AVAILABLE'` and **exactly one** wins (whichever one), the other receives 0 rows and `ErrDriverTaken`, and `drivers.fence` increments only once. The lock failed; Postgres decided. Tests verify this invariant, not which ride wins.

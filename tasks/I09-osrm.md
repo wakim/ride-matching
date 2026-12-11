@@ -1,6 +1,6 @@
 ---
 id: I09
-title: OSRM com o mapa do Rio
+title: OSRM with the Rio map
 track: infra
 status: todo
 assignee: ""
@@ -8,55 +8,55 @@ depends_on: [I01]
 contracts: [config.md]
 ---
 
-## Contexto
+## Context
 
-O simulador (B11/B12) move os carros por ruas reais do Rio: pede rotas (`/route`) e encaixa pontos sorteados na malha viária (`/nearest`) ao OSRM, em `http://osrm.rm.svc:5000` (`OSRM_URL`, `config.md`). O grafo vem do OpenStreetMap: baixamos o extrato da região Sudeste do Geofabrik, recortamos pela bounding box do Rio e pré-processamos com o algoritmo MLD. O preparo é pesado (download de ~1 GB, alguns minutos de CPU) e deve rodar **uma vez** por cluster, guardado num PVC.
+The simulator (B11/B12) moves the cars along real streets of Rio: it asks OSRM for routes (`/route`) and snaps randomly drawn points to the road network (`/nearest`), at `http://osrm.rm.svc:5000` (`OSRM_URL`, `config.md`). The graph comes from OpenStreetMap: we download the Southeast region extract from Geofabrik, clip it by Rio's bounding box, and preprocess it with the MLD algorithm. Preparation is heavy (~1 GB download, a few minutes of CPU) and must run **once** per cluster, stored in a PVC.
 
-## Objetivo
+## Objective
 
-Job `osrm-prep` que gera `rio.osrm*` num PVC de forma idempotente, Deployment `osrm` servindo `osrm-routed` na porta 5000 em `rm`, Service `osrm`, port-forward `localhost:5000`, e smoke tests de `/route` e `/nearest` entre pontos do Rio.
+Job `osrm-prep` that idempotently generates `rio.osrm*` in a PVC, Deployment `osrm` serving `osrm-routed` on port 5000 in `rm`, Service `osrm`, port-forward `localhost:5000`, and smoke tests for `/route` and `/nearest` between points in Rio.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- PVC `osrm-data`, Job `osrm-prep`, Deployment e Service `osrm`.
-- Script de preparo (download, recorte com `osmium`, `osrm-extract`, `osrm-partition`, `osrm-customize`).
-- Readiness e smoke test.
-- `deploy/osrm/Tiltfile` com os recursos `osrm-prep` e `osrm` (pulável com `tilt up -- --no-osrm`, I01).
+- PVC `osrm-data`, Job `osrm-prep`, Deployment and Service `osrm`.
+- Preparation script (download, clipping with `osmium`, `osrm-extract`, `osrm-partition`, `osrm-customize`).
+- Readiness and smoke test.
+- `deploy/osrm/Tiltfile` with the `osrm-prep` and `osrm` resources (skippable with `tilt up -- --no-osrm`, I01).
 
-**Fora**
+**Out of scope**
 
-- Cliente OSRM em Go (B11).
-- Atualização periódica do mapa.
+- OSRM client in Go (B11).
+- Periodic map update.
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/change:
 
-- `deploy/osrm/**` (`pvc.yaml`, `prep-job.yaml`, `prep.sh` em ConfigMap, `osrm.yaml`, `smoke.sh`, `Tiltfile`, `README.md` opcional)
+- `deploy/osrm/**` (`pvc.yaml`, `prep-job.yaml`, `prep.sh` in ConfigMap, `osrm.yaml`, `smoke.sh`, `Tiltfile`, optional `README.md`)
 
-## Especificação
+## Specification
 
-### 1. Constantes
+### 1. Constants
 
-| Item | Valor |
+| Item | Value |
 |---|---|
-| Extrato | `https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf` (env `OSRM_PBF_URL`, sobrescrevível) |
-| Bounding box (osmium: `minLng,minLat,maxLng,maxLat`) | `-43.80,-23.08,-43.09,-22.74` (`config.md#região-do-mapa`) |
-| Perfil | `/opt/car.lua` (incluso na imagem) |
-| Imagem OSRM | `ghcr.io/project-osrm/osrm-backend:v5.27.1` |
-| Imagem osmium | `debian:bookworm-slim` + `apt-get install -y osmium-tool curl ca-certificates` |
-| Arquivos no PVC | `/data/rio.osm.pbf`, `/data/rio.osrm*`, marcador `/data/READY` (contém a bbox e a data) |
+| Extract | `https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf` (env `OSRM_PBF_URL`, overridable) |
+| Bounding box (osmium: `minLng,minLat,maxLng,maxLat`) | `-43.80,-23.08,-43.09,-22.74` (`config.md#map-region`) |
+| Profile | `/opt/car.lua` (included in the image) |
+| OSRM image | `ghcr.io/project-osrm/osrm-backend:v5.27.1` |
+| osmium image | `debian:bookworm-slim` + `apt-get install -y osmium-tool curl ca-certificates` |
+| Files on the PVC | `/data/rio.osm.pbf`, `/data/rio.osrm*`, marker `/data/READY` (contains the bbox and the date) |
 | Namespace | `rm` (`osrm.rm.svc:5000`) |
 
 ### 2. `pvc.yaml`
 
-`PersistentVolumeClaim osrm-data`, `ReadWriteOnce`, `5Gi`, storageClass padrão do kind (`standard`, local-path).
+`PersistentVolumeClaim osrm-data`, `ReadWriteOnce`, `5Gi`, kind's default storageClass (`standard`, local-path).
 
 ### 3. `prep-job.yaml` (Job `osrm-prep`)
 
-Encadeado com `initContainers` (cada etapa numa imagem adequada), todos montando `osrm-data` em `/data`; o container final só confirma.
+Chained with `initContainers` (each step in a suitable image), all mounting `osrm-data` at `/data`; the final container only confirms.
 
 ```yaml
 apiVersion: batch/v1
@@ -91,21 +91,21 @@ spec:
           volumeMounts: [{ name: data, mountPath: /data }]
 ```
 
-`prep.sh` (no ConfigMap `osrm-scripts`, gerado a partir de `deploy/osrm/prep.sh`):
+`prep.sh` (in ConfigMap `osrm-scripts`, generated from `deploy/osrm/prep.sh`):
 
 ```bash
 #!/bin/sh
 set -eu
 cd /data
 if [ -f READY ] && grep -q "bbox=" READY; then
-  echo "já preparado:"; cat READY; exit 0          # idempotente: não refaz
+  echo "already prepared:"; cat READY; exit 0          # idempotent: does not redo
 fi
 case "$1" in
   clip)
     apt-get update -qq && apt-get install -y -qq osmium-tool curl ca-certificates >/dev/null
     [ -s sudeste.osm.pbf ] || curl -fL --retry 5 -o sudeste.osm.pbf.part "$OSRM_PBF_URL" && mv sudeste.osm.pbf.part sudeste.osm.pbf
     osmium extract --strategy=complete_ways -b "$OSRM_BBOX" sudeste.osm.pbf -o rio.osm.pbf --overwrite
-    rm -f sudeste.osm.pbf                           # libera ~1 GB
+    rm -f sudeste.osm.pbf                           # frees ~1 GB
     echo "bbox=$OSRM_BBOX" > CLIPPED ;;
   osrm)
     [ -s rio.osm.pbf ] || { echo "rio.osm.pbf ausente"; exit 1; }
@@ -116,7 +116,7 @@ case "$1" in
 esac
 ```
 
-(Corrija a precedência do `||`/`&&` no download com chaves `{ ...; }`; o esqueleto é ilustrativo.) Regras: download para `.part` e `mv` (download interrompido não deixa arquivo "válido"); recorte e processamento só se `READY` não existir; para forçar refazer, apagar o PVC.
+(Fix the precedence of `||`/`&&` in the download with braces `{ ...; }`; the skeleton is illustrative.) Rules: download to `.part` and `mv` (an interrupted download does not leave a "valid" file); clipping and processing only if `READY` does not exist; to force a redo, delete the PVC.
 
 ### 4. `osrm.yaml` (Deployment + Service)
 
@@ -164,19 +164,19 @@ spec:
 
 ### 5. `smoke.sh`
 
-Usa `BASE=${BASE:-http://localhost:5000}` e `curl` + `jq`; sai ≠ 0 em falha:
+Uses `BASE=${BASE:-http://localhost:5000}` and `curl` + `jq`; exits ≠ 0 on failure:
 
 ```bash
 # Centro → Copacabana (lng,lat)
 curl -fsS "$BASE/route/v1/driving/-43.1780,-22.9035;-43.1822,-22.9711?overview=false" \
   | jq -e '.code == "Ok" and .routes[0].distance > 5000 and .routes[0].distance < 15000'
-# Barra → Galeão (rota longa, cruza a cidade)
+# Barra → Galeão (long route, crosses the city)
 curl -fsS "$BASE/route/v1/driving/-43.3659,-23.0004;-43.2506,-22.8100?overview=false" \
   | jq -e '.code == "Ok" and .routes[0].distance > 20000'
-# nearest em Copacabana encaixa a menos de 200 m
+# nearest in Copacabana snaps within 200 m
 curl -fsS "$BASE/nearest/v1/driving/-43.1822,-22.9711?number=1" \
   | jq -e '.code == "Ok" and .waypoints[0].distance < 200'
-# ponto fora da bbox (São Paulo) não deve ter rota
+# point outside the bbox (São Paulo) should not have a route
 curl -sS "$BASE/route/v1/driving/-46.63,-23.55;-46.60,-23.56" | jq -e '.code != "Ok"'
 echo "osrm smoke OK"
 ```
@@ -196,21 +196,21 @@ local_resource('osrm-smoke', cmd='bash smoke.sh', resource_deps=['osrm'],
                trigger_mode=TRIGGER_MODE_MANUAL, auto_init=False, labels=['osrm'])
 ```
 
-## Métricas e logs
+## Metrics and logs
 
-OSRM não expõe Prometheus. Os logs do Job devem mostrar, em ordem: tamanho do download, tamanho de `rio.osm.pbf`, saída de `osrm-extract/partition/customize`, conteúdo de `READY`. O simulador (B11) mede a latência do lado cliente.
+OSRM does not expose Prometheus. The Job logs must show, in order: download size, size of `rio.osm.pbf`, output of `osrm-extract/partition/customize`, contents of `READY`. The simulator (B11) measures latency on the client side.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] Primeiro `tilt up`: `osrm-prep` conclui (registre o tempo nas notas) e `osrm` fica `Ready`.
-- [ ] `kubectl -n rm logs job/osrm-prep -c done` mostra `READY` com a bbox `-43.80,-23.08,-43.09,-22.74` e arquivos `rio.osrm.*` (incluindo `.mldgr`, `.cell_metrics`).
-- [ ] `bash deploy/osrm/smoke.sh` (com o port-forward 5000 ativo) imprime `osrm smoke OK`.
-- [ ] De dentro do cluster: `kubectl run -n rm c --rm -it --image=curlimages/curl -- curl -s "http://osrm.rm.svc:5000/nearest/v1/driving/-43.1729,-22.9068"` → `"code":"Ok"`.
-- [ ] Re-disparar o Job (`tilt trigger osrm-prep`) termina em segundos com "já preparado" (idempotência), sem novo download.
-- [ ] Reiniciar o Deployment (`kubectl -n rm rollout restart deploy/osrm`) volta a `Ready` em < 30 s.
-- [ ] `tilt up -- --no-osrm` não cria nenhum recurso de OSRM.
+- [ ] First `tilt up`: `osrm-prep` completes (record the time in the notes) and `osrm` becomes `Ready`.
+- [ ] `kubectl -n rm logs job/osrm-prep -c done` shows `READY` with the bbox `-43.80,-23.08,-43.09,-22.74` and `rio.osrm.*` files (including `.mldgr`, `.cell_metrics`).
+- [ ] `bash deploy/osrm/smoke.sh` (with the port-forward 5000 active) prints `osrm smoke OK`.
+- [ ] From inside the cluster: `kubectl run -n rm c --rm -it --image=curlimages/curl -- curl -s "http://osrm.rm.svc:5000/nearest/v1/driving/-43.1729,-22.9068"` → `"code":"Ok"`.
+- [ ] Re-triggering the Job (`tilt trigger osrm-prep`) finishes in seconds with "already prepared" (idempotency), without a new download.
+- [ ] Restarting the Deployment (`kubectl -n rm rollout restart deploy/osrm`) returns to `Ready` in < 30 s.
+- [ ] `tilt up -- --no-osrm` creates no OSRM resources.
 
-## Como testar
+## How to test
 
 ```bash
 make up
@@ -220,15 +220,15 @@ bash deploy/osrm/smoke.sh
 tilt trigger osrm-smoke
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Ordem lng,lat**: o OSRM e o `osmium -b` usam `longitude,latitude`; o contrato do projeto escreve hotspots como `lat,lng`. Inverter dá "NoSegment" ou rotas no oceano.
-- **Disco e memória**: o Sudeste tem ~1 GB; o PVC de 5 Gi só basta porque o `.pbf` grande é apagado após o recorte. `osrm-extract` no recorte do Rio usa ~1–2 GB de RAM; com `limits` menores, OOMKilled.
-- **`--strategy=complete_ways`** evita vias cortadas na borda da bbox (rotas que saem e voltam).
-- **Algoritmo**: `osrm-partition` + `osrm-customize` exigem `--algorithm mld` no `osrm-routed`; com o padrão (`CH`), ele recusa os arquivos.
-- **Download no Job**: o Geofabrik limita downloads abusivos; nunca baixe em loop (`backoffLimit: 3` e marcador `READY`).
-- **PVC RWO + Job + Deployment**: no kind de nó único funciona porque estão no mesmo nó; o Deployment monta somente leitura e só sobe após `READY`.
-- **Tilt e Jobs**: Job completo fica verde; mudar o `prep-job.yaml` recria o Job, que é idempotente graças ao `READY`.
+- **lng,lat order**: OSRM and `osmium -b` use `longitude,latitude`; the project contract writes hotspots as `lat,lng`. Reversing them gives "NoSegment" or routes in the ocean.
+- **Disk and memory**: the Southeast has ~1 GB; the 5 Gi PVC is only enough because the large `.pbf` is deleted after clipping. `osrm-extract` on the Rio clipping uses ~1–2 GB of RAM; with smaller `limits`, OOMKilled.
+- **`--strategy=complete_ways`** avoids ways cut at the bbox edge (routes that leave and come back).
+- **Algorithm**: `osrm-partition` + `osrm-customize` require `--algorithm mld` in `osrm-routed`; with the default (`CH`), it rejects the files.
+- **Download in the Job**: Geofabrik rate-limits abusive downloads; never download in a loop (`backoffLimit: 3` and `READY` marker).
+- **PVC RWO + Job + Deployment**: in single-node kind it works because they are on the same node; the Deployment mounts read-only and only starts after `READY`.
+- **Tilt and Jobs**: a completed Job turns green; changing `prep-job.yaml` recreates the Job, which is idempotent thanks to `READY`.
 
-## Notas do implementador
+## Implementer notes
 

@@ -1,40 +1,40 @@
 # ride-matching
 
-Projeto de estudo: um sistema de corridas estilo Uber, pequeno o bastante para caber num notebook, mas que exige Kafka, Kubernetes, escalabilidade, lock distribuído e system design de verdade.
+Study project: an Uber-style rideshare system, small enough to fit on a laptop, yet one that still demands Kafka, Kubernetes, scalability, distributed locking and real system design.
 
-- Carros simulados andam pelas ruas reais do Rio de Janeiro (OSRM + OpenStreetMap) e mandam GPS a cada 2 s.
-- Você opera um painel de controle (TanStack Start + MapLibre): pede corridas, aceita ofertas em nome do motorista e acompanha tudo ao vivo.
-- Cada corrida é um workflow Temporal; o Postgres decide quem fica com o motorista (fencing token); o Kafka carrega posições e eventos.
-- Tudo roda num cluster kind local, com Tilt, Helm, HPA, KEDA, Prometheus, Grafana e OpenTelemetry.
+- Simulated cars drive through the real streets of Rio de Janeiro (OSRM + OpenStreetMap) and send GPS every 2 s.
+- You operate a control panel (TanStack Start + MapLibre): request rides, accept offers on behalf of the driver and follow everything live.
+- Each ride is a Temporal workflow; Postgres decides who gets the driver (fencing token); Kafka carries positions and events.
+- Everything runs in a local kind cluster, with Tilt, Helm, HPA, KEDA, Prometheus, Grafana and OpenTelemetry.
 
-## Por onde começar
+## Where to start
 
-| Você é… | Leia |
+| You are… | Read |
 |---|---|
-| Humano querendo entender o sistema | [docs/arquitetura.html](docs/arquitetura.html) (abra no navegador) e [docs/architecture.md](docs/architecture.md) |
-| Agente que vai implementar algo | [AGENTS.md](AGENTS.md), depois [TODO.md](TODO.md), depois o arquivo da sua tarefa em `tasks/` |
-| Quem precisa de um formato exato | [docs/contracts/](docs/contracts/) (fonte da verdade para nomes, payloads, chaves e tabelas) |
+| A human wanting to understand the system | [docs/architecture.html](docs/architecture.html) (open it in the browser) and [docs/architecture.md](docs/architecture.md) |
+| An agent about to implement something | [AGENTS.md](AGENTS.md), then [TODO.md](TODO.md), then your task file in `tasks/` |
+| Someone who needs an exact format | [docs/contracts/](docs/contracts/) (source of truth for names, payloads, keys and tables) |
 
-## Estrutura da documentação
+## Documentation structure
 
 ```
-README.md                 este arquivo
-AGENTS.md                 regras para agentes que implementam tarefas
-TODO.md                   índice de tarefas, trilhas, dependências e ordem de execução
-tasks/                    uma especificação detalhada por tarefa
+README.md                 this file
+AGENTS.md                 rules for agents implementing tasks
+TODO.md                   task index, tracks, dependencies and execution order
+tasks/                    one detailed specification per task
 docs/
-  arquitetura.html        diagrama interativo (fluxos destacáveis)
-  architecture.md         arquitetura em texto, com os porquês
-  decisions.md            decisões de arquitetura (ADRs curtos)
-  conventions.md          layout do repositório, Go, testes, observabilidade, Git
+  architecture.html       interactive diagram (highlightable flows)
+  architecture.md         architecture in text, with the reasoning
+  decisions.md            architecture decisions (short ADRs)
+  conventions.md          repository layout, Go, tests, observability, Git
   contracts/
-    config.md             variáveis de ambiente, portas, nomes de serviços
-    events.md             envelope e payloads de ride-events e locations
-    kafka.md              tópicos, partições, chaves, consumer groups
-    http-api.md           Ride API, Ingest, Gateway (WebSocket), Simulador, admin
+    config.md             environment variables, ports, service names
+    events.md             envelope and payloads of ride-events and locations
+    kafka.md              topics, partitions, keys, consumer groups
+    http-api.md           Ride API, Ingest, Gateway (WebSocket), Simulator, admin
     temporal.md           RideWorkflow, Updates, activities, timers
-    database.md           schema SQL, seed, consultas críticas (fence)
-    valkey.md             chaves, tipos, TTLs, scripts Lua
+    database.md           SQL schema, seed, critical queries (fence)
+    valkey.md             keys, types, TTLs, Lua scripts
 ```
 
 ## Stack

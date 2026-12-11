@@ -8,73 +8,73 @@ depends_on: [F02]
 contracts: [events.md, http-api.md, kafka.md, config.md]
 ---
 
-## Contexto
+## Context
 
-O simulador (B11) manda, a cada tick, **um lote** com a posição de todos os carros e passageiros do pod para `POST /v1/locations` e só manda o próximo lote depois da resposta. O Ingest é a porta de entrada do fluxo GPS (`docs/architecture.md`, fluxo 1): valida cada item, produz no tópico `locations` com chave `entity_id` e só responde depois do ack do Kafka. É essa resposta síncrona, somada ao fato de cada entidade pertencer a um único pod do simulador, que garante a **ordem por entidade** dentro da partição; o Processor (B02/B03) e o Gateway (B10) dependem disso.
+The simulator (B11) sends, on every tick, **a batch** with the position of all cars and passengers in the pod to `POST /v1/locations` and only sends the next batch after the response. Ingest is the entry point of the GPS flow (`docs/architecture.md`, flow 1): it validates each item, produces to the `locations` topic with key `entity_id`, and only responds after the Kafka ack. It is this synchronous response, combined with the fact that each entity belongs to a single simulator pod, that guarantees **per-entity ordering** within the partition; the Processor (B02/B03) and the Gateway (B10) depend on this.
 
-O serviço é stateless e escala por HPA (CPU). Ele não toca Valkey, Postgres nem Temporal.
+The service is stateless and scales via HPA (CPU). It does not touch Valkey, Postgres, or Temporal.
 
-## Objetivo
+## Objective
 
-Binário `ingest` que expõe `POST /v1/locations`, valida os itens de acordo com `events.md`, produz os válidos em `locations` de forma síncrona por lote (com `traceparent` nos headers) e responde `200 {"accepted": n, "rejected": [...]}`, `400 invalid_body`, `413 batch_too_large` / `413 body_too_large` ou `503 kafka_unavailable` (`http-api.md`, `CHANGES.md` C18).
+`ingest` binary that exposes `POST /v1/locations`, validates the items according to `events.md`, produces the valid ones to `locations` synchronously per batch (with `traceparent` in the headers), and responds `200 {"accepted": n, "rejected": [...]}`, `400 invalid_body`, `413 batch_too_large` / `413 body_too_large`, or `503 kafka_unavailable` (`http-api.md`, `CHANGES.md` C18).
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- `cmd/ingest/main.go`: config, logs, OTel, servidor admin, servidor HTTP público, cliente Kafka, shutdown gracioso.
-- `internal/ingest`: handler HTTP, validação, montagem dos registros Kafka, métricas.
-- Testes de unidade (validação, handler com produtor falso) e de integração (Redpanda via testcontainers).
+- `cmd/ingest/main.go`: config, logs, OTel, admin server, public HTTP server, Kafka client, graceful shutdown.
+- `internal/ingest`: HTTP handler, validation, assembly of the Kafka records, metrics.
+- Unit tests (validation, handler with a fake producer) and integration tests (Redpanda via testcontainers).
 
-**Fora**
+**Out of scope**
 
-- Criação de tópicos (I02; nos testes, o próprio teste cria).
-- Deploy, values do Helm, Tilt (I06).
-- Qualquer deduplicação por `seq` (é do Processor; o Ingest repassa duplicatas sem problema).
-- Autenticação (rede interna, sem auth).
+- Topic creation (I02; in tests, the test itself creates them).
+- Deploy, Helm values, Tilt (I06).
+- Any deduplication by `seq` (it belongs to the Processor; Ingest forwards duplicates without issue).
+- Authentication (internal network, no auth).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/change:
 
 - `cmd/ingest/main.go`
-- `internal/ingest/**` (sugestão abaixo)
-- Acréscimos mínimos em `go.mod`/`go.sum`, se necessário.
+- `internal/ingest/**` (suggestion below)
+- Minimal additions to `go.mod`/`go.sum`, if necessary.
 
-Layout sugerido:
+Suggested layout:
 
 ```
 internal/ingest/
-  handler.go          // http.Handler de POST /v1/locations
-  validate.go         // embrulha events.LocationItem.Validate (F02) e devolve o código
-  records.go          // LocationItem -> *kgo.Record (chave, valor, headers)
-  producer.go         // interface Producer + implementação sobre kafkax/franz-go
-  metrics.go          // registro das métricas rm_ingest_*
+  handler.go          // http.Handler for POST /v1/locations
+  validate.go         // wraps events.LocationItem.Validate (F02) and returns the code
+  records.go          // LocationItem -> *kgo.Record (key, value, headers)
+  producer.go         // Producer interface + implementation on top of kafkax/franz-go
+  metrics.go          // registration of the rm_ingest_* metrics
   validate_test.go
   handler_test.go
   ingest_integration_test.go   // //go:build integration
 ```
 
-## Especificação
+## Specification
 
-### Configuração (`internal/platform/config`)
+### Configuration (`internal/platform/config`)
 
-Comuns: `SERVICE_NAME` (default `ingest`), `HTTP_ADDR` (`:8080`), `ADMIN_ADDR` (`:9090`), `LOG_LEVEL`, `KAFKA_BROKERS`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
-Específica: `INGEST_MAX_BATCH` (default `5000`).
+Common: `SERVICE_NAME` (default `ingest`), `HTTP_ADDR` (`:8080`), `ADMIN_ADDR` (`:9090`), `LOG_LEVEL`, `KAFKA_BROKERS`, `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Specific: `INGEST_MAX_BATCH` (default `5000`).
 
-Não crie variáveis novas. Constantes internas (não configuráveis):
+Do not create new variables. Internal constants (not configurable):
 
-| Constante | Valor | Uso |
+| Constant | Value | Use |
 |---|---|---|
-| `maxBodyBytes` | `8 MiB` (`api.IngestMaxBodyBytes` da F02; `http-api.md`, C18) | `http.MaxBytesReader` |
-| `produceTimeout` | `5s` | prazo do produce síncrono de um lote |
-| tópico | `locations` | use a constante de `internal/contracts/events` (ou `kafkax`) definida pela F02, nunca a string solta espalhada |
+| `maxBodyBytes` | `8 MiB` (`api.IngestMaxBodyBytes` from F02; `http-api.md`, C18) | `http.MaxBytesReader` |
+| `produceTimeout` | `5s` | deadline for the synchronous produce of a batch |
+| topic | `locations` | use the constant from `internal/contracts/events` (or `kafkax`) defined by F02, never the loose string spread around |
 
-### Rota
+### Route
 
-`POST /v1/locations`, `Content-Type: application/json`, corpo `{"items": [LocationItem]}` (tipo Go da F02 em `internal/contracts/api`, ex.: `api.LocationBatch{Items []events.LocationItem}`; se o nome for outro, use o que existir). Qualquer outro método na rota → `405` com `{"error":"method_not_allowed","message":"..."}`.
+`POST /v1/locations`, `Content-Type: application/json`, body `{"items": [LocationItem]}` (Go type from F02 in `internal/contracts/api`, e.g.: `api.LocationBatch{Items []events.LocationItem}`; if the name is different, use whatever exists). Any other method on the route → `405` with `{"error":"method_not_allowed","message":"..."}`.
 
-Fluxo do handler (pseudocódigo):
+Handler flow (pseudocode):
 
 ```text
 handle(w, r):
@@ -91,65 +91,65 @@ handle(w, r):
         if reason, ok = Validate(it); !ok:
             rejected = append(rejected, {index: i, reason})
             continue
-        accepted = append(accepted, toRecord(r.Context(), it))   // preserva a ordem do lote
+        accepted = append(accepted, toRecord(r.Context(), it))   // preserves the order of the batch
 
     if len(accepted) > 0:
         ctx, cancel = context.WithTimeout(r.Context(), produceTimeout)
-        err = producer.ProduceBatch(ctx, accepted)    // síncrono: retorna depois do ack de TODOS
+        err = producer.ProduceBatch(ctx, accepted)    // synchronous: returns after the ack of ALL
         if err != nil:
-            log.Warn(...); métricas
+            log.Warn(...); metrics
             -> 503 {"error":"kafka_unavailable","message": err.Error()}
-    -> 200 {"accepted": len(accepted), "rejected": rejected}    // rejected nunca é null: [] quando vazio
+    -> 200 {"accepted": len(accepted), "rejected": rejected}    // rejected is never null: [] when empty
 ```
 
-Detalhes:
+Details:
 
-- Lote vazio (`{"items": []}`) → `200 {"accepted":0,"rejected":[]}` sem chamar o Kafka.
-- `{"items": null}` ou campo ausente → `400 invalid_body`.
-- Um item com tipo errado (ex.: `"lat": "x"`) faz o JSON inteiro falhar → `400 invalid_body` (contrato: "se o JSON não decodifica").
-- Campos desconhecidos são ignorados (não use `DisallowUnknownFields`).
-- Erros sempre no formato `{"error": "<codigo>", "message": "<texto>"}` (`http-api.md`).
-- Em `503`, o cliente repete o lote inteiro. Itens que chegaram a ter ack serão produzidos de novo; isso é seguro porque o Processor descarta `seq` repetido. **Não** tente "produzir só o que faltou".
+- Empty batch (`{"items": []}`) → `200 {"accepted":0,"rejected":[]}` without calling Kafka.
+- `{"items": null}` or missing field → `400 invalid_body`.
+- An item with the wrong type (e.g.: `"lat": "x"`) makes the entire JSON fail → `400 invalid_body` (contract: "if the JSON does not decode").
+- Unknown fields are ignored (do not use `DisallowUnknownFields`).
+- Errors always in the format `{"error": "<codigo>", "message": "<texto>"}` (`http-api.md`).
+- On `503`, the client repeats the entire batch. Items that did get an ack will be produced again; this is safe because the Processor discards repeated `seq`. **Do not** try to "produce only what was missing".
 
-### Validação (`Validate(it events.LocationItem) (reason string, ok bool)`)
+### Validation (`Validate(it events.LocationItem) (reason string, ok bool)`)
 
-Regras e códigos de `events.md` (lista fechada, `CHANGES.md` C18). A implementação é `events.LocationItem.Validate()` da F02 (função pura); `internal/ingest` só converte o `*events.ValidationError` em `reason`. Não reimplemente as regras nem invente códigos. A primeira regra que falhar define o `reason`:
+Rules and codes from `events.md` (closed list, `CHANGES.md` C18). The implementation is `events.LocationItem.Validate()` from F02 (pure function); `internal/ingest` only converts the `*events.ValidationError` into `reason`. Do not reimplement the rules or invent codes. The first rule that fails defines the `reason`:
 
-| Ordem | Regra | `reason` |
+| Order | Rule | `reason` |
 |---|---|---|
-| 1 | `entity_id` casa `^(driver\|passenger):[1-9][0-9]{0,9}$` | `invalid_entity_id` |
-| 2 | `kind` ∈ {`driver`, `passenger`} e igual ao prefixo de `entity_id` | `kind_mismatch` |
+| 1 | `entity_id` matches `^(driver\|passenger):[1-9][0-9]{0,9}$` | `invalid_entity_id` |
+| 2 | `kind` ∈ {`driver`, `passenger`} and equal to the prefix of `entity_id` | `kind_mismatch` |
 | 3 | `seq > 0` | `invalid_seq` |
-| 4 | `lat`/`lng` finitos e dentro da bbox do Rio (`geo.RioBBox`: `-43.80 ≤ lng ≤ -43.09`, `-23.08 ≤ lat ≤ -22.74`, `config.md`) | `outside_area` |
-| 5 | `speed_kmh ≥ 0` e finito | `invalid_speed` |
+| 4 | `lat`/`lng` finite and within the Rio bbox (`geo.RioBBox`: `-43.80 ≤ lng ≤ -43.09`, `-23.08 ≤ lat ≤ -22.74`, `config.md`) | `outside_area` |
+| 5 | `speed_kmh ≥ 0` and finite | `invalid_speed` |
 | 6 | `0 ≤ heading ≤ 360` | `invalid_heading` |
-| 7 | `phase` vazia ou ∈ {`pickup`,`trip`}; `phase` presente exige `ride_id` | `invalid_phase` |
-| 8 | `ride_id` presente exige `phase` | `ride_id_without_phase` |
+| 7 | `phase` empty or ∈ {`pickup`,`trip`}; `phase` present requires `ride_id` | `invalid_phase` |
+| 8 | `ride_id` present requires `phase` | `ride_id_without_phase` |
 
-Esses 8 códigos são a lista fechada usada nas métricas (label `reason`) e na resposta. O contrato não tem código para `sim_ts_ms`/`sent_at_ms`, então eles não são validados aqui.
+These 8 codes are the closed list used in the metrics (label `reason`) and in the response. The contract has no code for `sim_ts_ms`/`sent_at_ms`, so they are not validated here.
 
-### Registro Kafka (`toRecord`)
+### Kafka record (`toRecord`)
 
 ```go
 func toRecord(ctx context.Context, it events.LocationItem) *kgo.Record {
-    value, _ := json.Marshal(it)            // re-serializa o item validado (forma canônica)
+    value, _ := json.Marshal(it)            // re-serializes the validated item (canonical form)
     rec := &kgo.Record{Topic: "locations", Key: []byte(it.EntityID), Value: value}
-    // traceparent: injete o contexto W3C do span da requisição HTTP
-    otel.GetTextMapPropagator().Inject(ctx, kafkax.HeaderCarrier(rec)) // use o helper da F02 se existir
+    // traceparent: inject the W3C context of the HTTP request span
+    otel.GetTextMapPropagator().Inject(ctx, kafkax.HeaderCarrier(rec)) // use the F02 helper if it exists
     return rec
 }
 ```
 
-- Chave = `entity_id` (ex.: `driver:42`). Isso define a partição (hash do franz-go) e portanto a ordem por entidade.
-- Header `traceparent` sempre que houver span ativo (o `httpx` da F01 deve envolver o handler com instrumentação OTel HTTP; confirme e, se não houver, crie o span em `handler.go` com `otel.Tracer("ingest").Start`).
-- Não adicione headers `event_id`/`type` (são de `ride-events`).
+- Key = `entity_id` (e.g.: `driver:42`). This defines the partition (franz-go hash) and therefore per-entity ordering.
+- `traceparent` header whenever there is an active span (F01's `httpx` should wrap the handler with OTel HTTP instrumentation; confirm and, if there is none, create the span in `handler.go` with `otel.Tracer("ingest").Start`).
+- Do not add `event_id`/`type` headers (they belong to `ride-events`).
 
-### Produtor (`producer.go`)
+### Producer (`producer.go`)
 
 ```go
 type Producer interface {
-    // ProduceBatch produz todos os registros e só retorna depois do ack de todos.
-    // Retorna erro se QUALQUER registro falhar.
+    // ProduceBatch produces all records and only returns after the ack of all of them.
+    // Returns an error if ANY record fails.
     ProduceBatch(ctx context.Context, recs []*kgo.Record) error
 }
 
@@ -160,71 +160,71 @@ func (p *kafkaProducer) ProduceBatch(ctx context.Context, recs []*kgo.Record) er
 }
 ```
 
-- Cliente criado com o helper de `internal/platform/kafkax` (F02): `acks=all`, idempotente, `linger ≤ 5 ms` (`kafka.md#produção`). Se o helper aceitar opções, não mude esses defaults.
-- `ProduceSync` preserva a ordem dos registros de mesma chave dentro do lote (producer idempotente com `max in-flight` compatível). Não paralelize o produce de um lote em goroutines.
-- Requisições concorrentes (vários pods do simulador) podem produzir ao mesmo tempo: o cliente franz-go é seguro para uso concorrente.
+- Client created with the helper from `internal/platform/kafkax` (F02): `acks=all`, idempotent, `linger ≤ 5 ms` (`kafka.md#production`). If the helper accepts options, do not change these defaults.
+- `ProduceSync` preserves the order of records with the same key within the batch (idempotent producer with compatible `max in-flight`). Do not parallelize the produce of a batch into goroutines.
+- Concurrent requests (multiple simulator pods) can produce at the same time: the franz-go client is safe for concurrent use.
 
 ### `main.go`
 
 ```text
-cfg := config.Load()                       // comuns + INGEST_MAX_BATCH
+cfg := config.Load()                       // common + INGEST_MAX_BATCH
 log := logx.New(cfg)                       // slog JSON, service=ingest
 shutdownOTel := otelx.Setup(ctx, cfg)
-cl := kafkax.NewProducerClient(cfg)        // nome real do helper da F02
+cl := kafkax.NewProducerClient(cfg)        // actual name of the F02 helper
 admin := httpx.NewAdminServer(cfg.AdminAddr, readiness: cl.Ping(ctx) com timeout 1s)
 mux := http.NewServeMux(); mux.Handle("POST /v1/locations", ingest.NewHandler(...))
-srv := httpx.NewServer(cfg.HTTPAddr, mux)  // com instrumentação OTel
+srv := httpx.NewServer(cfg.HTTPAddr, mux)  // with OTel instrumentation
 start srv, admin
 <-SIGTERM/SIGINT
-shutdown (máx. 20 s no total):
-    1. readyz passa a 503 (pare de receber tráfego novo)
-    2. srv.Shutdown(ctx 15s)  // espera lotes em voo terminarem o produce
+shutdown (max. 20 s total):
+    1. readyz passa a 503 (stop receiving new traffic)
+    2. srv.Shutdown(ctx 15s)  // waits for in-flight batches to finish producing
     3. cl.Flush(ctx); cl.Close()
     4. admin.Shutdown; shutdownOTel
 ```
 
-Timeouts do servidor HTTP público: `ReadHeaderTimeout 5s`, `ReadTimeout 10s`, `WriteTimeout 15s` (maior que `produceTimeout`).
+Public HTTP server timeouts: `ReadHeaderTimeout 5s`, `ReadTimeout 10s`, `WriteTimeout 15s` (greater than `produceTimeout`).
 
-## Métricas e logs
+## Metrics and logs
 
-Todas com label `service="ingest"` (aplicado pelo `otelx`/registry comum).
+All with label `service="ingest"` (applied by `otelx`/common registry).
 
-| Métrica | Tipo | Labels | Significado |
+| Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `rm_ingest_items_total` | counter | `result` = `accepted` \| `rejected` | itens por resultado (`accepted` só conta após ack) |
-| `rm_ingest_rejected_total` | counter | `reason` (lista fechada acima) | recusas por motivo |
-| `rm_ingest_batches_total` | counter | `code` = `200` \| `400` \| `413` \| `503` | lotes por status HTTP |
-| `rm_ingest_batch_size` | histogram | — | itens por lote (buckets 1, 10, 50, 100, 250, 500, 1000, 2500, 5000) |
-| `rm_ingest_produce_duration_seconds` | histogram | `result` = `ok` \| `error` | duração do `ProduceBatch` |
-| `rm_ingest_request_duration_seconds` | histogram | `code` | duração total do handler |
+| `rm_ingest_items_total` | counter | `result` = `accepted` \| `rejected` | items per result (`accepted` only counts after ack) |
+| `rm_ingest_rejected_total` | counter | `reason` (closed list above) | rejections by reason |
+| `rm_ingest_batches_total` | counter | `code` = `200` \| `400` \| `413` \| `503` | batches by HTTP status |
+| `rm_ingest_batch_size` | histogram | — | items per batch (buckets 1, 10, 50, 100, 250, 500, 1000, 2500, 5000) |
+| `rm_ingest_produce_duration_seconds` | histogram | `result` = `ok` \| `error` | duration of `ProduceBatch` |
+| `rm_ingest_request_duration_seconds` | histogram | `code` | total handler duration |
 
 Logs (JSON, `slog`):
 
-- `warn` em `503` com `error`, `items`, `trace_id`.
-- `debug` por lote com `accepted`, `rejected`, `duration_ms` (não logue por item em `info`; o volume é alto).
-- `info` no start (endereços, brokers, `INGEST_MAX_BATCH`) e no shutdown.
+- `warn` on `503` with `error`, `items`, `trace_id`.
+- `debug` per batch with `accepted`, `rejected`, `duration_ms` (do not log per item at `info`; the volume is high).
+- `info` on start (addresses, brokers, `INGEST_MAX_BATCH`) and on shutdown.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `go build ./cmd/ingest` e `golangci-lint` passam.
-- [ ] `Validate` tem teste de tabela cobrindo cada um dos 8 `reason` de `events.md` (pelo menos um caso válido e um inválido por regra, incluindo bordas da bbox, `heading` 0 e 360, `phase` sem `ride_id` → `invalid_phase`, `ride_id` sem `phase` → `ride_id_without_phase`); nenhum outro código aparece na resposta.
-- [ ] Teste de unidade do handler com `Producer` falso: lote misto (válidos e inválidos) → `200` com `accepted` correto e `rejected` com os `index` originais e `reason`; lote vazio → `200 {"accepted":0,"rejected":[]}` sem chamar o produtor; JSON inválido → `400 invalid_body`; `items` ausente → `400`; mais de `INGEST_MAX_BATCH` itens → `413 batch_too_large`; corpo acima de 8 MiB → `413 body_too_large`; produtor com erro → `503 kafka_unavailable` no formato de erro do contrato.
-- [ ] O produtor falso recebe os registros na mesma ordem do lote, com `Key == entity_id` e valor decodificável como `LocationItem` idêntico ao enviado.
-- [ ] Teste de integração (`//go:build integration`, Redpanda `docker.redpanda.com/redpandadata/redpanda:v24.2.7`): o teste cria `locations` com 12 partições; envia lote de 300 itens (100 entidades × 3 `seq`) via `httptest` com o handler real; consome o tópico e confere: 300 registros, chave = `entity_id`, header `traceparent` presente (com um `TracerProvider` de teste configurado), e para cada entidade os `seq` aparecem em ordem crescente na sua partição.
-- [ ] Teste de integração de falha: com o broker parado (ou cliente apontando para porta fechada) o handler responde `503 kafka_unavailable` em até `produceTimeout` + 1 s.
-- [ ] A resposta `200` só é escrita depois do retorno de `ProduceBatch` (garantido pelo teste do produtor falso que bloqueia até um canal ser liberado: a resposta não chega antes).
-- [ ] Métricas `rm_ingest_items_total{result}`, `rm_ingest_rejected_total{reason}`, `rm_ingest_batches_total{code}` aparecem em `/metrics` do admin e são incrementadas corretamente (teste com `prometheus/testutil`).
-- [ ] `/readyz` retorna 503 quando o Kafka está inacessível e 200 quando acessível.
-- [ ] `SIGTERM` com lote em voo: o lote termina (ou responde 503) antes do processo sair; sai em ≤ 20 s.
+- [ ] `go build ./cmd/ingest` and `golangci-lint` pass.
+- [ ] `Validate` has a table test covering each of the 8 `reason` values from `events.md` (at least one valid and one invalid case per rule, including bbox edges, `heading` 0 and 360, `phase` without `ride_id` → `invalid_phase`, `ride_id` without `phase` → `ride_id_without_phase`); no other code appears in the response.
+- [ ] Handler unit test with a fake `Producer`: mixed batch (valid and invalid) → `200` with correct `accepted` and `rejected` with the original `index` values and `reason`; empty batch → `200 {"accepted":0,"rejected":[]}` without calling the producer; invalid JSON → `400 invalid_body`; missing `items` → `400`; more than `INGEST_MAX_BATCH` items → `413 batch_too_large`; body over 8 MiB → `413 body_too_large`; producer with error → `503 kafka_unavailable` in the contract's error format.
+- [ ] The fake producer receives the records in the same order as the batch, with `Key == entity_id` and a value decodable as `LocationItem` identical to what was sent.
+- [ ] Integration test (`//go:build integration`, Redpanda `docker.redpanda.com/redpandadata/redpanda:v24.2.7`): the test creates `locations` with 12 partitions; sends a batch of 300 items (100 entities × 3 `seq`) via `httptest` with the real handler; consumes the topic and checks: 300 records, key = `entity_id`, `traceparent` header present (with a test `TracerProvider` configured), and for each entity the `seq` values appear in increasing order in its partition.
+- [ ] Failure integration test: with the broker stopped (or the client pointing to a closed port) the handler responds `503 kafka_unavailable` within `produceTimeout` + 1 s.
+- [ ] The `200` response is only written after `ProduceBatch` returns (guaranteed by the fake producer test that blocks until a channel is released: the response does not arrive before).
+- [ ] Metrics `rm_ingest_items_total{result}`, `rm_ingest_rejected_total{reason}`, `rm_ingest_batches_total{code}` appear in the admin `/metrics` and are incremented correctly (test with `prometheus/testutil`).
+- [ ] `/readyz` returns 503 when Kafka is unreachable and 200 when reachable.
+- [ ] `SIGTERM` with an in-flight batch: the batch finishes (or responds 503) before the process exits; exits in ≤ 20 s.
 
-## Como testar
+## How to test
 
 ```bash
-go test ./internal/ingest/...                       # unidade
-go test -tags integration ./internal/ingest/...     # integração (Docker)
+go test ./internal/ingest/...                       # unit
+go test -tags integration ./internal/ingest/...     # integration (Docker)
 make lint
 
-# manual, com Redpanda local em localhost:9092 e tópico criado:
+# manual, with local Redpanda at localhost:9092 and topic created:
 KAFKA_BROKERS=localhost:9092 OTEL_EXPORTER_OTLP_ENDPOINT= go run ./cmd/ingest
 curl -s localhost:8080/v1/locations -H 'content-type: application/json' -d '{"items":[
  {"entity_id":"driver:42","kind":"driver","seq":1,"lat":-22.97,"lng":-43.18,"speed_kmh":30,"heading":90,"sim_ts_ms":1765400000000,"sent_at_ms":1765400000000},
@@ -233,17 +233,17 @@ curl -s localhost:8080/v1/locations -H 'content-type: application/json' -d '{"it
 curl -s localhost:9090/metrics | grep rm_ingest_
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Responder antes do ack.** Usar `Produce` assíncrono com callback e responder antes quebra a garantia de ordem por entidade (o simulador mandaria o próximo lote com o anterior ainda em voo). Use `ProduceSync` e responda depois.
-- **`rejected: null`.** Inicialize com slice vazio; o simulador e o k6 (Q02) esperam array.
-- **Índices.** `index` é a posição no lote **original**, não na lista de aceitos.
-- **Paralelizar o produce do lote** (goroutines por item) embaralha a ordem por chave. Um `ProduceSync` por lote.
-- **Usar o `r.Context()` sem timeout** deixa a requisição presa se o broker sumir; use `produceTimeout`.
-- **Auto-criação de tópico.** No cluster ela é desligada; nos testes crie `locations` com `kadm` antes de produzir, senão o produce falha ou cria com 1 partição e o teste de ordem por partição perde sentido.
-- **Validação de float.** `encoding/json` não decodifica `NaN`, mas use `math.IsNaN/IsInf` mesmo assim (itens construídos em teste).
-- **Limite de corpo.** `MaxBytesReader` só dispara durante a leitura; trate `*http.MaxBytesError` com `errors.As` antes do caso genérico `invalid_body`.
-- **Métrica `accepted` antes do ack.** Incremente `rm_ingest_items_total{result="accepted"}` só depois do produce bem-sucedido; em 503 os itens válidos não contam como aceitos.
+- **Responding before the ack.** Using async `Produce` with a callback and responding before breaks the per-entity ordering guarantee (the simulator would send the next batch with the previous one still in flight). Use `ProduceSync` and respond afterwards.
+- **`rejected: null`.** Initialize with an empty slice; the simulator and k6 (Q02) expect an array.
+- **Indexes.** `index` is the position in the **original** batch, not in the accepted list.
+- **Parallelizing the batch produce** (goroutines per item) shuffles the per-key order. One `ProduceSync` per batch.
+- **Using `r.Context()` without a timeout** leaves the request stuck if the broker disappears; use `produceTimeout`.
+- **Topic auto-creation.** In the cluster it is disabled; in tests create `locations` with `kadm` before producing, otherwise the produce fails or creates it with 1 partition and the per-partition ordering test loses its meaning.
+- **Float validation.** `encoding/json` does not decode `NaN`, but use `math.IsNaN/IsInf` anyway (items constructed in tests).
+- **Body limit.** `MaxBytesReader` only triggers during reading; handle `*http.MaxBytesError` with `errors.As` before the generic `invalid_body` case.
+- **`accepted` metric before the ack.** Increment `rm_ingest_items_total{result="accepted"}` only after a successful produce; on 503 the valid items do not count as accepted.
 
-## Notas do implementador
+## Implementer notes
 

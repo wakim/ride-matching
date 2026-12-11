@@ -8,58 +8,57 @@ depends_on: [F02]
 contracts: [http-api.md, temporal.md, database.md, valkey.md, config.md, events.md]
 ---
 
-## Contexto
+## Context
 
-A Ride API é a porta de **comandos** do sistema (ADR-01): o painel (e, em teoria, apps reais) pede corridas, aceita/recusa ofertas em nome do motorista (ADR-08), marca chegada/início/fim no modo manual, cancela e troca o modo da corrida (Update `set-mode`). Cada comando vira um start de `RideWorkflow` ou um Update síncrono no Temporal; a resposta HTTP reflete o resultado do handler do workflow. Ela também serve o **snapshot** de leitura (`GET /v1/rides?status=active`) que o painel e o simulador usam ao (re)conectar, e emite tokens de dev.
+The Ride API is the system's **command** port (ADR-01): the dashboard (and, in theory, real apps) requests rides, accepts/declines offers on behalf of the driver (ADR-08), marks arrival/start/end in manual mode, cancels, and changes the ride mode (Update `set-mode`). Each command becomes a start of `RideWorkflow` or a synchronous Update in Temporal; the HTTP response reflects the result of the workflow handler. It also serves the read **snapshot** (`GET /v1/rides?status=active`) that the dashboard and simulator use when (re)connecting, and issues dev tokens.
 
-Esta tarefa roda em paralelo com o workflow (B04): os testes usam um cliente Temporal falso e, na integração, um workflow falso registrado com o mesmo nome e os mesmos Updates.
+This task runs in parallel with the workflow (B04): the tests use a fake Temporal client and, in integration, a fake workflow registered with the same name and the same Updates.
 
-## Objetivo
+## Objective
+Deliver `cmd/rideapi` + `internal/rideapi` implementing exactly the routes from `http-api.md#ride-api-rideapi-base-v1`, with `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`, idempotent start, Updates with the UpdateIDs from `temporal.md`, mapping of validator rejections to `409 <code>`, authorization via dev token, and a consistent snapshot.
 
-Entregar `cmd/rideapi` + `internal/rideapi` implementando exatamente as rotas de `http-api.md#ride-api`, com `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`, start idempotente, Updates com os UpdateIDs de `temporal.md`, mapeamento de recusas de validator para `409 <código>`, autorização por token de dev e snapshot consistente.
+## Scope
 
-## Escopo
+**In scope**
+- HTTP server on `HTTP_ADDR` (`:8080`), admin on `ADMIN_ADDR` (`:9090`).
+- Routes `/v1/rides…`, `/v1/offers…`, `/v1/dev/token`.
+- Reads from Postgres (snapshot, ride view, offer, authorization) and Valkey (`GEOPOS`, `trip:{ride_id}`). **No writes** to Postgres or Valkey: `rides.mode` and `ride:{ride_id}:mode` are written by the worker's `SetMode` activity, triggered by the `set-mode` Update (CHANGES.md C11).
+- Unit tests (fakes) and integration tests (Postgres, Valkey, Temporal dev server).
 
-**Dentro**
-- Servidor HTTP em `HTTP_ADDR` (`:8080`), admin em `ADMIN_ADDR` (`:9090`).
-- Rotas `/v1/rides…`, `/v1/offers…`, `/v1/dev/token`.
-- Leitura em Postgres (snapshot, ride view, oferta, autorização) e Valkey (`GEOPOS`, `trip:{ride_id}`). **Nenhuma escrita** em Postgres ou Valkey: `rides.mode` e `ride:{ride_id}:mode` são gravados pela activity `SetMode` do worker, acionada pelo Update `set-mode` (CHANGES.md C11).
-- Testes de unidade (fakes) e de integração (Postgres, Valkey, Temporal dev server).
-
-**Fora**
+**Out of scope**
 - Workflow (B04), activities (B05/B06).
 - Deploy (I06). Gateway/WebSocket (B10).
 
-## Arquivos
+## Files
 
-Somente `cmd/rideapi/**` e `internal/rideapi/**`:
+Only `cmd/rideapi/**` and `internal/rideapi/**`:
 
-| Arquivo | Conteúdo |
+| File | Content |
 |---|---|
-| `cmd/rideapi/main.go` | config, dependências, servidores, shutdown |
-| `internal/rideapi/server.go` | `Server`, `New(deps)`, `Handler()` (mux com as rotas), middleware de métricas/log/trace |
-| `internal/rideapi/auth.go` | middleware JWT (devauth), `requireRole` |
+| `cmd/rideapi/main.go` | config, dependencies, servers, shutdown |
+| `internal/rideapi/server.go` | `Server`, `New(deps)`, `Handler()` (mux with the routes), metrics/log/trace middleware |
+| `internal/rideapi/auth.go` | JWT middleware (devauth), `requireRole` |
 | `internal/rideapi/rides.go` | `POST /v1/rides`, `GET /v1/rides`, `GET /v1/rides/{id}`, `PUT /v1/rides/{id}/mode` |
 | `internal/rideapi/commands.go` | `arrived`, `start`, `complete`, `cancel` |
 | `internal/rideapi/offers.go` | `accept`, `reject` |
 | `internal/rideapi/devtoken.go` | `POST /v1/dev/token` |
-| `internal/rideapi/temporal.go` | interface `Temporal` + adaptador do SDK + classificação de erros |
-| `internal/rideapi/store.go` | interface `Store` + implementação Postgres |
-| `internal/rideapi/geo.go` | interface `Positions` + implementação Valkey |
-| `internal/rideapi/timing.go` | montagem de `ride.Timing` a partir do ambiente |
+| `internal/rideapi/temporal.go` | `Temporal` interface + SDK adapter + error classification |
+| `internal/rideapi/store.go` | `Store` interface + Postgres implementation |
+| `internal/rideapi/geo.go` | `Positions` interface + Valkey implementation |
+| `internal/rideapi/timing.go` | assembly of `ride.Timing` from the environment |
 | `internal/rideapi/errors.go` | `writeError(w, status, code, msg)` |
-| `internal/rideapi/metrics.go` | métricas |
-| `internal/rideapi/*_test.go` | testes |
+| `internal/rideapi/metrics.go` | metrics |
+| `internal/rideapi/*_test.go` | tests |
 
-## Especificação
+## Specification
 
-### 1. Dependências (interfaces para teste)
+### 1. Dependencies (interfaces for testing)
 
 ```go
 type Temporal interface {
-    // alreadyStarted=true quando o SDK devolve WorkflowExecutionAlreadyStarted.
+    // alreadyStarted=true when the SDK returns WorkflowExecutionAlreadyStarted.
     StartRide(ctx context.Context, in ride.RideInput) (alreadyStarted bool, err error)
-    // Envia o Update e espera o resultado (WaitForStage = Completed); decodifica em out.
+    // Sends the Update and waits for the result (WaitForStage = Completed); decodes into out.
     Update(ctx context.Context, rideID, name, updateID string, arg, out any) error
 }
 
@@ -76,7 +75,7 @@ type Positions interface {
 }
 ```
 
-Adaptador do SDK (`temporal.go`):
+SDK adapter (`temporal.go`):
 
 ```go
 func (t *sdkTemporal) StartRide(ctx context.Context, in ride.RideInput) (bool, error) {
@@ -101,55 +100,55 @@ func (t *sdkTemporal) Update(ctx context.Context, rideID, name, updateID string,
 }
 ```
 
-`classify` devolve um destes erros tipados:
+`classify` returns one of these typed errors:
 
-| Situação | Erro | Como detectar |
+| Situation | Error | How to detect |
 |---|---|---|
-| Recusa do validator ou erro do handler com mensagem = código conhecido (`offer_not_current`, `invalid_state`, `too_far`) | `RejectedError{Code}` | `errors.As(err, &*temporal.ApplicationError)` e `appErr.Message()` ∈ códigos (use `Message()`, não `Error()`, que pode ter prefixos) |
-| Workflow inexistente ou já fechado | `ErrWorkflowGone` | `*serviceerror.NotFound` ou mensagem "workflow execution already completed" |
-| Prazo estourado | `ErrTimeout` | `context.DeadlineExceeded` |
-| Resto | erro genérico | — |
+| Validator rejection or handler error with message = known code (`offer_not_current`, `invalid_state`, `too_far`) | `RejectedError{Code}` | `errors.As(err, &*temporal.ApplicationError)` and `appErr.Message()` ∈ codes (use `Message()`, not `Error()`, which may have prefixes) |
+| Nonexistent or already closed workflow | `ErrWorkflowGone` | `*serviceerror.NotFound` or message "workflow execution already completed" |
+| Deadline exceeded | `ErrTimeout` | `context.DeadlineExceeded` |
+| Other | generic error | — |
 
-Cada Update usa `ctx` com timeout de 30 s.
+Each Update uses `ctx` with a 30 s timeout.
 
-### 2. Autenticação e autorização
+### 2. Authentication and authorization
 
-- Header `Authorization: Bearer <jwt>`, validado com `devauth` (HS256, `DEV_JWT_SECRET`). Claims: `role` (`ops`|`driver`|`passenger`), `driver_id`, `passenger_id`, `exp`.
-- Sem header/token inválido/expirado → `401 {"error":"unauthorized"}`. Papel não permitido para a rota → `403 {"error":"forbidden"}`. Ambos são erros genéricos do contrato (`http-api.md`, CHANGES.md C19).
-- Temporal, Postgres ou Valkey indisponível → `503 {"error":"dependency_unavailable"}` (C19) em qualquer rota.
-- Regras por rota (tabela de `http-api.md`):
+- Header `Authorization: Bearer <jwt>`, validated with `devauth` (HS256, `DEV_JWT_SECRET`). Claims: `role` (`ops`|`driver`|`passenger`), `driver_id`, `passenger_id`, `exp`.
+- Missing header, invalid or expired token → `401 {"error":"unauthorized"}`. Role not allowed for the route → `403 {"error":"forbidden"}`. Both are generic contract errors (`http-api.md`, CHANGES.md C19).
+- Temporal, Postgres, or Valkey unavailable → `503 {"error":"dependency_unavailable"}` (C19) on any route.
+- Per-route rules (table from `http-api.md`):
 
-| Rota | Permitido |
+| Route | Allowed |
 |---|---|
-| `POST /v1/rides` | `ops`; `passenger` só se `body.passenger_id == token.passenger_id` (senão 403 `forbidden`) |
+| `POST /v1/rides` | `ops`; `passenger` only if `body.passenger_id == token.passenger_id` (otherwise 403 `forbidden`) |
 | `GET /v1/rides`, `GET /v1/rides/{id}`, `PUT /v1/rides/{id}/mode` | `ops` |
-| `POST /v1/offers/{offer_id}/accept|reject` | `driver` com `token.driver_id == offers.driver_id` (senão 403 `not_your_offer`) |
-| `POST /v1/rides/{id}/arrived|start|complete` | `ops`, ou `driver` com `token.driver_id == rides.driver_id` (senão 403 `forbidden`) |
-| `POST /v1/rides/{id}/cancel` | `ops`, ou `passenger` com `token.passenger_id == rides.passenger_id` |
-| `POST /v1/dev/token` | sem auth, só se `DEV_MODE=true` |
+| `POST /v1/offers/{offer_id}/accept|reject` | `driver` with `token.driver_id == offers.driver_id` (otherwise 403 `not_your_offer`) |
+| `POST /v1/rides/{id}/arrived|start|complete` | `ops`, or `driver` with `token.driver_id == rides.driver_id` (otherwise 403 `forbidden`) |
+| `POST /v1/rides/{id}/cancel` | `ops`, or `passenger` with `token.passenger_id == rides.passenger_id` |
+| `POST /v1/dev/token` | no auth, only if `DEV_MODE=true` |
 
-### 3. Rotas
+### 3. Routes
 
-Mux do Go 1.22+ (`mux.HandleFunc("POST /v1/rides", …)`, `r.PathValue("id")`). Erros sempre `{"error":"<codigo>","message":"<texto>"}`. Tipos de request/response de `internal/contracts/api`.
+Go 1.22+ mux (`mux.HandleFunc("POST /v1/rides", …)`, `r.PathValue("id")`). Errors always `{"error":"<codigo>","message":"<texto>"}`. Request/response types from `internal/contracts/api`.
 
 #### `POST /v1/rides`
 
-Ordem de validação:
+Validation order:
 1. auth (ops/passenger).
-2. `Idempotency-Key` ausente ou vazio → `400 missing_idempotency_key`.
-3. Corpo `{passenger_id, pickup:LatLng, dest:LatLng}`: JSON inválido, `passenger_id < 1`, coordenadas ausentes/NaN → `400 invalid_body`.
-4. `pickup` ou `dest` fora da bounding box do Rio (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`) → `422 outside_area`.
-5. `Store.PassengerExists` falso → `400 invalid_body` ("unknown passenger").
-6. `rideID := uuid.NewSHA1(RIDE_ID_NAMESPACE, []byte(idempotencyKey))` (UUIDv5; namespace default `6f1c1f7e-3f1e-4f3a-9f5e-2b7f0c1d2e3a`).
+2. Missing or empty `Idempotency-Key` → `400 missing_idempotency_key`.
+3. Body `{passenger_id, pickup:LatLng, dest:LatLng}`: invalid JSON, `passenger_id < 1`, missing/NaN coordinates → `400 invalid_body`.
+4. `pickup` or `dest` outside Rio's bounding box (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`) → `422 outside_area`.
+5. `Store.PassengerExists` false → `400 invalid_body` ("unknown passenger").
+6. `rideID := uuid.NewSHA1(RIDE_ID_NAMESPACE, []byte(idempotencyKey))` (UUIDv5; default namespace `6f1c1f7e-3f1e-4f3a-9f5e-2b7f0c1d2e3a`).
 7. `Temporal.StartRide(ctx, ride.RideInput{RideID, PassengerID, Pickup, Dest, Timing})`.
-   - novo → `201 {"ride_id": "…"}`;
-   - `alreadyStarted` → `200 {"ride_id": "…"}` (mesma chave → mesmo `ride_id`; o corpo da 2ª requisição é ignorado);
-   - erro → `503 {"error":"dependency_unavailable"}`.
+   - new → `201 {"ride_id": "…"}`;
+   - `alreadyStarted` → `200 {"ride_id": "…"}` (same key → same `ride_id`; the body of the 2nd request is ignored);
+   - error → `503 {"error":"dependency_unavailable"}`.
 
-`Timing` (`timing.go`, calculado uma vez no start):
+`Timing` (`timing.go`, calculated once at start):
 
 ```go
-warp := time.Duration(TIME_WARP)                      // inteiro ≥ 1
+warp := time.Duration(TIME_WARP)                      // integer ≥ 1
 ride.Timing{
     OfferTimeout: time.Duration(OFFER_TIMEOUT_S) * time.Second / warp,   // 10 s
     MaxRounds:    MAX_ROUNDS,                                            // 5
@@ -160,12 +159,12 @@ ride.Timing{
 }
 ```
 
-Config inválida (`TIME_WARP < 1`, lista de raios vazia ou não numérica) → o processo não sobe.
+Invalid config (`TIME_WARP < 1`, empty or non-numeric radius list) → the process does not start.
 
 #### `GET /v1/rides?status=active`
 
-- Só `status=active` é suportado; outro valor ou ausente → `400 invalid_query` (erro genérico do contrato, C19).
-- `Store.Snapshot`: **uma transação** `REPEATABLE READ READ ONLY` com as três consultas de `database.md`:
+- Only `status=active` is supported; any other value or absent → `400 invalid_query` (generic contract error, C19).
+- `Store.Snapshot`: **one transaction** `REPEATABLE READ READ ONLY` with the three queries from `database.md`:
   ```sql
   SELECT id, passenger_id, status, mode, driver_id, pickup_lat, pickup_lng, dest_lat, dest_lng,
          dist_m, fare_cents, version, created_at, updated_at
@@ -174,104 +173,104 @@ Config inválida (`TIME_WARP < 1`, lista de raios vazia ou não numérica) → o
     FROM offers WHERE status = 'PENDING' AND expires_at > now();
   SELECT id, status FROM drivers WHERE status <> 'AVAILABLE';
   ```
-- `as_of_ms` = relógio real **antes** da primeira consulta.
-- Resposta `200 Snapshot{as_of_ms, rides:[RideView], offers:[OfferView], drivers:[{id,status}]}`; listas vazias como `[]`, nunca `null`.
+- `as_of_ms` = real clock **before** the first query.
+- Response `200 Snapshot{as_of_ms, rides:[RideView], offers:[OfferView], drivers:[{id,status}]}`; empty lists as `[]`, never `null`.
 
 #### `GET /v1/rides/{id}`
 
-`id` não é UUID ou não existe → `404 not_found`. Senão `200 RideView` (`dist_m`/`fare_cents`/`driver_id` **omitidos** quando nulos, `omitempty`, C12; `pickup`/`dest` como `LatLng`). O mesmo vale para os `RideView` do snapshot.
+`id` is not a UUID or does not exist → `404 not_found`. Otherwise `200 RideView` (`dist_m`/`fare_cents`/`driver_id` **omitted** when null, `omitempty`, C12; `pickup`/`dest` as `LatLng`). The same applies to the `RideView`s in the snapshot.
 
-#### `POST /v1/offers/{offer_id}/accept` e `/reject`
+#### `POST /v1/offers/{offer_id}/accept` and `/reject`
 
-1. auth `driver`.
-2. `offer_id` no formato `<uuid>:<int>`; senão `404 not_found`.
-3. `Store.GetOffer` → `404 not_found` se não existe.
+1. authenticate `driver`.
+2. `offer_id` in the format `<uuid>:<int>`; otherwise `404 not_found`.
+3. `Store.GetOffer` → `404 not_found` if it does not exist.
 4. `token.driver_id != offer.driver_id` → `403 not_your_offer`.
 5. `Temporal.Update(ctx, offer.RideID, "answer-offer", offerID, ride.AnswerOfferInput{OfferID, DriverID: token.driver_id, Accepted: true|false}, &res)`.
    - accept: `res.Status == "ASSIGNED"` → `200 {"status":"ASSIGNED","ride_id":"…"}`; `"LOST"` → `409 offer_lost`.
    - reject: `"REJECTED"` → `200 {"status":"REJECTED"}`.
    - `RejectedError{offer_not_current}` → `409 offer_not_current`.
-   - `ErrWorkflowGone` → `409 offer_not_current` (a corrida já terminou).
-   - outro → `503 dependency_unavailable`.
+   - `ErrWorkflowGone` → `409 offer_not_current` (the ride has already ended).
+   - other → `503 dependency_unavailable`.
 
-UpdateID = `offer_id` (o Temporal deduplica cliques repetidos: a 2ª chamada recebe o mesmo resultado).
+UpdateID = `offer_id` (Temporal deduplicates repeated clicks: the 2nd call receives the same result).
 
-#### `POST /v1/rides/{id}/arrived` (manual ou forçado)
+#### `POST /v1/rides/{id}/arrived` (manual or forced)
 
-1. auth (ops ou driver da corrida); `Store.GetRide` → `404 not_found`.
-2. `rides.driver_id` nulo → `409 invalid_state`.
-3. `Positions.DriverPos(driver_id)` (`GEOPOS drivers:all <driver_id>`; resposta em **lng, lat**) → sem posição → `409 no_position`.
-4. `Update(…, "arrived", rideID+":arrived", ride.ArrivedInput{At: pos}, &res)` → `200 {"status":"ARRIVED"}`; recusa → `409 invalid_state` / `409 too_far`; `ErrWorkflowGone` → `409 invalid_state`.
+1. authenticate (ops or the ride's driver); `Store.GetRide` → `404 not_found`.
+2. `rides.driver_id` null → `409 invalid_state`.
+3. `Positions.DriverPos(driver_id)` (`GEOPOS drivers:all <driver_id>`; response in **lng, lat**) → no position → `409 no_position`.
+4. `Update(…, "arrived", rideID+":arrived", ride.ArrivedInput{At: pos}, &res)` → `200 {"status":"ARRIVED"}`; rejection → `409 invalid_state` / `409 too_far`; `ErrWorkflowGone` → `409 invalid_state`.
 
-UpdateID `{ride_id}:arrived` é o mesmo que o Processor usa no modo `auto`: se o Processor já enviou, a API recebe o resultado já existente.
+UpdateID `{ride_id}:arrived` is the same one the Processor uses in `auto` mode: if the Processor has already sent it, the API receives the already existing result.
 
 #### `POST /v1/rides/{id}/start`
 
-auth (ops ou driver da corrida); `Update(…, "start", rideID+":start", struct{}{}, &res)` → `200 {"status":"IN_PROGRESS"}`; recusa → `409 invalid_state`.
+authenticate (ops or the ride's driver); `Update(…, "start", rideID+":start", struct{}{}, &res)` → `200 {"status":"IN_PROGRESS"}`; rejection → `409 invalid_state`.
 
 #### `POST /v1/rides/{id}/complete`
 
-1. auth (ops ou driver da corrida); corrida existente; `driver_id` não nulo, senão `409 invalid_state`.
-2. Posição: `DriverPos` → ausente → `409 no_position`.
-3. Progresso: `HGETALL trip:{ride_id}` →
-   - se existe e `phase == "trip"`: `DistM = dist_m`; `DurS = (last_sim_ts_ms − trip_start_sim_ts_ms) / 1000` (0 se algum campo faltar ou der negativo);
-   - senão (Valkey reiniciou, hash expirou): **fallback** do contrato (CHANGES.md C17): `DistM = geo.Haversine(pickup, dest)`, `DurS = (agora − rides.updated_at) × TIME_WARP` em segundos (`updated_at` da corrida em `IN_PROGRESS`; 0 se negativo), log `WARN` e `rm_rideapi_trip_fallback_total` +1.
-4. `Update(…, "complete", rideID+":complete", ride.CompleteInput{At, DistM, DurS}, &res)` → `200 {"status":"COMPLETED","fare_cents":N}`; recusa → `409 invalid_state` / `409 too_far`.
+1. authenticate (ops or the ride's driver); existing ride; `driver_id` non-null, otherwise `409 invalid_state`.
+2. Position: `DriverPos` → absent → `409 no_position`.
+3. Progress: `HGETALL trip:{ride_id}` →
+   - if it exists and `phase == "trip"`: `DistM = dist_m`; `DurS = (last_sim_ts_ms − trip_start_sim_ts_ms) / 1000` (0 if any field is missing or is negative);
+   - otherwise (Valkey restarted, hash expired): **fallback** from the contract (CHANGES.md C17): `DistM = geo.Haversine(pickup, dest)`, `DurS = (now − rides.updated_at) × TIME_WARP` in seconds (`updated_at` of the ride in `IN_PROGRESS`; 0 if negative), `WARN` log and `rm_rideapi_trip_fallback_total` +1.
+4. `Update(…, "complete", rideID+":complete", ride.CompleteInput{At, DistM, DurS}, &res)` → `200 {"status":"COMPLETED","fare_cents":N}`; rejection → `409 invalid_state` / `409 too_far`.
 
 #### `POST /v1/rides/{id}/cancel`
 
-Corpo opcional `{reason}` (vazio → `"user"`; JSON inválido → `400 invalid_body`). `Update(…, "cancel", rideID+":cancel", ride.CancelInput{Reason}, &res)` → `200 {"status":"CANCELLED"}`; recusa → `409 invalid_state`; `ErrWorkflowGone` → `409 invalid_state`.
+Optional body `{reason}` (empty → `"user"`; invalid JSON → `400 invalid_body`). `Update(…, "cancel", rideID+":cancel", ride.CancelInput{Reason}, &res)` → `200 {"status":"CANCELLED"}`; rejection → `409 invalid_state`; `ErrWorkflowGone` → `409 invalid_state`.
 
 #### `PUT /v1/rides/{id}/mode`
 
-Contrato: CHANGES.md C11, `temporal.md` (Update `set-mode`). A Ride API **não** escreve em `rides` nem no Valkey.
+Contract: CHANGES.md C11, `temporal.md` (Update `set-mode`). The Ride API **does not** write to `rides` or to Valkey.
 
-1. auth ops. Corpo `{mode}` com `auto` ou `manual`; senão `400 invalid_body`.
-2. `Store.GetRide` → `404 not_found` se não existe.
-3. `Update(…, "set-mode", rideID+":mode:"+strconv.Itoa(ride.Version), ride.SetModeUpdateInput{Mode}, &res)`. O `{n}` do UpdateID é contador do chamador; aqui usamos `rides.version` lido no passo 2: cliques repetidos antes de o modo mudar deduplicam no Temporal, e cada `RideModeChanged` incrementa a versão, liberando o próximo `n`. (Dois `PUT` concorrentes com modos diferentes na mesma versão: o segundo recebe o resultado do primeiro; aceitável, o painel reflete o modo pelo evento.)
-4. Sucesso → `204`. Recusa `invalid_state` (corrida terminal) → `409 invalid_state`; `ErrWorkflowGone` → `409 invalid_state`; outro → `503 dependency_unavailable`.
-5. Quem grava `rides.mode`, `ride:{ride_id}:mode` e emite `RideModeChanged` é a activity `SetMode` (B06).
+1. authenticate ops. Body `{mode}` with `auto` or `manual`; otherwise `400 invalid_body`.
+2. `Store.GetRide` → `404 not_found` if it does not exist.
+3. `Update(…, "set-mode", rideID+":mode:"+strconv.Itoa(ride.Version), ride.SetModeUpdateInput{Mode}, &res)`. The `{n}` in the UpdateID is a caller counter; here we use `rides.version` read in step 2: repeated clicks before the mode changes deduplicate in Temporal, and each `RideModeChanged` increments the version, releasing the next `n`. (Two concurrent `PUT`s with different modes on the same version: the second receives the first's result; acceptable, the dashboard reflects the mode from the event.)
+4. Success → `204`. Rejection `invalid_state` (terminal ride) → `409 invalid_state`; `ErrWorkflowGone` → `409 invalid_state`; other → `503 dependency_unavailable`.
+5. The `SetMode` activity (B06) is what writes `rides.mode`, `ride:{ride_id}:mode`, and emits `RideModeChanged`.
 
 #### `POST /v1/dev/token`
 
-- Registrada **só** com `DEV_MODE=true` (senão 404). Sem auth.
-- Corpo `{"role":"driver","id":42}` | `{"role":"passenger","id":7}` | `{"role":"ops"}`. Role inválida, `id < 1` para driver/passenger → `400 invalid_body`.
-- `devauth` emite HS256 com `exp = now + 12h` e o claim `driver_id`/`passenger_id` conforme o papel → `200 {"token":"…"}`.
+- Registered **only** with `DEV_MODE=true` (otherwise 404). No auth.
+- Body `{"role":"driver","id":42}` | `{"role":"passenger","id":7}` | `{"role":"ops"}`. Invalid role, `id < 1` for driver/passenger → `400 invalid_body`.
+- `devauth` issues HS256 with `exp = now + 12h` and the `driver_id`/`passenger_id` claim according to the role → `200 {"token":"…"}`.
 
-### 4. Métricas, traces, logs
+### 4. Metrics, traces, logs
 
-- Middleware em toda rota: label `route` = padrão do mux (ex.: `POST /v1/offers/{offer_id}/accept`), nunca o path cru.
-- Traces: propagação W3C de entrada (`otelhttp`) e o interceptor OTel do cliente Temporal (`temporalx`) liga a requisição ao workflow.
+- Middleware on every route: `route` label = mux pattern (e.g., `POST /v1/offers/{offer_id}/accept`), never the raw path.
+- Traces: incoming W3C propagation (`otelhttp`) and the Temporal client's OTel interceptor (`temporalx`) links the request to the workflow.
 
-## Métricas e logs
+## Metrics and logs
 
-| Métrica | Tipo | Labels |
+| Metric | Type | Labels |
 |---|---|---|
-| `rm_rideapi_requests_total` | counter | `route`, `code` (status HTTP) |
+| `rm_rideapi_requests_total` | counter | `route`, `code` (HTTP status) |
 | `rm_rideapi_request_seconds` | histogram | `route` |
 | `rm_rideapi_workflow_starts_total` | counter | `result` = `started`, `already_started`, `error` |
 | `rm_rideapi_updates_total` | counter | `update` (`answer-offer`, `arrived`, `start`, `complete`, `cancel`, `set-mode`), `result` = `ok`, `rejected`, `gone`, `error` |
 | `rm_rideapi_trip_fallback_total` | counter | — |
 
-Todas com `service="rideapi"`. Logs JSON por requisição: `route`, `code`, `duration_ms`, `trace_id`, e `ride_id`/`driver_id`/`offer_id` quando houver; `WARN` em recusas de validator com o código.
+All with `service="rideapi"`. JSON logs per request: `route`, `code`, `duration_ms`, `trace_id`, and `ride_id`/`driver_id`/`offer_id` when present; `WARN` on validator rejections with the code.
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] Todas as rotas da tabela de `http-api.md#ride-api` com corpos, códigos de sucesso e códigos de erro exatos.
-- [ ] `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`; mesma chave → mesmo `ride_id` com `200`; `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, conflito `FAIL`, task queue `ride`.
-- [ ] `Timing` montado do ambiente e dividido por `TIME_WARP`, inclusive `RoundBackoff = 3 s / TIME_WARP`.
-- [ ] UpdateIDs exatos: `offer_id`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`.
-- [ ] `PUT /mode` só envia o Update `set-mode`; nenhuma escrita em Postgres ou Valkey em toda a API (C11).
-- [ ] Erros genéricos `401 unauthorized`, `403 forbidden`, `400 invalid_query`, `503 dependency_unavailable`; campos opcionais omitidos (C12, C19).
-- [ ] Recusas de validator viram `409` com o código da recusa; `LOST` vira `409 offer_lost`.
-- [ ] `token.driver_id` conferido contra a oferta (`403 not_your_offer`) e contra a corrida.
-- [ ] `arrived`/`complete` anexam `GEOPOS` (`409 no_position` sem posição) e `trip:{ride_id}` com o fallback haversine + `updated_at` × `TIME_WARP` (C17).
-- [ ] Snapshot numa transação `REPEATABLE READ`, `as_of_ms` antes das consultas.
-- [ ] `/v1/dev/token` só com `DEV_MODE=true`.
-- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal `CheckHealth`), `/metrics` no admin; shutdown gracioso ≤ 20 s.
-- [ ] Testes de unidade e de integração passando.
+- [ ] All routes in the `http-api.md#ride-api-rideapi-base-v1` table with exact bodies, success codes, and error codes.
+- [ ] `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`; same key → same `ride_id` with `200`; `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, conflict `FAIL`, task queue `ride`.
+- [ ] `Timing` built from the environment and divided by `TIME_WARP`, including `RoundBackoff = 3 s / TIME_WARP`.
+- [ ] Exact UpdateIDs: `offer_id`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`.
+- [ ] `PUT /mode` only sends the `set-mode` Update; no writes to Postgres or Valkey anywhere in the API (C11).
+- [ ] Generic errors `401 unauthorized`, `403 forbidden`, `400 invalid_query`, `503 dependency_unavailable`; optional fields omitted (C12, C19).
+- [ ] Validator rejections become `409` with the rejection code; `LOST` becomes `409 offer_lost`.
+- [ ] `token.driver_id` checked against the offer (`403 not_your_offer`) and against the ride.
+- [ ] `arrived`/`complete` attach `GEOPOS` (`409 no_position` without position) and `trip:{ride_id}` with the haversine fallback + `updated_at` × `TIME_WARP` (C17).
+- [ ] Snapshot in a `REPEATABLE READ` transaction, `as_of_ms` before the queries.
+- [ ] `/v1/dev/token` only with `DEV_MODE=true`.
+- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal `CheckHealth`), `/metrics` on the admin; graceful shutdown ≤ 20 s.
+- [ ] Unit and integration tests passing.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/rideapi/... ./cmd/rideapi/... -race -count=1
@@ -279,40 +278,40 @@ go test -tags integration ./internal/rideapi/... -race -count=1
 make lint
 ```
 
-Unidade (`httptest` + fakes de `Temporal`, `Store`, `Positions`; tokens emitidos com `devauth` e um segredo de teste):
+Unit (`httptest` + fakes for `Temporal`, `Store`, `Positions`; tokens issued with `devauth` and a test secret):
 
-1. `POST /v1/rides`: sem chave → 400 `missing_idempotency_key`; corpo ruim → 400 `invalid_body`; fora do Rio → 422 `outside_area`; ok → 201 e o fake recebeu `RideID == uuid.NewSHA1(ns, key)` e `Timing` com `TIME_WARP=10` → `OfferTimeout = 1s`, `ArrivalWait = 30s`, `RoundBackoff = 300ms`; fake devolve erro → 503 `dependency_unavailable`; fake devolve `alreadyStarted` → 200 com o mesmo `ride_id`; passageiro com `passenger_id` de outro → 403.
-2. Accept: oferta de outro motorista → 403 `not_your_offer`; oferta inexistente → 404; fake devolve `ASSIGNED` → 200 com `ride_id`; `LOST` → 409 `offer_lost`; `RejectedError{offer_not_current}` → 409 `offer_not_current`; UpdateID enviado = `offer_id`; `Accepted=true`.
+1. `POST /v1/rides`: no key → 400 `missing_idempotency_key`; bad body → 400 `invalid_body`; outside Rio → 422 `outside_area`; ok → 201 and the fake received `RideID == uuid.NewSHA1(ns, key)` and `Timing` with `TIME_WARP=10` → `OfferTimeout = 1s`, `ArrivalWait = 30s`, `RoundBackoff = 300ms`; fake returns an error → 503 `dependency_unavailable`; fake returns `alreadyStarted` → 200 with the same `ride_id`; passenger with someone else's `passenger_id` → 403.
+2. Accept: offer from another driver → 403 `not_your_offer`; nonexistent offer → 404; fake returns `ASSIGNED` → 200 with `ride_id`; `LOST` → 409 `offer_lost`; `RejectedError{offer_not_current}` → 409 `offer_not_current`; UpdateID sent = `offer_id`; `Accepted=true`.
 3. Reject → 200 `REJECTED`, `Accepted=false`.
-4. Arrived: sem posição → 409 `no_position`; com posição → o fake recebe `At` com lat/lng **na ordem certa**; recusa `too_far` → 409 `too_far`; UpdateID `{id}:arrived`.
-5. Complete: com `trip:{id}` (`dist_m=5000`, `trip_start_sim_ts_ms=1000`, `last_sim_ts_ms=601000`) → `DistM=5000`, `DurS=600`; sem hash, `TIME_WARP=10` e `updated_at` = agora − 60 s (relógio falso) → `DistM = haversine(pickup, dest)`, `DurS = 600`, métrica incrementada; sem posição → 409 `no_position`; resposta inclui `fare_cents`.
-6. Cancel: sem corpo → `Reason="user"`; recusa → 409 `invalid_state`; passageiro de outra corrida → 403.
-7. Mode: inválido → 400; corrida inexistente → 404; ok → 204 e o fake `Temporal` recebeu `Update("set-mode", UpdateID "<id>:mode:<version>", {Mode})`; recusa `invalid_state` → 409; `Store`/`Positions` não têm métodos de escrita.
-8. Dev token: `DEV_MODE=false` → 404; `{"role":"driver","id":42}` → token válido com `driver_id=42` e `exp` ≈ 12 h.
-9. Auth: sem token → 401 `unauthorized`; `driver` em rota `ops` → 403 `forbidden`; `GET /v1/rides?status=x` → 400 `invalid_query`; `GET /v1/rides/{id}` de corrida sem motorista → JSON sem as chaves `driver_id`, `dist_m`, `fare_cents` (C12).
-10. Métricas: `rm_rideapi_requests_total{route="POST /v1/rides",code="201"}` incrementa.
+4. Arrived: no position → 409 `no_position`; with position → the fake receives `At` with lat/lng **in the right order**; rejection `too_far` → 409 `too_far`; UpdateID `{id}:arrived`.
+5. Complete: with `trip:{id}` (`dist_m=5000`, `trip_start_sim_ts_ms=1000`, `last_sim_ts_ms=601000`) → `DistM=5000`, `DurS=600`; without hash, `TIME_WARP=10` and `updated_at` = now − 60 s (fake clock) → `DistM = haversine(pickup, dest)`, `DurS = 600`, metric incremented; no position → 409 `no_position`; response includes `fare_cents`.
+6. Cancel: no body → `Reason="user"`; rejection → 409 `invalid_state`; passenger from another ride → 403.
+7. Mode: invalid → 400; nonexistent ride → 404; ok → 204 and the `Temporal` fake received `Update("set-mode", UpdateID "<id>:mode:<version>", {Mode})`; rejection `invalid_state` → 409; `Store`/`Positions` have no write methods.
+8. Dev token: `DEV_MODE=false` → 404; `{"role":"driver","id":42}` → valid token with `driver_id=42` and `exp` ≈ 12 h.
+9. Auth: no token → 401 `unauthorized`; `driver` on an `ops` route → 403 `forbidden`; `GET /v1/rides?status=x` → 400 `invalid_query`; `GET /v1/rides/{id}` for a ride without a driver → JSON without the `driver_id`, `dist_m`, `fare_cents` keys (C12).
+10. Metrics: `rm_rideapi_requests_total{route="POST /v1/rides",code="201"}` increments.
 
-Integração (testcontainers: `postgres:16`, `valkey/valkey:8.0`, `temporalio/temporal` com `server start-dev`; schema de `db/migrations` se existir, senão cópia do schema de `database.md`):
+Integration (testcontainers: `postgres:16`, `valkey/valkey:8.0`, `temporalio/temporal` with `server start-dev`; schema from `db/migrations` if it exists, otherwise a copy of the schema from `database.md`):
 
-11. **Workflow falso**: o teste sobe um worker na task queue `ride` com um workflow registrado como `RideWorkflow` que implementa os 6 Updates com validators simples (`set-mode` guarda o modo; `answer-offer` aceita só a oferta `"<ride>:1"` (seq 1) e conta execuções do handler numa variável exposta por uma Query de teste).
-12. `POST /v1/rides` duas vezes com a mesma chave → 201 e 200, mesmo `ride_id`, uma única execução `ride-{ride_id}`.
-13. Accept duas vezes (mesmo `offer_id`) → as duas 200 `ASSIGNED`, handler executado **uma** vez (deduplicação por UpdateID). Oferta errada → 409 `offer_not_current` vindo do validator real do Temporal.
-14. Snapshot com dados reais: corrida ativa, oferta `PENDING` válida, oferta vencida (não aparece), motorista `ON_TRIP`; corrida `COMPLETED` não aparece.
-15. Arrived/complete manuais lendo `GEOADD drivers:all` e `HSET trip:{id}` reais.
-16. `PUT /mode` duas vezes com o mesmo `rides.version` → um único handler `set-mode` executado; `rides.mode` e `ride:{id}:mode` não são alterados pela API.
+11. **Fake workflow**: the test starts a worker on the `ride` task queue with a workflow registered as `RideWorkflow` that implements the 6 Updates with simple validators (`set-mode` stores the mode; `answer-offer` accepts only the offer `"<ride>:1"` (seq 1) and counts handler executions in a variable exposed by a test Query).
+12. `POST /v1/rides` twice with the same key → 201 and 200, same `ride_id`, a single execution `ride-{ride_id}`.
+13. Accept twice (same `offer_id`) → both 200 `ASSIGNED`, handler executed **once** (deduplication by UpdateID). Wrong offer → 409 `offer_not_current` coming from Temporal's real validator.
+14. Snapshot with real data: active ride, valid `PENDING` offer, expired offer (does not appear), driver `ON_TRIP`; `COMPLETED` ride does not appear.
+15. Manual arrived/complete, reading real `GEOADD drivers:all` and `HSET trip:{id}`.
+16. `PUT /mode` twice with the same `rides.version` → a single `set-mode` handler executed; `rides.mode` and `ride:{id}:mode` are not changed by the API.
 
-## Armadilhas
+## Pitfalls
 
-- `GEOPOS` devolve **[lng, lat]**; inverter manda o carro para o oceano e o validator responde `too_far`.
-- `uuid.NewSHA1` = UUIDv5; não use `NewMD5` (v3) nem `NewRandom`.
-- `WorkflowExecutionAlreadyStarted` é sucesso (`200`), não erro.
-- Use `ApplicationError.Message()` para o código da recusa; `Error()` pode incluir tipo/causa.
-- Não consulte o workflow (Query) para autorizar: autorização vem do Postgres (`offers.driver_id`, `rides.driver_id`); a validação de estado é do validator.
-- Não fazer o snapshot em consultas soltas (sem transação): rides e offers podem ficar incoerentes entre si.
-- Timeout do Update (30 s) maior que o pior caso normal de `ConfirmRide`. A pausa de debug (C05) só segura o `ReserveDriver`, não o accept; um timeout aqui volta `503 dependency_unavailable` e pode já ter sido aplicado (o painel recebe `DriverAssigned` pelo Gateway).
-- Não escrever `rides.mode` nem `ride:{id}:mode`: é a activity `SetMode` (C11).
-- Não ler `LOCK_TTL_MS`/`DRIVER_STALE_S` aqui (são do worker); ler `OFFER_TIMEOUT_S`, `MAX_ROUNDS`, `SEARCH_RADII_M`, `ARRIVAL_WAIT_S`, `TIME_WARP`, `RIDE_ID_NAMESPACE`.
-- `route` nas métricas é o padrão, não o path (cardinalidade).
+- `GEOPOS` returns **[lng, lat]**; reversing it sends the car into the ocean and the validator responds `too_far`.
+- `uuid.NewSHA1` = UUIDv5; do not use `NewMD5` (v3) or `NewRandom`.
+- `WorkflowExecutionAlreadyStarted` is success (`200`), not an error.
+- Use `ApplicationError.Message()` for the rejection code; `Error()` may include type/cause.
+- Do not query the workflow (Query) for authorization: authorization comes from Postgres (`offers.driver_id`, `rides.driver_id`); state validation is the validator's responsibility.
+- Do not take the snapshot in standalone queries (without a transaction): rides and offers can become inconsistent with each other.
+- Update timeout (30 s) greater than the normal worst case of `ConfirmRide`. The debug pause (C05) only holds `ReserveDriver`, not accept; a timeout here returns `503 dependency_unavailable` and may already have been applied (the panel receives `DriverAssigned` via the Gateway).
+- Do not write `rides.mode` or `ride:{id}:mode`: it is the `SetMode` activity (C11).
+- Do not read `LOCK_TTL_MS`/`DRIVER_STALE_S` here (they belong to the worker); read `OFFER_TIMEOUT_S`, `MAX_ROUNDS`, `SEARCH_RADII_M`, `ARRIVAL_WAIT_S`, `TIME_WARP`, `RIDE_ID_NAMESPACE`.
+- `route` in metrics is the pattern, not the path (cardinality).
 
-## Notas do implementador
+## Implementer notes
 

@@ -1,6 +1,6 @@
 ---
 id: B11
-title: "Simulador: motor, OSRM, sharding, lotes, API de controle"
+title: "Simulator: engine, OSRM, sharding, batches, control API"
 track: backend
 status: todo
 assignee: ""
@@ -8,115 +8,115 @@ depends_on: [F02]
 contracts: [config.md, events.md, http-api.md, valkey.md, kafka.md]
 ---
 
-## Contexto
+## Context
 
-O simulador é a fonte de todo o movimento do sistema: carros e passageiros andando pelas ruas reais do Rio, com rotas do OSRM, enviando posições ao Location Ingest a cada 2 s (fluxo 1 de `docs/architecture.md`). Roda como **StatefulSet** com sharding por `driver_id % N` (ADR-09) para que cada entidade pertença a um único pod e a ordem por entidade seja preservada até o Kafka (o Ingest só responde depois do ack, e cada pod envia um lote de cada vez).
+The simulator is the source of all movement in the system: cars and passengers moving through the real streets of Rio, with OSRM routes, sending positions to Location Ingest every 2 s (flow 1 of `docs/architecture.md`). It runs as a **StatefulSet** with sharding by `driver_id % N` (ADR-09) so that each entity belongs to a single pod and per-entity order is preserved all the way to Kafka (Ingest only responds after the ack, and each pod sends one batch at a time).
 
-Esta tarefa entrega o **motor**: relógio simulado, mundo (carros e passageiros), rotas, movimento, lote por tick, cliente do Ingest, cliente OSRM, configuração dinâmica via Valkey (`sim:config`) e a API de controle. **Não** segue corridas: isso é a B12, que implementa a interface `RideTracker` definida aqui. Até a B12 existir, o motor usa um `NoopTracker` e os carros só circulam.
+This task delivers the **engine**: simulated clock, world (cars and passengers), routes, movement, batch per tick, Ingest client, OSRM client, dynamic configuration via Valkey (`sim:config`), and the control API. It does **not** follow rides: that is B12, which implements the `RideTracker` interface defined here. Until B12 exists, the engine uses a `NoopTracker` and the cars only drive around.
 
-Marco: M2 (GPS no mapa), junto com B01, B02, B10 e W01.
+Milestone: M2 (GPS on the map), together with B01, B02, B10 and W01.
 
-## Objetivo
+## Objective
 
-Um binário `simulator` que, com `SIM_REPLICAS` pods, move `active_drivers` carros e mantém `active_passengers` passageiros parados perto dos hotspots, envia **um lote por tick por pod** para `POST /v1/locations` com `seq` estritamente crescente por entidade, aplica `SimConfig` em ≤ 1 s em todos os pods e expõe `GET/PUT /v1/sim/config` e `GET /v1/sim/stats`.
+A `simulator` binary that, with `SIM_REPLICAS` pods, moves `active_drivers` cars and keeps `active_passengers` passengers stationary near the hotspots, sends **one batch per tick per pod** to `POST /v1/locations` with strictly increasing `seq` per entity, applies `SimConfig` in ≤ 1 s on all pods, and exposes `GET/PUT /v1/sim/config` and `GET /v1/sim/stats`.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Parse do ordinal a partir de `POD_NAME` e regra de posse das entidades.
-- Cliente OSRM (`/nearest`, `/route`) com limite de concorrência, timeout e métrica.
-- Tipo `Route` com distância acumulada e interpolação `At(d)`.
-- Mundo em memória: carros (estado, rota, posição, velocidade, `seq`, carimbo de corrida) e passageiros (posição, `seq`, carimbo de corrida).
-- Planejador assíncrono de rotas (fora do caminho crítico do tick).
-- Loop de tick: relógio simulado, movimento (modos `fixed`/`osrm`, jitter, paradas), ruído de GPS, montagem do lote, envio com retry, espera da resposta.
-- `SimConfig`: defaults das env vars, leitura/escrita em `sim:config`, poll de 1 s, merge parcial, validação; modo pausado; escala de `active_drivers` / `active_passengers`.
-- API de controle HTTP e métricas.
-- Interface `RideTracker` + `WorldControl` (contrato interno com a B12) e `NoopTracker`.
-- `cmd/simulator/main.go` com config, admin server, shutdown gracioso.
+- Parsing the ordinal from `POD_NAME` and the entity ownership rule.
+- OSRM client (`/nearest`, `/route`) with concurrency limit, timeout, and metric.
+- `Route` type with accumulated distance and `At(d)` interpolation.
+- In-memory world: cars (state, route, position, speed, `seq`, ride stamp) and passengers (position, `seq`, ride stamp).
+- Asynchronous route planner (off the tick's critical path).
+- Tick loop: simulated clock, movement (`fixed`/`osrm` modes, jitter, stops), GPS noise, batch assembly, send with retry, wait for the response.
+- `SimConfig`: env var defaults, read/write in `sim:config`, 1 s poll, partial merge, validation; paused mode; scaling of `active_drivers` / `active_passengers`.
+- HTTP control API and metrics.
+- `RideTracker` + `WorldControl` interface (internal contract with B12) and `NoopTracker`.
+- `cmd/simulator/main.go` with config, admin server, graceful shutdown.
 
-**Fora**
+**Out of scope**
 
-- Consumir `ride-events`, seguir corridas, recuperação de corridas no restart, `GEOPOS` de recuperação (B12).
-- Helm values, StatefulSet, Service headless, Tilt (I06). O Dockerfile da raiz (F01) já gera `ridematching/simulator:dev`.
-- OSRM em si (I09).
+- Consuming `ride-events`, following rides, recovering rides on restart, recovery `GEOPOS` (B12).
+- Helm values, StatefulSet, headless Service, Tilt (I06). The root Dockerfile (F01) already builds `ridematching/simulator:dev`.
+- OSRM itself (I09).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+May create/modify:
 
-- `cmd/simulator/main.go` (deixa a **linha marcada** `// B12:tracker` que a B12 pode alterar; ver §10 e `TODO.md`)
-- `internal/simulator/` — todos os arquivos **exceto** `rides*` (que pertencem à B12). Sugestão de divisão:
-  - `clock.go` — relógio simulado e interface `Clock` (injetável em testes)
-  - `shard.go` — ordinal, `Owns`, listas de ids do pod
-  - `osrm.go` — cliente OSRM
+- `cmd/simulator/main.go` (leaves the **marked line** `// B12:tracker` that B12 may change; see §10 and `TODO.md`)
+- `internal/simulator/` — all files **except** `rides*` (which belong to B12). Suggested split:
+  - `clock.go` — simulated clock and `Clock` interface (injectable in tests)
+  - `shard.go` — ordinal, `Owns`, pod id lists
+  - `osrm.go` — OSRM client
   - `route.go` — `Route`, `NewRoute`, `At`
   - `world.go` — `Driver`, `Passenger`, `World`
-  - `movement.go` — avanço por tick, velocidade, jitter, paradas, ruído
-  - `planner.go` — fila assíncrona de pedidos de rota
-  - `spawn.go` — sorteio de pontos perto de hotspots e destinos de passeio
-  - `batch.go` — montagem do lote (`[]events.LocationItem`) e `Sequencer`
-  - `ingest.go` — cliente `POST /v1/locations` com retry
-  - `simconfig.go` — `SimConfig`, defaults, merge, validação, `ConfigStore` (Valkey)
-  - `engine.go` — loop de tick e orquestração
+  - `movement.go` — advance per tick, speed, jitter, stops, noise
+  - `planner.go` — asynchronous queue of route requests
+  - `spawn.go` — random selection of points near hotspots and cruise destinations
+  - `batch.go` — batch assembly (`[]events.LocationItem`) and `Sequencer`
+  - `ingest.go` — `POST /v1/locations` client with retry
+  - `simconfig.go` — `SimConfig`, defaults, merge, validation, `ConfigStore` (Valkey)
+  - `engine.go` — tick loop and orchestration
   - `tracker.go` — `RideTracker`, `WorldControl`, `NoopTracker`
-  - `api.go` — handlers HTTP de controle
-  - `metrics.go` — métricas Prometheus
-  - `*_test.go` correspondentes
-- Acréscimos mínimos em `go.mod` / `go.sum`.
-- Se `internal/contracts/api` (F02) não tiver `SimConfig`/`SimStats`, adicioná-los lá de forma retrocompatível e citar no PR.
+  - `api.go` — HTTP control handlers
+  - `metrics.go` — Prometheus metrics
+  - corresponding `*_test.go`
+- Minimal additions to `go.mod` / `go.sum`.
+- If `internal/contracts/api` (F02) does not have `SimConfig`/`SimStats`, add them there in a backward-compatible way and mention it in the PR.
 
-## Especificação
+## Specification
 
-### 1. Configuração (env)
+### 1. Configuration (env)
 
-Lida com `internal/platform/config` (nomes de `config.md`):
+Read with `internal/platform/config` (names from `config.md`):
 
-| Variável | Default | Uso aqui |
+| Variable | Default | Use here |
 |---|---|---|
-| `HTTP_ADDR` | `:8080` | API de controle |
+| `HTTP_ADDR` | `:8080` | Control API |
 | `ADMIN_ADDR` | `:9090` | `/healthz`, `/readyz`, `/metrics` (via `internal/platform/httpx`) |
 | `VALKEY_ADDR` | `valkey.rm-infra.svc:6379` | `sim:config` |
-| `TIME_WARP` | `1` | inteiro ≥ 1; rejeitar boot se < 1 (só env; o painel mostra, não altera, C24) |
-| `SIM_EPOCH_MS` | `1767225600000` | época do relógio simulado (C23) |
-| `SIM_DRIVERS` | `500` | ids de carros 1..N (≤ 2000, ver seed) |
-| `SIM_PASSENGERS` | `200` | ids de passageiros 1..M (≤ 1000) |
-| `SIM_TICK_MS` | `2000` | tick real |
-| `SIM_SPEED_KMH` | `40` | default de `speed_kmh` |
-| `SIM_SPEED_MODE` | `fixed` | default de `speed_mode` |
-| `SIM_REPLICAS` | `1` | N do sharding |
+| `TIME_WARP` | `1` | integer ≥ 1; reject boot if < 1 (env only; the panel displays it, does not change it, C24) |
+| `SIM_EPOCH_MS` | `1767225600000` | simulated clock epoch (C23) |
+| `SIM_DRIVERS` | `500` | car ids 1..N (≤ 2000, see seed) |
+| `SIM_PASSENGERS` | `200` | passenger ids 1..M (≤ 1000) |
+| `SIM_TICK_MS` | `2000` | real tick |
+| `SIM_SPEED_KMH` | `40` | default for `speed_kmh` |
+| `SIM_SPEED_MODE` | `fixed` | default for `speed_mode` |
+| `SIM_REPLICAS` | `1` | sharding N |
 | `POD_NAME` | — (Downward API) | ordinal |
-| `KAFKA_BROKERS` | `redpanda.rm-infra.svc:9092` | não usado na B11 (B12) |
+| `KAFKA_BROKERS` | `redpanda.rm-infra.svc:9092` | not used in B11 (B12) |
 | `OSRM_URL` | `http://osrm.rm.svc:5000` | |
 | `INGEST_URL` | `http://ingest.rm.svc:8080` | |
-| `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | não usado na B11 (B12) |
+| `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | not used in B11 (B12) |
 
-Falhar o boot (exit ≠ 0 com log claro) se `SIM_DRIVERS > 2000`, `SIM_PASSENGERS > 1000`, `TIME_WARP < 1`, `SIM_REPLICAS < 1` ou ordinal inválido.
+Fail boot (exit ≠ 0 with a clear log) if `SIM_DRIVERS > 2000`, `SIM_PASSENGERS > 1000`, `TIME_WARP < 1`, `SIM_REPLICAS < 1`, or if the ordinal is invalid.
 
 ### 2. Sharding
 
-- Ordinal = inteiro depois do **último** `-` de `POD_NAME` (`simulator-0` → 0, `simulator-12` → 12). Se `POD_NAME` estiver vazio e `SIM_REPLICAS == 1`, ordinal = 0 (execução local). Se não for parseável, ou `ordinal >= SIM_REPLICAS`, falhar no boot.
-- **Regra única (`config.md`, CHANGES.md C22):** o pod é dono do carro `id` se `driver_id % SIM_REPLICAS == ordinal`. Os ids começam em 1, então com N=3 o pod 0 fica com 3, 6, 9…; o pod 1 com 1, 4, 7…; o pod 2 com 2, 5, 8…. **Não** usar `(id-1) % N`; a mesma fórmula tem de ser usada pela B12 e por qualquer ferramenta que precise saber qual pod tem um carro.
-- **Passageiros:** `passenger_id % SIM_REPLICAS == ordinal` (`config.md`, C22).
-- Expor `func Owns(id, replicas, ordinal int) bool` e `func OwnedIDs(max, replicas, ordinal int) []int` (puros, testáveis).
-- Entidade **ativa** = dona do pod **e** `id <= active_drivers` (ou `active_passengers`). `active_*` é um total **global** (ids 1..K), não por pod.
-- Mudar `SIM_REPLICAS` exige restart de todos os pods (o StatefulSet reinicia por mudança de env). ADR-09 pede que isso seja feito com a simulação pausada; não há rebalanceamento a quente.
+- Ordinal = integer after the **last** `-` of `POD_NAME` (`simulator-0` → 0, `simulator-12` → 12). If `POD_NAME` is empty and `SIM_REPLICAS == 1`, ordinal = 0 (local run). If it is not parseable, or `ordinal >= SIM_REPLICAS`, fail at boot.
+- **Single rule (`config.md`, CHANGES.md C22):** the pod owns car `id` if `driver_id % SIM_REPLICAS == ordinal`. Ids start at 1, so with N=3 pod 0 gets 3, 6, 9…; pod 1 gets 1, 4, 7…; pod 2 gets 2, 5, 8…. **Do not** use `(id-1) % N`; the same formula must be used by B12 and by any tool that needs to know which pod has a car.
+- **Passengers:** `passenger_id % SIM_REPLICAS == ordinal` (`config.md`, C22).
+- Expose `func Owns(id, replicas, ordinal int) bool` and `func OwnedIDs(max, replicas, ordinal int) []int` (pure, testable).
+- **Active** entity = owned by the pod **and** `id <= active_drivers` (or `active_passengers`). `active_*` is a **global** total (ids 1..K), not per pod.
+- Changing `SIM_REPLICAS` requires restarting all pods (the StatefulSet restarts on env change). ADR-09 requires this to be done with the simulation paused; there is no hot rebalancing.
 
-### 3. Relógio simulado e `seq`
+### 3. Simulated clock and `seq`
 
-- Relógio simulado do contrato (`config.md`, `events.md`, CHANGES.md C23): `sim_ts_ms = SIM_EPOCH_MS + (agora_ms − SIM_EPOCH_MS) × TIME_WARP`, com `SIM_EPOCH_MS` lido do ambiente (default `1767225600000`, 2026-01-01 UTC). Nunca volta no restart (com o mesmo `TIME_WARP`) e é igual entre pods.
+- Contract simulated clock (`config.md`, `events.md`, CHANGES.md C23): `sim_ts_ms = SIM_EPOCH_MS + (now_ms − SIM_EPOCH_MS) × TIME_WARP`, with `SIM_EPOCH_MS` read from the environment (default `1767225600000`, 2026-01-01 UTC). It never goes back on restart (with the same `TIME_WARP`) and is the same across pods.
 
   ```go
   func SimNow(realMs, epochMs, warp int64) int64 { return epochMs + (realMs-epochMs)*warp }
   ```
 
-  Com `TIME_WARP=1`, `sim_ts_ms == now_ms`. O avanço nominal por tick é `SIM_TICK_MS × TIME_WARP`. O `dt` simulado usado no movimento é `simNow - lastSimNow`, limitado a `3 × SIM_TICK_MS × TIME_WARP` (evita teletransporte depois de uma longa indisponibilidade do Ingest).
-- `Sequencer`: ao subir, `base = time.Now().UnixMilli()`; cada entidade começa com `lastSeq = base`; a cada item montado, `seq = lastSeq + 1`. Nunca reinicia enquanto o processo vive. Como o pod gera no máximo 1 item por entidade a cada `SIM_TICK_MS` (≥ 1 ms), um restart sempre começa acima do último `seq` anterior (`events.md`: "no restart, começa de `now_ms`").
-- O `seq` é atribuído **na montagem do lote**; um reenvio do mesmo lote (503) usa exatamente os mesmos bytes e, portanto, o mesmo `seq`.
+  With `TIME_WARP=1`, `sim_ts_ms == now_ms`. The nominal advance per tick is `SIM_TICK_MS × TIME_WARP`. The simulated `dt` used in movement is `simNow - lastSimNow`, capped at `3 × SIM_TICK_MS × TIME_WARP` (avoids teleporting after a long Ingest outage).
+- `Sequencer`: on startup, `base = time.Now().UnixMilli()`; each entity starts with `lastSeq = base`; for each assembled item, `seq = lastSeq + 1`. It never resets while the process is alive. Since the pod generates at most 1 item per entity every `SIM_TICK_MS` (≥ 1 ms), a restart always starts above the previous last `seq` (`events.md`: "on restart, starts from `now_ms`").
+- `seq` is assigned **during batch assembly**; a resend of the same batch (503) uses exactly the same bytes and therefore the same `seq`.
 
-### 4. Cliente OSRM
+### 4. OSRM client
 
-Interface (para fakes em testes):
+Interface (for fakes in tests):
 
 ```go
 type Router interface {
@@ -125,36 +125,36 @@ type Router interface {
 }
 ```
 
-- `Nearest`: `GET {OSRM_URL}/nearest/v1/driving/{lng},{lat}?number=1` → `waypoints[0].location` (`[lng, lat]`). **Atenção à ordem lng,lat** na URL e na resposta.
-- `Route`: `GET {OSRM_URL}/route/v1/driving/{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson&annotations=speed&steps=false` → `routes[0].geometry.coordinates` (`[][2]float64`, lng/lat), `routes[0].distance` (m), `routes[0].legs[0].annotation.speed` (`[]float64`, m/s, um valor por par de coordenadas consecutivas).
-- `code != "Ok"` (`NoRoute`, `NoSegment`, …) → erro tipado `ErrNoRoute`. HTTP ≠ 200 → erro.
-- Timeout por chamada: 3 s. Semáforo de concorrência: 8 chamadas simultâneas por pod (constante, ajustável por flag interna). Sem retry interno; quem chama decide.
-- Se `len(speed) != len(coords) - 1`, ignorar as velocidades (rota sem anotações, modo `osrm` cai no `speed_kmh` fixo para essa rota) e contar em log `debug`.
-- Formatar coordenadas com `strconv.FormatFloat(x, 'f', 6, 64)`.
-- Métrica `rm_sim_osrm_seconds{endpoint="route"|"nearest", result="ok"|"error"}` em toda chamada.
-- No boot, esperar o OSRM responder (`Nearest` no centro do mapa) com backoff até 120 s (o OSRM pode estar carregando o grafo); `/readyz` só fica OK depois disso.
+- `Nearest`: `GET {OSRM_URL}/nearest/v1/driving/{lng},{lat}?number=1` → `waypoints[0].location` (`[lng, lat]`). **Mind the lng,lat order** in the URL and in the response.
+- `Route`: `GET {OSRM_URL}/route/v1/driving/{lng1},{lat1};{lng2},{lat2}?overview=full&geometries=geojson&annotations=speed&steps=false` → `routes[0].geometry.coordinates` (`[][2]float64`, lng/lat), `routes[0].distance` (m), `routes[0].legs[0].annotation.speed` (`[]float64`, m/s, one value per pair of consecutive coordinates).
+- `code != "Ok"` (`NoRoute`, `NoSegment`, …) → typed error `ErrNoRoute`. HTTP ≠ 200 → error.
+- Timeout per call: 3 s. Concurrency semaphore: 8 simultaneous calls per pod (constant, adjustable by internal flag). No internal retry; the caller decides.
+- If `len(speed) != len(coords) - 1`, ignore the speeds (route without annotations, `osrm` mode falls back to the fixed `speed_kmh` for that route) and record it in the `debug` log.
+- Format coordinates with `strconv.FormatFloat(x, 'f', 6, 64)`.
+- Metric `rm_sim_osrm_seconds{endpoint="route"|"nearest", result="ok"|"error"}` on every call.
+- On boot, wait for OSRM to respond (`Nearest` at the center of the map) with backoff up to 120 s (OSRM may be loading the graph); `/readyz` only becomes OK after that.
 
-### 5. `Route` e interpolação
+### 5. `Route` and interpolation
 
 ```go
 type Route struct {
-    Points   []geo.LatLng // >= 2 pontos
+    Points   []geo.LatLng // >= 2 points
     Cum      []float64    // Cum[0]=0; Cum[i]=Cum[i-1]+haversine(Points[i-1],Points[i])
-    SpeedsMS []float64    // opcional; len = len(Points)-1
+    SpeedsMS []float64    // optional; len = len(Points)-1
     Total    float64      // = Cum[len-1]
 }
 func NewRoute(points []geo.LatLng, speeds []float64) (*Route, error)
-// At devolve posição, heading (graus 0–360, bearing do segmento) e índice do segmento para a distância d ao longo da rota.
+// At returns position, heading (degrees 0–360, segment bearing) and the segment index for distance d along the route.
 func (r *Route) At(d float64) (p geo.LatLng, heading float64, seg int)
 ```
 
-- Usar `geo.Haversine`, `geo.Bearing` e a interpolação de `internal/geo` (mesma fórmula do Lua do Processor).
-- `At` faz busca binária em `Cum` (`sort.SearchFloat64s`), interpola linearmente entre `Points[seg]` e `Points[seg+1]` pela fração `(d - Cum[seg]) / (Cum[seg+1]-Cum[seg])`. `d < 0` → início; `d >= Total` → último ponto.
-- Segmentos de comprimento 0 (pontos duplicados do OSRM) não podem dividir por zero: remover duplicatas consecutivas em `NewRoute` (somando as velocidades corretamente: descartar a velocidade do segmento removido).
-- **Ponto final exato:** quando a rota é para um alvo de corrida (B12) ou para o destino de passeio, se `haversine(últimoPonto, alvo) > 1 m`, acrescentar o alvo exato como último ponto (o OSRM devolve o ponto encaixado na via; o destino clicado no painel pode estar a dezenas de metros da rua, e a geofence é de 50 m). A velocidade desse trecho extra é 10 km/h.
-- Fallback sem OSRM: `StraightRoute(from, to)` com 2 pontos (usado quando o OSRM falha repetidamente para alvo de corrida, ver §7).
+- Use `geo.Haversine`, `geo.Bearing` and the interpolation from `internal/geo` (same formula as the Processor's Lua).
+- `At` performs a binary search on `Cum` (`sort.SearchFloat64s`), interpolating linearly between `Points[seg]` and `Points[seg+1]` by the fraction `(d - Cum[seg]) / (Cum[seg+1]-Cum[seg])`. `d < 0` → start; `d >= Total` → last point.
+- Zero-length segments (duplicated OSRM points) cannot divide by zero: remove consecutive duplicates in `NewRoute` (summing the speeds correctly: discard the speed of the removed segment).
+- **Exact endpoint:** when the route is to a ride target (B12) or to the roaming destination, if `haversine(lastPoint, target) > 1 m`, append the exact target as the last point (OSRM returns the point snapped to the road; the destination clicked in the panel may be tens of meters from the street, and the geofence is 50 m). The speed of this extra stretch is 10 km/h.
+- Fallback without OSRM: `StraightRoute(from, to)` with 2 points (used when OSRM fails repeatedly for a ride target, see §7).
 
-### 6. Mundo
+### 6. World
 
 ```go
 type DriverState int // Roaming, WaitingRoute, Stopped, ToTarget, Parked
@@ -162,17 +162,17 @@ type Driver struct {
     ID        int
     Active    bool
     HasPos    bool
-    Pos       geo.LatLng   // posição verdadeira (sem ruído)
+    Pos       geo.LatLng   // true position (no noise)
     Heading   float64
-    SpeedKmh  float64      // velocidade efetiva do último tick
+    SpeedKmh  float64      // effective speed of the last tick
     State     DriverState
     Route     *Route
-    RouteD    float64      // distância já percorrida na rota
-    Goal      Goal         // GoalRoam{Dest} ou GoalTarget{Target, RideID, Phase}
-    Gen       uint64       // incrementa a cada novo objetivo; descarta respostas de rota velhas
-    SpeedFac  float64      // fator de jitter atual
-    StopUntil int64        // sim ms até o qual está parado (stops)
-    RideID    string       // carimbo; vazio fora de corrida
+    RouteD    float64      // distance already traveled on the route
+    Goal      Goal         // GoalRoam{Dest} or GoalTarget{Target, RideID, Phase}
+    Gen       uint64       // increments on each new goal; discards stale route responses
+    SpeedFac  float64      // current jitter factor
+    StopUntil int64        // sim ms until which it is stopped (stops)
+    RideID    string       // stamp; empty outside a ride
     Phase     string       // "", "pickup", "trip"
     LastSeq   int64
 }
@@ -181,111 +181,111 @@ type Passenger struct {
     Active   bool
     HasPos   bool
     Pos      geo.LatLng
-    RideID   string // só na fase trip
-    Phase    string // "" ou "trip"
-    Follow   *geo.LatLng // posição a copiar neste tick (definida pelo tracker)
+    RideID   string // only in the trip phase
+    Phase    string // "" or "trip"
+    Follow   *geo.LatLng // position to copy on this tick (set by the tracker)
     LastSeq  int64
 }
 ```
 
-O mundo só é tocado pela goroutine do motor. Qualquer outra goroutine (planner, API, tracker da B12) se comunica por canais ou pelos métodos chamados **dentro** do tick (ver §10).
+The world is only touched by the engine goroutine. Any other goroutine (planner, API, B12 tracker) communicates through channels or through the methods called **inside** the tick (see §10).
 
-### 7. Planejador de rotas
+### 7. Route planner
 
-- Fila (`chan routeReq`, capacidade `2 × SIM_DRIVERS`) atendida por 8 goroutines que chamam `Router.Route`; resultados voltam por `chan routeRes{DriverID, Gen, Route, Err}`.
-- No início de cada tick, o motor drena os resultados sem bloquear; resposta com `Gen` diferente do `Gen` atual do carro é descartada (ex.: um destino de passeio pedido antes da B12 atribuir uma corrida).
-- Enquanto espera a rota, o carro fica em `WaitingRoute` (parado, `speed_kmh = 0`).
-- Passeio (`Roaming`): ao chegar ao fim da rota, sortear novo destino (ver §9) e pedir rota. Pré-busca opcional: pedir a próxima rota quando faltar < 300 m.
-- Erro de rota para passeio: sortear outro destino no próximo tick (máximo 1 pedido por carro por tick).
-- Erro de rota para alvo de corrida: retentar com backoff (2, 4, 8 s reais); após 3 falhas, usar `StraightRoute` para não travar a corrida; log `warn` com `driver_id`, `ride_id`.
+- Queue (`chan routeReq`, capacity `2 × SIM_DRIVERS`) served by 8 goroutines that call `Router.Route`; results come back through `chan routeRes{DriverID, Gen, Route, Err}`.
+- At the start of each tick, the engine drains the results without blocking; a response whose `Gen` differs from the car's current `Gen` is discarded (e.g.: a roaming destination requested before B12 assigns a ride).
+- While waiting for the route, the car stays in `WaitingRoute` (stopped, `speed_kmh = 0`).
+- Roaming (`Roaming`): upon reaching the end of the route, draw a new destination (see §9) and request a route. Optional prefetch: request the next route when less than 300 m remain.
+- Route error while roaming: draw another destination on the next tick (maximum 1 request per car per tick).
+- Route error for a ride target: retry with backoff (2, 4, 8 real s); after 3 failures, use `StraightRoute` so the ride doesn't get stuck; `warn` log with `driver_id`, `ride_id`.
 
-### 8. Movimento por tick
+### 8. Movement per tick
 
-Para cada carro ativo, com `dt = simDt` em segundos:
+For each active car, with `dt = simDt` in seconds:
 
-1. Se `State == Parked` ou `WaitingRoute`: `SpeedKmh = 0`, posição inalterada.
-2. Se `stops == true` e o carro está em movimento, a cada tick com probabilidade `p = 0.03 × (dt / 2)` (limitada a 0,5) inicia uma parada de `U(10, 40)` s simulados (`State = Stopped`, `SpeedKmh = 0`). **Não** iniciar paradas a menos de 150 m do alvo de uma corrida (evita contar leituras de geofence fora de hora e atrasar chegadas).
-3. Velocidade do segmento: `fixed` → `speed_kmh / 3.6`; `osrm` → `SpeedsMS[seg]` (se ausente ou 0, `speed_kmh / 3.6`). Multiplicar por `SpeedFac = 1 + speed_jitter × U(-1, 1)`, re-sorteado a cada nova rota e a cada 30 s simulados. Limitar ao intervalo [5, 110] km/h.
-4. Integrar atravessando segmentos: enquanto houver tempo `t`, consumir `min(t × v, distância até o fim do segmento)`, recalculando `v` no segmento seguinte. Ao atingir `Total`: alvo de corrida → `State = Parked` exatamente no último ponto; passeio → novo destino.
-5. `Pos, Heading = Route.At(RouteD)`. `SpeedKmh = distância percorrida neste tick / dt × 3.6` (velocidade **efetiva**: 0 parado, menor ao chegar). Parado mantém o último `Heading`.
+1. If `State == Parked` or `WaitingRoute`: `SpeedKmh = 0`, position unchanged.
+2. If `stops == true` and the car is moving, on each tick with probability `p = 0.03 × (dt / 2)` (capped at 0.5) start a stop of `U(10, 40)` simulated s (`State = Stopped`, `SpeedKmh = 0`). Do **not** start stops within 150 m of a ride target (avoids counting geofence readings at the wrong time and delaying arrivals).
+3. Segment speed: `fixed` → `speed_kmh / 3.6`; `osrm` → `SpeedsMS[seg]` (if absent or 0, `speed_kmh / 3.6`). Multiply by `SpeedFac = 1 + speed_jitter × U(-1, 1)`, redrawn on each new route and every 30 simulated s. Clamp to the range [5, 110] km/h.
+4. Integrate across segments: while there is time `t`, consume `min(t × v, distance to the end of the segment)`, recalculating `v` on the next segment. Upon reaching `Total`: ride target → `State = Parked` exactly at the last point; roaming → new destination.
+5. `Pos, Heading = Route.At(RouteD)`. `SpeedKmh = distance traveled in this tick / dt × 3.6` (speed **effective**: 0 when stopped, lower on arrival). When stopped, keeps the last `Heading`.
 
-O relatório `speed_kmh < GEOFENCE_MAX_SPEED_KMH` em 2 leituras é o que faz o Processor confirmar a chegada: um carro estacionado no alvo **tem** de reportar `0`.
+Reporting `speed_kmh < GEOFENCE_MAX_SPEED_KMH` on 2 readings is what makes the Processor confirm arrival: a car parked at the target **must** report `0`.
 
-### 9. Sorteio de posições
+### 9. Position sampling
 
-- Hotspots e pesos de `config.md` (Centro 5, Copacabana 4, Barra 3, Galeão 2, Maracanã 2), raio de dispersão 1,5 km: escolher hotspot por peso, sortear distância `r = 1500 × sqrt(U(0,1))` e ângulo uniforme, converter com `geo` (deslocamento por bearing/distância).
-- Boot: passageiros e carros sem posição recuperada (ver `RideTracker.Start`) recebem ponto perto de hotspot e encaixe em via com `Nearest` (concorrência 8). Falha do `Nearest` → usar o ponto sorteado.
-- Destino de passeio: 60 % ponto perto de hotspot; 40 % ponto a `U(1000, 4000)` m em direção aleatória da posição atual. Sempre limitar à bounding box do Rio com margem de 0,01° (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`).
-- Passageiros são **estáticos** (`speed_kmh = 0`, `heading = 0`), exceto quando o tracker define `Follow` (fase `trip`, B12).
+- Hotspots and weights from `config.md` (Centro 5, Copacabana 4, Barra 3, Galeão 2, Maracanã 2), dispersion radius 1.5 km: pick a hotspot by weight, draw distance `r = 1500 × sqrt(U(0,1))` and a uniform angle, convert with `geo` (offset by bearing/distance).
+- Boot: passengers and cars without a recovered position (see `RideTracker.Start`) get a point near a hotspot and snapping to a road with `Nearest` (concurrency 8). `Nearest` failure → use the drawn point.
+- Roaming destination: 60% point near a hotspot; 40% point at `U(1000, 4000)` m in a random direction from the current position. Always clamp to the Rio bounding box with a 0.01° margin (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`).
+- Passengers are **static** (`speed_kmh = 0`, `heading = 0`), except when the tracker sets `Follow` (`trip` phase, B12).
 
-### 10. `RideTracker` (contrato interno com a B12)
+### 10. `RideTracker` (internal contract with B12)
 
-Arquivo `tracker.go`. A B12 implementa em `rides*.go`; até lá, `NoopTracker`.
+File `tracker.go`. B12 implements it in `rides*.go`; until then, `NoopTracker`.
 
 ```go
-// WorldControl só pode ser usado dentro de Start ou BeforeTick (goroutine do motor).
+// WorldControl can only be used inside Start or BeforeTick (engine goroutine).
 type WorldControl interface {
     OwnsDriver(id int) bool
     OwnsPassenger(id int) bool
-    Driver(id int) (DriverView, bool)       // cópia: Pos, HasPos, Active, RideID, Phase, State
+    Driver(id int) (DriverView, bool)       // copy: Pos, HasPos, Active, RideID, Phase, State
     Passenger(id int) (PassengerView, bool)
-    PlaceDriver(id int, p geo.LatLng)        // recuperação: define posição sem rota
+    PlaceDriver(id int, p geo.LatLng)        // recovery: sets position without a route
     PlacePassenger(id int, p geo.LatLng)
-    // Leva o carro até target com carimbo rideID/phase ("pickup" ou "trip"); incrementa Gen,
-    // descarta a rota atual e pede nova ao planner; ao chegar, fica Parked reportando 0 km/h.
+    // Takes the car to target stamped with rideID/phase ("pickup" or "trip"); increments Gen,
+    // discards the current route and requests a new one from the planner; on arrival, stays Parked reporting 0 km/h.
     DriveTo(driverID int, rideID, phase string, target geo.LatLng)
-    // Limpa carimbo e volta a passear (novo destino aleatório).
+    // Clears the stamp and goes back to roaming (new random destination).
     ReleaseDriver(driverID int)
-    // Carimba o passageiro (fase trip) e faz ele copiar 'pos' neste tick.
+    // Stamps the passenger (trip phase) and makes it copy 'pos' on this tick.
     FollowPassenger(passengerID int, rideID string, pos geo.LatLng)
-    // Limpa carimbo; passageiro fica parado em 'at'.
+    // Clears the stamp; the passenger stays stopped at 'at'.
     ReleasePassenger(passengerID int, at geo.LatLng)
 }
 
 type RideTracker interface {
-    // Chamado uma vez, antes do spawn padrão e do primeiro tick. Pode bloquear (recuperação).
-    // Entidades com posição definida aqui não são sorteadas.
+    // Called once, before the default spawn and the first tick. May block (recovery).
+    // Entities with a position set here are not randomly placed.
     Start(ctx context.Context, w WorldControl) error
-    // Chamado no início de cada tick, antes do movimento.
+    // Called at the start of each tick, before movement.
     BeforeTick(simNowMs int64, w WorldControl)
-    // Chamado depois do movimento dos carros e antes da montagem do lote (passageiro segue o carro no mesmo tick).
+    // Called after car movement and before assembling the batch (the passenger follows the car on the same tick).
     AfterMove(simNowMs int64, w WorldControl)
 }
 
 type NoopTracker struct{}
 ```
 
-- Erro de `Start` é logado e o motor segue com spawn padrão (o simulador não pode ficar fora do ar por causa da Ride API).
-- Um carro com `RideID != ""` nunca é desativado por redução de `active_drivers` até `ReleaseDriver` (ver §12).
-- `cmd/simulator/main.go` recebe o tracker por construtor: `simulator.NewEngine(cfg, deps, tracker)`. Nesta tarefa o tracker vem de **uma linha marcada**, a única de `main.go` que a B12 pode alterar (exceção de `TODO.md`, CHANGES.md C26):
+- A `Start` error is logged and the engine proceeds with the default spawn (the simulator cannot go down because of the Ride API).
+- A car with `RideID != ""` is never deactivated by reducing `active_drivers` until `ReleaseDriver` (see §12).
+- `cmd/simulator/main.go` receives the tracker through the constructor: `simulator.NewEngine(cfg, deps, tracker)`. In this task the tracker comes from **one marked line**, the only one in `main.go` that B12 may change (exception in `TODO.md`, CHANGES.md C26):
 
   ```go
   var tracker simulator.RideTracker = simulator.NoopTracker{} // B12:tracker
   ```
 
-  Antes dessa linha, `main.go` precisa ter em escopo `ctx`, `cfg` (config do simulador, com `RIDEAPI_URL` e `KAFKA_BROKERS`), `vk` (cliente Valkey), `clock` e `log`, para que a B12 troque a linha por uma única chamada de construtor sem tocar no resto do arquivo.
+  Before that line, `main.go` must have in scope `ctx`, `cfg` (simulator config, with `RIDEAPI_URL` and `KAFKA_BROKERS`), `vk` (Valkey client), `clock` and `log`, so that B12 can swap the line for a single constructor call without touching the rest of the file.
 
-### 11. Lote e envio
+### 11. Batch and sending
 
-Ordem dentro de um tick (um único goroutine):
+Order within a tick (single goroutine):
 
-1. Ler `SimConfig` atual (atualizada pelo poller, §12) e drenar resultados do planner.
-2. Se `paused`: não mover, não enviar; atualizar `lastSimNow = simNow`, métricas, e voltar a esperar o próximo tick.
-3. `tracker.BeforeTick` → mover carros (§8) → `tracker.AfterMove` → aplicar `Follow` dos passageiros.
-4. Montar o lote: um `events.LocationItem` por carro ativo do pod e por passageiro ativo do pod, **mesmo parado** (mantém `last_seen` e GEO frescos). Ordem determinística: carros por id, depois passageiros por id.
+1. Read the current `SimConfig` (updated by the poller, §12) and drain planner results.
+2. If `paused`: do not move, do not send; update `lastSimNow = simNow`, metrics, and go back to waiting for the next tick.
+3. `tracker.BeforeTick` → move cars (§8) → `tracker.AfterMove` → apply passengers' `Follow`.
+4. Assemble the batch: one `events.LocationItem` per active car in the pod and per active passenger in the pod, **even when stopped** (keeps `last_seen` and GEO fresh). Deterministic order: cars by id, then passengers by id.
    - `entity_id` = `driver:<id>` / `passenger:<id>`; `kind` = `driver` / `passenger`.
-   - `lat`, `lng`: posição verdadeira + ruído gaussiano com σ = `gps_noise_m` **só para carros** (passageiros sem ruído); depois do ruído, limitar à bounding box.
-   - `speed_kmh` ≥ 0; `heading` normalizado em [0, 360).
-   - `sim_ts_ms` = `SimNow(now, SIM_EPOCH_MS, TIME_WARP)`; `sent_at_ms` = `now` real na montagem.
-   - `ride_id` e `phase` **só** quando carimbados (`omitempty`): carro em `pickup` ou `trip`; passageiro só em `trip`.
-5. Serializar uma vez e enviar `POST {INGEST_URL}/v1/locations` com `{"items":[...]}` e `Content-Type: application/json`. Se o total exceder 5000 itens (default de `INGEST_MAX_BATCH`), dividir em sublotes enviados **em sequência**, cada um esperando a resposta.
-6. **Esperar a resposta antes de qualquer outro envio.** Respostas:
-   - `200 {"accepted": n, "rejected": [...]}` → somar métricas; log `debug` dos rejeitados (com `reason`), `warn` se > 1 % do lote.
-   - `503` (`kafka_unavailable`), outro `5xx` ou erro de rede → **reenviar o mesmo corpo** com backoff 250 ms, 500 ms, 1 s, 1 s… até sucesso ou `ctx` cancelado; cada falha incrementa `rm_sim_ingest_errors_total{reason}`.
-   - `400` → bug: log `error` com o corpo da resposta, descartar o lote, `rm_sim_ingest_errors_total{reason="bad_request"}`.
-7. Só depois de concluir o envio o tick termina. Usar `time.Ticker(SIM_TICK_MS)`; se o tick passou do intervalo, o próximo começa imediatamente (o `Ticker` descarta ticks acumulados) e `rm_sim_tick_overruns_total` incrementa. Nunca há dois lotes em voo no mesmo pod.
+   - `lat`, `lng`: true position + Gaussian noise with σ = `gps_noise_m` **for cars only** (passengers without noise); after the noise, clamp to the bounding box.
+   - `speed_kmh` ≥ 0; `heading` normalized to [0, 360).
+   - `sim_ts_ms` = `SimNow(now, SIM_EPOCH_MS, TIME_WARP)`; `sent_at_ms` = real `now` at assembly time.
+   - `ride_id` and `phase` **only** when stamped (`omitempty`): car in `pickup` or `trip`; passenger only in `trip`.
+5. Serialize once and send `POST {INGEST_URL}/v1/locations` with `{"items":[...]}` and `Content-Type: application/json`. If the total exceeds 5000 items (default of `INGEST_MAX_BATCH`), split into sub-batches sent **in sequence**, each one waiting for the response.
+6. **Wait for the response before any further send.** Responses:
+   - `200 {"accepted": n, "rejected": [...]}` → add up metrics; `debug` log of the rejected ones (with `reason`), `warn` if > 1% of the batch.
+   - `503` (`kafka_unavailable`), another `5xx` or a network error → **resend the same body** with backoff 250 ms, 500 ms, 1 s, 1 s… until success or `ctx` canceled; each failure increments `rm_sim_ingest_errors_total{reason}`.
+   - `400` → bug: `error` log with the response body, discard the batch, `rm_sim_ingest_errors_total{reason="bad_request"}`.
+7. The tick only ends after the send completes. Use `time.Ticker(SIM_TICK_MS)`; if the tick overran the interval, the next one starts immediately (the `Ticker` drops accumulated ticks) and `rm_sim_tick_overruns_total` increments. There are never two batches in flight in the same pod.
 
-Cliente HTTP com timeout de 10 s por requisição e propagação de contexto de trace (`otelhttp`).
+HTTP client with a 10 s timeout per request and trace context propagation (`otelhttp`).
 
 ### 12. `SimConfig` (Valkey `sim:config`)
 
@@ -294,82 +294,82 @@ Cliente HTTP com timeout de 10 s por requisição e propagação de contexto de 
   "stops": false, "gps_noise_m": 4, "active_drivers": 500, "active_passengers": 200 }
 ```
 
-- Defaults quando a chave não existe: `paused=false`, `speed_kmh=SIM_SPEED_KMH`, `speed_mode=SIM_SPEED_MODE`, `speed_jitter=0.15`, `stops=false`, `gps_noise_m=4`, `active_drivers=SIM_DRIVERS`, `active_passengers=SIM_PASSENGERS`.
-- Validação: `speed_kmh` em [5, 120]; `speed_mode` ∈ {`fixed`, `osrm`}; `speed_jitter` em [0, 0.5]; `gps_noise_m` em [0, 50]; `active_drivers` em [0, `SIM_DRIVERS`]; `active_passengers` em [0, `SIM_PASSENGERS`]. Campos desconhecidos → erro.
-- Poller: a cada 1 s, `GET sim:config`; se o JSON mudou, decodificar, validar e publicar a nova config para o motor (por `atomic.Pointer[SimConfig]`). Erro de Valkey: manter a última config, log `warn` limitado (1 por 30 s).
-- Valor inválido gravado por terceiros: ignorar, manter a anterior, log `error`.
-- Escala:
-  - `active_drivers` maior: novos carros ativos recebem posição de hotspot (com `Nearest`, assíncrono; até ter posição não entram no lote).
-  - `active_drivers` menor: carros com id acima do limite e sem `RideID` ficam inativos (param de enviar; o `last_seen` envelhece e o `FindCandidates` os ignora em 30 s). Carros em corrida só ficam inativos depois de `ReleaseDriver`.
-  - Passageiros: idem; passageiro em `trip` não é desativado.
-- `paused=true`: nada se move e **nada é enviado**. É o estado seguro para mudar `SIM_REPLICAS` (nenhum pod envia, então não há duas fontes de `seq` para a mesma entidade). Ao despausar, o primeiro `dt` é o nominal (o relógio não "salta").
+- Defaults when the key does not exist: `paused=false`, `speed_kmh=SIM_SPEED_KMH`, `speed_mode=SIM_SPEED_MODE`, `speed_jitter=0.15`, `stops=false`, `gps_noise_m=4`, `active_drivers=SIM_DRIVERS`, `active_passengers=SIM_PASSENGERS`.
+- Validation: `speed_kmh` in [5, 120]; `speed_mode` ∈ {`fixed`, `osrm`}; `speed_jitter` in [0, 0.5]; `gps_noise_m` in [0, 50]; `active_drivers` in [0, `SIM_DRIVERS`]; `active_passengers` in [0, `SIM_PASSENGERS`]. Unknown fields → error.
+- Poller: every 1 s, `GET sim:config`; if the JSON changed, decode, validate and publish the new config to the engine (via `atomic.Pointer[SimConfig]`). Valkey error: keep the last config, rate-limited `warn` log (1 per 30 s).
+- Invalid value written by third parties: ignore, keep the previous one, `error` log.
+- Scaling:
+  - `active_drivers` larger: new active cars receive a hotspot position (with `Nearest`, asynchronous; until they have a position they do not enter the batch).
+  - `active_drivers` smaller: cars with id above the limit and without `RideID` become inactive (they stop sending; `last_seen` ages and `FindCandidates` ignores them after 30 s). Cars on a ride only become inactive after `ReleaseDriver`.
+  - Passengers: same; a passenger in `trip` is not deactivated.
+- `paused=true`: nothing moves and **nothing is sent**. It is the safe state for changing `SIM_REPLICAS` (no pod sends, so there are no two sources of `seq` for the same entity). When unpausing, the first `dt` is the nominal one (the clock does not "jump").
 
-### 13. API de controle (`HTTP_ADDR`, base `/v1/sim`)
+### 13. Control API (`HTTP_ADDR`, base `/v1/sim`)
 
-Erros sempre `{"error": "<codigo>", "message": "<texto>"}`.
+Errors always `{"error": "<codigo>", "message": "<texto>"}`.
 
-| Rota | Comportamento |
+| Route | Behavior |
 |---|---|
-| `GET /v1/sim/config` | `200 SimConfig` efetivo (o de `sim:config`, ou os defaults se ausente). Valkey indisponível → `503 dependency_unavailable` (C19). |
-| `PUT /v1/sim/config` | Corpo = `SimConfig` parcial. Ler a config atual (`GET sim:config` ou defaults), fazer merge campo a campo (só campos presentes no JSON), validar, `SET sim:config <json>`, aplicar localmente na hora e responder `200 SimConfig` completo. Corpo inválido ou fora dos limites → `400 invalid_body` com a mensagem do campo. Valkey indisponível → `503 dependency_unavailable` (C19). Os outros pods aplicam em ≤ 1 s pelo poller. |
-| `GET /v1/sim/stats` | `200 {pod, drivers, passengers, on_trip, ticks, last_tick_ms}` **deste pod**: `pod` = `POD_NAME` (ou `local`), `drivers`/`passengers` = entidades ativas do pod, `on_trip` = carros do pod com `RideID != ""`, `ticks` = ticks concluídos desde o boot, `last_tick_ms` = instante Unix (ms) do fim do último tick (C24). Cada chamada responde por um pod (o Service balanceia); quem agrega é o painel (W03). |
+| `GET /v1/sim/config` | `200 SimConfig` in effect (the one from `sim:config`, or the defaults if absent). Valkey unavailable → `503 dependency_unavailable` (C19). |
+| `PUT /v1/sim/config` | Body = partial `SimConfig`. Read the current config (`GET sim:config` or defaults), merge field by field (only fields present in the JSON), validate, `SET sim:config <json>`, apply locally immediately and respond with the complete `200 SimConfig`. Invalid body or out of bounds → `400 invalid_body` with the field message. Valkey unavailable → `503 dependency_unavailable` (C19). The other pods apply it in ≤ 1 s via the poller. |
+| `GET /v1/sim/stats` | `200 {pod, drivers, passengers, on_trip, ticks, last_tick_ms}` **for this pod**: `pod` = `POD_NAME` (or `local`), `drivers`/`passengers` = active entities of the pod, `on_trip` = cars of the pod with `RideID != ""`, `ticks` = ticks completed since boot, `last_tick_ms` = Unix timestamp (ms) of the end of the last tick (C24). Each call is answered by one pod (the Service balances); aggregation is done by the panel (W03). |
 
-Merge parcial: decodificar o corpo em `map[string]json.RawMessage`, recusar chaves desconhecidas, aplicar cada chave sobre a struct atual. Corrida entre dois `PUT` simultâneos: último a escrever vence (aceitável).
+Partial merge: decode the body into `map[string]json.RawMessage`, reject unknown keys, apply each key to the current struct. Race between two simultaneous `PUT`s: last write wins (acceptable).
 
-O handler não toca o mundo: lê contadores atômicos publicados pelo motor ao fim de cada tick.
+The handler does not touch the world: it reads atomic counters published by the engine at the end of each tick.
 
 ### 14. `main.go`
 
-1. Config, logger (`logx`), OTel (`otelx`), admin (`httpx`) com `/readyz` dependente de: OSRM respondeu ao menos uma vez, Valkey `PING` OK, spawn inicial concluído.
+1. Config, logger (`logx`), OTel (`otelx`), admin (`httpx`) with `/readyz` depending on: OSRM having responded at least once, Valkey `PING` OK, initial spawn completed.
 2. Valkey (`valkeyx`), `ConfigStore`, poller.
-3. Router OSRM, planner, cliente do Ingest.
-4. `NewEngine(...)`, `tracker.Start`, spawn padrão, loop de tick em goroutine.
-5. Servidor da API de controle.
-6. `SIGTERM`: parar de agendar ticks, deixar o envio em voo terminar (máx. 5 s), fechar servidores; total ≤ 20 s.
+3. OSRM router, planner, Ingest client.
+4. `NewEngine(...)`, `tracker.Start`, default spawn, tick loop in a goroutine.
+5. Control API server.
+6. `SIGTERM`: stop scheduling ticks, let the in-flight send finish (max. 5 s), close servers; total ≤ 20 s.
 
-## Métricas e logs
+## Metrics and logs
 
-Todas com label `service="simulator"` (via `internal/platform`).
+All with label `service="simulator"` (via `internal/platform`).
 
-| Métrica | Tipo | Labels | Significado |
+| Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `rm_sim_tick_seconds` | histogram | — | duração do tick inteiro (movimento + lote + envio, incluindo retries). Buckets: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10 |
-| `rm_sim_entities` | gauge | `kind` (`driver`/`passenger`), `state` | entidades ativas do pod por estado. Carros: `roaming`, `waiting_route`, `stopped`, `pickup`, `parked`, `trip`. Passageiros: `idle`, `trip` |
-| `rm_sim_ingest_errors_total` | counter | `reason` (`unavailable`, `http_5xx`, `network`, `bad_request`) | falhas de envio ao Ingest |
-| `rm_sim_osrm_seconds` | histogram | `endpoint` (`route`/`nearest`), `result` (`ok`/`error`) | latência das chamadas OSRM |
-| `rm_sim_ingest_items_total` | counter | `result` (`accepted`/`rejected`) | itens por resposta do Ingest |
-| `rm_sim_tick_overruns_total` | counter | — | ticks que passaram de `SIM_TICK_MS` |
-| `rm_sim_paused` | gauge | — | 1 se pausado |
+| `rm_sim_tick_seconds` | histogram | — | duration of the entire tick (movement + batch + send, including retries). Buckets: 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10 |
+| `rm_sim_entities` | gauge | `kind` (`driver`/`passenger`), `state` | active entities of the pod by state. Cars: `roaming`, `waiting_route`, `stopped`, `pickup`, `parked`, `trip`. Passengers: `idle`, `trip` |
+| `rm_sim_ingest_errors_total` | counter | `reason` (`unavailable`, `http_5xx`, `network`, `bad_request`) | send failures to Ingest |
+| `rm_sim_osrm_seconds` | histogram | `endpoint` (`route`/`nearest`), `result` (`ok`/`error`) | latency of OSRM calls |
+| `rm_sim_ingest_items_total` | counter | `result` (`accepted`/`rejected`) | items per Ingest response |
+| `rm_sim_tick_overruns_total` | counter | — | ticks that exceeded `SIM_TICK_MS` |
+| `rm_sim_paused` | gauge | — | 1 if paused |
 
-Logs (JSON, `slog`): boot (`pod`, `ordinal`, `replicas`, `owned_drivers`, `owned_passengers`, `time_warp`), mudança de config aplicada (campos alterados), erros do Ingest e do OSRM com amostragem (no máximo 1 log por motivo a cada 10 s), carro sem rota para alvo de corrida (`driver_id`, `ride_id`).
+Logs (JSON, `slog`): boot (`pod`, `ordinal`, `replicas`, `owned_drivers`, `owned_passengers`, `time_warp`), applied config change (changed fields), Ingest and OSRM errors with sampling (at most 1 log per reason every 10 s), car without a route to the ride target (`driver_id`, `ride_id`).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `ParseOrdinal` e `Owns` implementados com as regras `driver_id % SIM_REPLICAS == ordinal` e `passenger_id % SIM_REPLICAS == ordinal` (C22); teste cobre `simulator-0`, `simulator-12`, `a-b-3`, nome sem sufixo, vazio com 1 réplica, ordinal ≥ réplicas; teste de partição: para N ∈ {1, 2, 3, 5}, ids 1..500 caem em exatamente um pod.
-- [ ] `Route`: teste de `Cum` contra `geo.Haversine`, `At(0)`, `At(Total)`, `At` no meio de um segmento (interpolação linear), `d < 0`, `d > Total`, pontos duplicados, heading igual ao bearing do segmento; ponto final exato acrescentado quando o alvo está a > 1 m.
-- [ ] Movimento: teste com relógio e RNG fixos — 36 km/h por 2 s anda 20 m (±0,5 m); com `TIME_WARP=10` anda 200 m; atravessa segmentos; ao chegar no alvo fica `Parked` e reporta `speed_kmh = 0`; jitter respeita `[1-j, 1+j]`; paradas não começam a < 150 m do alvo.
-- [ ] `Sequencer`: `seq` começa em `now_ms + 1`, estritamente crescente por entidade em ticks consecutivos; reenvio após 503 tem o mesmo `seq`; um novo `Sequencer` criado depois começa acima do último valor do anterior.
-- [ ] Montagem do lote: um item por entidade ativa do pod; nomes de campos JSON exatamente como `events.md`; `ride_id`/`phase` omitidos fora de corrida; passageiro só carimbado em `trip`; coordenadas dentro da bbox mesmo com ruído; `heading` em [0, 360).
-- [ ] Cliente OSRM testado com `httptest.Server`: URL com `lng,lat` e os parâmetros `overview=full&geometries=geojson&annotations=speed`; parse de geometria e velocidades; `code != "Ok"` → `ErrNoRoute`; anotações com tamanho errado → rota sem velocidades; timeout.
-- [ ] Cliente do Ingest testado com `httptest.Server` que responde 503, 503, 200: três requisições com corpo idêntico, nenhuma sobreposta; 400 descarta o lote; nenhum segundo lote começa antes da resposta do primeiro.
-- [ ] `SimConfig`: defaults das env vars, merge parcial, validação de limites, campo desconhecido → `400 invalid_body`; poller aplica mudança gravada por outro processo em ≤ 1,5 s (teste de integração com `valkey/valkey:8.0`, build tag `integration`).
-- [ ] `paused=true` faz o motor parar de enviar (teste com Ingest fake conta 0 requisições em 3 ticks) e ao despausar o primeiro `dt` é o nominal.
-- [ ] `active_drivers` reduzido desativa só carros sem corrida; aumentado ativa novos com posição.
-- [ ] API: `GET/PUT /v1/sim/config` e `GET /v1/sim/stats` com testes de handler (store fake); Valkey fora → `503 dependency_unavailable`; `last_tick_ms` é instante Unix em ms.
-- [ ] `SimNow` com `SIM_EPOCH_MS` do ambiente: teste com `TIME_WARP=1` (igual ao relógio real) e `TIME_WARP=10` (C23).
-- [ ] `cmd/simulator/main.go` com a linha marcada `// B12:tracker` e as variáveis que a B12 precisa em escopo.
-- [ ] `RideTracker`, `WorldControl` e `NoopTracker` exportados e documentados; teste com um tracker fake que chama `DriveTo` e verifica carimbo `pickup` no lote seguinte e `Parked` + 0 km/h ao chegar.
-- [ ] Teste do motor ponta a ponta (sem rede real): OSRM fake + Ingest fake, 3 ticks com relógio fake → 3 POSTs, posições avançam, `seq` cresce.
-- [ ] Métricas da tabela registradas e visíveis em `/metrics`.
-- [ ] `make lint` e `make test` passam.
+- [ ] `ParseOrdinal` and `Owns` implemented with the rules `driver_id % SIM_REPLICAS == ordinal` and `passenger_id % SIM_REPLICAS == ordinal` (C22); test covers `simulator-0`, `simulator-12`, `a-b-3`, name without suffix, empty with 1 replica, ordinal ≥ replicas; partition test: for N ∈ {1, 2, 3, 5}, ids 1..500 fall into exactly one pod.
+- [ ] `Route`: test of `Cum` against `geo.Haversine`, `At(0)`, `At(Total)`, `At` in the middle of a segment (linear interpolation), `d < 0`, `d > Total`, duplicate points, heading equal to the segment bearing; exact final point added when the target is > 1 m away.
+- [ ] Movement: test with fixed clock and RNG — 36 km/h for 2 s moves 20 m (±0,5 m); with `TIME_WARP=10` it moves 200 m; crosses segments; upon reaching the target it becomes `Parked` and reports `speed_kmh = 0`; jitter respects `[1-j, 1+j]`; stops do not start at < 150 m from the target.
+- [ ] `Sequencer`: `seq` starts at `now_ms + 1`, strictly increasing per entity across consecutive ticks; resend after 503 has the same `seq`; a new `Sequencer` created later starts above the previous last value.
+- [ ] Batch assembly: one item per active entity of the pod; JSON field names exactly as in `events.md`; `ride_id`/`phase` omitted outside a ride; passenger only stamped in `trip`; coordinates within the bbox even with noise; `heading` in [0, 360).
+- [ ] OSRM client tested with `httptest.Server`: URL with `lng,lat` and the parameters `overview=full&geometries=geojson&annotations=speed`; parsing of geometry and speeds; `code != "Ok"` → `ErrNoRoute`; annotations with wrong size → route without speeds; timeout.
+- [ ] Ingest client tested with `httptest.Server` responding 503, 503, 200: three requests with identical body, none overlapping; 400 discards the batch; no second batch starts before the first response.
+- [ ] `SimConfig`: defaults from env vars, partial merge, bounds validation, unknown field → `400 invalid_body`; poller applies a change written by another process in ≤ 1,5 s (integration test with `valkey/valkey:8.0`, build tag `integration`).
+- [ ] `paused=true` makes the engine stop sending (test with fake Ingest counts 0 requests in 3 ticks) and when unpausing the first `dt` is the nominal one.
+- [ ] `active_drivers` reduced deactivates only cars without a ride; increased activates new ones with a position.
+- [ ] API: `GET/PUT /v1/sim/config` and `GET /v1/sim/stats` with handler tests (fake store); Valkey down → `503 dependency_unavailable`; `last_tick_ms` is a Unix timestamp in ms.
+- [ ] `SimNow` with `SIM_EPOCH_MS` from the environment: test with `TIME_WARP=1` (same as the real clock) and `TIME_WARP=10` (C23).
+- [ ] `cmd/simulator/main.go` with the line marked `// B12:tracker` and the variables B12 needs in scope.
+- [ ] `RideTracker`, `WorldControl` and `NoopTracker` exported and documented; test with a fake tracker that calls `DriveTo` and verifies `pickup` stamp in the next batch and `Parked` + 0 km/h on arrival.
+- [ ] End-to-end engine test (without real network): fake OSRM + fake Ingest, 3 ticks with fake clock → 3 POSTs, positions advance, `seq` grows.
+- [ ] Metrics from the table registered and visible at `/metrics`.
+- [ ] `make lint` and `make test` pass.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./internal/simulator/... ./cmd/simulator/...
 go test -tags integration ./internal/simulator/...      # Valkey via testcontainers
 
-# local contra o cluster (port-forwards do Tilt: OSRM 5000, Ingest 18081)
+# local against the cluster (Tilt port-forwards: OSRM 5000, Ingest 18081)
 kubectl -n rm-infra port-forward svc/valkey 6379:6379 &
 POD_NAME=simulator-0 SIM_REPLICAS=1 SIM_DRIVERS=50 SIM_PASSENGERS=20 \
 OSRM_URL=http://localhost:5000 INGEST_URL=http://localhost:18081 VALKEY_ADDR=localhost:6379 \
@@ -380,25 +380,25 @@ curl -s -X PUT localhost:28084/v1/sim/config -d '{"speed_kmh":60,"stops":true}'
 curl -s localhost:28084/v1/sim/stats
 curl -s localhost:29090/metrics | grep rm_sim_
 
-# no cluster (depois da I06)
+# in the cluster (after I06)
 curl -s localhost:18084/v1/sim/stats
-kubectl -n rm scale statefulset simulator --replicas 3   # só com paused=true e SIM_REPLICAS=3 no values
+kubectl -n rm scale statefulset simulator --replicas 3   # only with paused=true and SIM_REPLICAS=3 in the values
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Ordem lng/lat**: OSRM e GeoJSON usam `[lng, lat]`; os contratos usam `{lat, lng}`. Inverter faz carros aparecerem no oceano Índico e o Ingest rejeitar tudo por `outside_area`.
-- **Fórmula de sharding**: `id % N == ordinal` com ids a partir de 1. Usar `(id-1) % N` em um lugar e `id % N` em outro faz dois pods enviarem o mesmo carro (com `seq` diferentes: o Processor descarta metade das posições de corrida) ou nenhum pod enviá-lo.
-- **Dois lotes em voo**: disparar o POST numa goroutine e seguir o tick quebra a ordem por entidade. O envio é síncrono no loop.
-- **Retry com lote novo**: reconstruir o lote no retry gera `seq` novos (seguro, mas mascara o problema e duplica pontos). Reenviar os mesmos bytes.
-- **Velocidade reportada ao estacionar**: reportar a velocidade "configurada" em vez da efetiva faz a geofence nunca contar leituras (`speed_kmh < 5`) e a corrida nunca chega em modo `auto`.
-- **Ruído de GPS no passageiro**: passageiro parado "tremendo" polui o mapa; ruído só em carro. O ruído também não pode tirar o ponto da bbox.
-- **Rota velha sobrescrevendo objetivo novo**: sem `Gen`, uma rota de passeio que chega depois de `DriveTo` manda o carro embora do embarque.
-- **OSRM no caminho do tick**: chamar `/route` de forma síncrona dentro do tick com 500 carros estoura os 2 s. Use o planner.
-- **`TIME_WARP` alto**: com `TIME_WARP=20`, `dt` = 40 s; um carro a 40 km/h anda ~450 m por tick e pode "pular" a geofence de 50 m se não estacionar exatamente no alvo. Por isso o carro sempre para **no** último ponto da rota e o último ponto é o alvo exato.
-- **Mudar `TIME_WARP` entre restarts** muda a inclinação de `SimNow` e pode fazer `sim_ts_ms` andar para trás; documente que `TIME_WARP` só muda com corridas encerradas.
-- **Estado global**: nada de `rand` global nem `time.Now` direto no motor; injete `Clock` e `*rand.Rand` (`math/rand/v2` com seed) para testes determinísticos.
-- **Valkey fora**: o simulador continua andando com a última config; só a API de controle responde 503.
+- **lng/lat order**: OSRM and GeoJSON use `[lng, lat]`; contracts use `{lat, lng}`. Inverting this makes cars appear in the Indian Ocean and makes the Ingest reject everything due to `outside_area`.
+- **Sharding formula**: `id % N == ordinal` with ids starting at 1. Using `(id-1) % N` in one place and `id % N` in another makes either two pods send the same car (with different `seq`: the Processor discards half of the ride positions) or no pod send it.
+- **Two batches in flight**: firing the POST in a goroutine and continuing the tick breaks per-entity order. Sending is synchronous in the loop.
+- **Retry with a new batch**: rebuilding the batch on retry generates new `seq` (safe, but masks the problem and duplicates points). Resend the same bytes.
+- **Speed reported when parking**: reporting the "configured" speed instead of the effective speed makes the geofence never count readings (`speed_kmh < 5`) and the ride never reach `auto` mode.
+- **GPS noise on the passenger**: a stationary passenger "shaking" pollutes the map; noise only on the car. The noise also cannot take the point out of the bbox.
+- **Old route overwriting a new target**: without `Gen`, a cruise route that arrives after `DriveTo` sends the car away from the pickup.
+- **OSRM on the tick path**: calling `/route` synchronously inside the tick with 500 cars exceeds the 2 s. Use the planner.
+- **High `TIME_WARP`**: with `TIME_WARP=20`, `dt` = 40 s; a car at 40 km/h travels ~450 m per tick and can "jump" the 50 m geofence if it doesn't park exactly at the target. That is why the car always stops **at** the last point of the route, and the last point is the exact target.
+- **Changing `TIME_WARP` between restarts** changes the slope of `SimNow` and can make `sim_ts_ms` go backwards; document that `TIME_WARP` only changes when rides are finished.
+- **Global state**: no global `rand` or `time.Now` directly in the engine; inject `Clock` and `*rand.Rand` (`math/rand/v2` with seed) for deterministic tests.
+- **Valkey down**: the simulator keeps running with the last config; only the control API responds 503.
 
-## Notas do implementador
+## Implementer notes
 

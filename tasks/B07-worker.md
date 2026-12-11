@@ -1,6 +1,6 @@
 ---
 id: B07
-title: Binário do worker, registro, admin /debug/pause
+title: Worker binary, registration, admin /debug/pause
 track: backend
 status: todo
 assignee: ""
@@ -8,66 +8,65 @@ depends_on: [B04, B05, B06]
 contracts: [temporal.md, config.md, http-api.md, valkey.md, database.md]
 ---
 
-## Contexto
+## Context
 
-O `worker` é o Deployment que faz poll da task queue `ride` no Temporal e executa o `RideWorkflow` (B04) e as 15 activities (B05 + B06, inclusive `SetMode`). Ele escala por KEDA (backlog da task queue, I08) e é implantado pelo chart genérico (I06). Esta tarefa junta as peças num binário: configuração, conexões (Postgres, Valkey, Temporal), registro, admin com health/métricas e o endpoint de debug `POST /debug/pause`, que grava `debug:pause_until_ms` no Valkey pelo `Gate` da B05 (pausa global, vale para todos os pods; CHANGES.md C05).
+The `worker` is the Deployment that polls the `ride` task queue in Temporal and runs the `RideWorkflow` (B04) and the 15 activities (B05 + B06, including `SetMode`). It scales via KEDA (task queue backlog, I08) and is deployed by the generic chart (I06). This task brings the pieces together into one binary: configuration, connections (Postgres, Valkey, Temporal), registration, admin with health/metrics and the debug endpoint `POST /debug/pause`, which writes `debug:pause_until_ms` to Valkey through the `Gate` from B05 (global pause, applies to all pods; CHANGES.md C05).
 
-## Objetivo
+## Objective
+Deliver `cmd/worker` production-ready for the project: registers the workflow and all activities with the contract names, exposes `/healthz`, `/readyz` (Postgres, Valkey, Temporal), `/metrics` and `/debug/pause` (only with `DEV_MODE=true`), and terminates with a graceful shutdown within 20 s.
 
-Entregar `cmd/worker` pronto para produção do projeto: registra workflow e todas as activities com os nomes do contrato, expõe `/healthz`, `/readyz` (Postgres, Valkey, Temporal), `/metrics` e `/debug/pause` (só `DEV_MODE=true`), e encerra com shutdown gracioso em até 20 s.
+## Scope
 
-## Escopo
+**In scope**
+- `cmd/worker/**`: `main.go`, dependency wiring, registration, admin, tests.
 
-**Dentro**
-- `cmd/worker/**`: `main.go`, montagem de dependências, registro, admin, testes.
+**Out of scope**
+- Workflow and activities (B04, B05, B06). If something is missing in them, open a note in the corresponding task.
+- Helm values, Tilt, ScaledObject (I06, I08).
 
-**Fora**
-- Workflow e activities (B04, B05, B06). Se faltar algo nelas, abra nota na tarefa correspondente.
-- Values do Helm, Tilt, ScaledObject (I06, I08).
+## Files
 
-## Arquivos
+Only `cmd/worker/**`:
 
-Somente `cmd/worker/**`:
-
-| Arquivo | Conteúdo |
+| File | Contents |
 |---|---|
 | `cmd/worker/main.go` | `main()` → `os.Exit(run(ctx))` |
-| `cmd/worker/run.go` | `run(ctx, cfg) error`: monta dependências, sobe admin e worker, espera sinal |
+| `cmd/worker/run.go` | `run(ctx, cfg) error`: wires dependencies, starts admin and worker, waits for signal |
 | `cmd/worker/register.go` | `register(r registrar, acts *activities.Activities)` |
-| `cmd/worker/admin.go` | handler `/debug/pause`, checks de readiness |
-| `cmd/worker/config.go` | leitura das variáveis específicas (`LOCK_TTL_MS`, `DRIVER_STALE_S`) |
-| `cmd/worker/*_test.go` | unidade e integração |
+| `cmd/worker/admin.go` | `/debug/pause` handler, readiness checks |
+| `cmd/worker/config.go` | reads the specific variables (`LOCK_TTL_MS`, `DRIVER_STALE_S`) |
+| `cmd/worker/*_test.go` | unit and integration |
 
-Acréscimos de retrocompatibilidade em `internal/platform/httpx` (rotas extras no admin, lista de readiness checks) só se o pacote não oferecer isso, descritos no PR (AGENTS.md).
+Backward-compatibility additions in `internal/platform/httpx` (extra routes in the admin, readiness check list) only if the package doesn't offer this, described in the PR (AGENTS.md).
 
-## Especificação
+## Specification
 
-### 1. Configuração
+### 1. Configuration
 
-- Comuns via `internal/platform/config`: `SERVICE_NAME` (`worker`), `ADMIN_ADDR` (`:9090`), `LOG_LEVEL`, `VALKEY_ADDR`, `PG_DSN`, `TEMPORAL_ADDR`, `TEMPORAL_NAMESPACE` (`default`), `OTEL_EXPORTER_OTLP_ENDPOINT`, `DEV_MODE`.
-- Específicas: `LOCK_TTL_MS` (default `30000`) → `activities.Config.LockTTL`; `DRIVER_STALE_S` (default `30`) → `activities.Config.DriverStale`; `WriteTimeout` fixo 5 s (escrita do `ReserveDriver` depois da pausa).
-- O worker **não** usa `HTTP_ADDR` (só admin), nem `TIME_WARP` (os timeouts já chegam divididos no `RideInput.Timing`, montado pela Ride API).
+- Common ones via `internal/platform/config`: `SERVICE_NAME` (`worker`), `ADMIN_ADDR` (`:9090`), `LOG_LEVEL`, `VALKEY_ADDR`, `PG_DSN`, `TEMPORAL_ADDR`, `TEMPORAL_NAMESPACE` (`default`), `OTEL_EXPORTER_OTLP_ENDPOINT`, `DEV_MODE`.
+- Specific ones: `LOCK_TTL_MS` (default `30000`) → `activities.Config.LockTTL`; `DRIVER_STALE_S` (default `30`) → `activities.Config.DriverStale`; `WriteTimeout` fixed at 5 s (`ReserveDriver` write after the pause).
+- The worker does **not** use `HTTP_ADDR` (admin only), nor `TIME_WARP` (the timeouts already arrive split in `RideInput.Timing`, assembled by the Ride API).
 
-### 2. Montagem (`run.go`)
+### 2. Wiring (`run.go`)
 
-Ordem:
+Order:
 
-1. `cfg := config.Load()`; `log := logx.New(...)` com `service=worker`.
-2. `otelx.Setup(...)` (traces OTLP, meter); `defer shutdown`.
-3. Registry Prometheus; métricas do pacote de activities com o label `service`: `activities.NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"service": "worker"}, reg))` (ou o que `otelx`/`httpx` já fizer para o label; não duplicar).
+1. `cfg := config.Load()`; `log := logx.New(...)` with `service=worker`.
+2. `otelx.Setup(...)` (OTLP traces, meter); `defer shutdown`.
+3. Prometheus registry; activities package metrics with the `service` label: `activities.NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"service": "worker"}, reg))` (or whatever `otelx`/`httpx` already does for the label; do not duplicate).
 4. `pool := pgx.NewPool(ctx, cfg.PGDSN)` (`internal/platform/pgx`).
-5. `vk := valkeyx.New(cfg.ValkeyAddr)` (o cliente carrega os scripts Lua com `SCRIPT LOAD` no start, conforme `valkey.md`).
-6. `tc := temporalx.Dial(ctx, cfg)` (cliente com interceptor OTel, namespace `default`).
-7. `gate := activities.NewGate(activities.NewValkeyPauseStore(vk), activities.RealClock{}, m)` (estado da pausa só no Valkey).
+5. `vk := valkeyx.New(cfg.ValkeyAddr)` (the client loads the Lua scripts with `SCRIPT LOAD` at start, as per `valkey.md`).
+6. `tc := temporalx.Dial(ctx, cfg)` (client with OTel interceptor, namespace `default`).
+7. `gate := activities.NewGate(activities.NewValkeyPauseStore(vk), activities.RealClock{}, m)` (pause state only in Valkey).
 8. `acts := activities.New(pool, vk, activities.RealClock{}, gate, activities.Config{LockTTL, DriverStale, WriteTimeout: 5 * time.Second}, log, m)`.
-9. `w := worker.New(tc, ride.TaskQueue, opts)` com as opções da seção 3.
+9. `w := worker.New(tc, ride.TaskQueue, opts)` with the options from section 3.
 10. `register(w, acts)`.
-11. Sobe o admin (seção 4) **antes** de `w.Start()`; `ready` só fica verdadeiro depois de `w.Start()` sem erro.
-12. Espera `SIGTERM`/`SIGINT` (`signal.NotifyContext`).
+11. Starts the admin (section 4) **before** `w.Start()`; `ready` only becomes true after `w.Start()` without error.
+12. Waits for `SIGTERM`/`SIGINT` (`signal.NotifyContext`).
 
-Se Postgres, Valkey ou Temporal não respondem no start: tentar de novo com backoff (1 s, 2 s, 4 s… até 30 s) em vez de sair; `/readyz` responde 503 enquanto isso. O processo só sai com erro se a configuração for inválida.
+If Postgres, Valkey or Temporal don't respond at start: retry with backoff (1 s, 2 s, 4 s… up to 30 s) instead of exiting; `/readyz` responds 503 meanwhile. The process only exits with an error if the configuration is invalid.
 
-### 3. Opções do worker
+### 3. Worker options
 
 ```go
 worker.Options{
@@ -76,13 +75,13 @@ worker.Options{
     MaxConcurrentActivityTaskPollers:       4,
     MaxConcurrentWorkflowTaskPollers:       4,
     WorkerStopTimeout:                      15 * time.Second,
-    // Interceptors OTel: já vêm do cliente temporalx; adicione aqui só se temporalx não fizer.
+    // OTel interceptors: already come from the temporalx client; add them here only if temporalx doesn't.
 }
 ```
 
-Por que: com a pausa de debug, `ReserveDriver` presos (até 60 s) ocupam slots; 200 dá folga. `WorkerStopTimeout` 15 s cabe no limite de 20 s de shutdown. Sticky cache padrão. Os timeouts das activities (inclusive `ReserveDriver` 60 s / 90 s) são definidos no workflow (B04), não aqui.
+Why: with the debug pause, stuck `ReserveDriver`s (up to 60 s) occupy slots; 200 gives headroom. `WorkerStopTimeout` 15 s fits within the 20 s shutdown limit. Sticky cache default. The activity timeouts (including `ReserveDriver` 60 s / 90 s) are defined in the workflow (B04), not here.
 
-### 4. Registro (`register.go`)
+### 4. Registration (`register.go`)
 
 ```go
 type registrar interface {
@@ -92,64 +91,64 @@ type registrar interface {
 
 func register(r registrar, acts *activities.Activities) {
     r.RegisterWorkflowWithOptions(rideworkflow.RideWorkflow, workflow.RegisterOptions{Name: ride.WorkflowType})
-    r.RegisterActivity(acts) // registra todos os métodos exportados com o nome do método
+    r.RegisterActivity(acts) // registers all exported methods with the method name
 }
 ```
 
-- `worker.Worker` satisfaz `registrar`.
-- Os nomes dos métodos de `*Activities` **são** os nomes do contrato: `CreateRide`, `FindCandidates`, `ReserveDriver`, `ExpireOffer`, `RejectOffer`, `ConfirmRide`, `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `ChargePayment`, `CancelRide`, `MarkNoShow`, `MarkNoDriver`, `SetMode`.
-- `*Activities` não pode ter **outros** métodos exportados (seriam registrados como activities). Teste isso (seção 7).
+- `worker.Worker` satisfies `registrar`.
+- The method names of `*Activities` **are** the contract names: `CreateRide`, `FindCandidates`, `ReserveDriver`, `ExpireOffer`, `RejectOffer`, `ConfirmRide`, `MarkArrived`, `MarkStarted`, `ReleaseDriver`, `CompleteRide`, `ChargePayment`, `CancelRide`, `MarkNoShow`, `MarkNoDriver`, `SetMode`.
+- `*Activities` must not have **other** exported methods (they would be registered as activities). Test that (section 7).
 
 ### 5. Admin (`ADMIN_ADDR`, `:9090`)
 
-Usa `internal/platform/httpx` para `/healthz`, `/readyz`, `/metrics`.
+Uses `internal/platform/httpx` for `/healthz`, `/readyz`, `/metrics`.
 
-`GET /healthz` → 200 enquanto o processo vive.
+`GET /healthz` → 200 while the process is alive.
 
-`GET /readyz` → 200 se **todos** passam (timeout de 1 s cada, em paralelo), senão 503 com `{"error":"not_ready","message":"<check>: <erro>"}`:
+`GET /readyz` → 200 if **all** pass (1 s timeout each, in parallel), otherwise 503 with `{"error":"not_ready","message":"<check>: <erro>"}`:
 - `postgres`: `pool.Ping(ctx)`.
 - `valkey`: `PING`.
 - `temporal`: `tc.CheckHealth(ctx, &client.CheckHealthRequest{})`.
-- `worker`: `w.Start()` já retornou sem erro e o shutdown não começou.
+- `worker`: `w.Start()` has already returned without error and shutdown hasn't started.
 
-`POST /debug/pause` (registrada **só** com `DEV_MODE=true`; senão a rota não existe → 404):
-- Corpo `{"seconds": n}`; `n` inteiro, `1 ≤ n ≤ 60` (o painel e a Q01 usam o padrão de 35 s, maior que `LOCK_TTL_MS`). JSON inválido, ausente ou fora da faixa → `400 {"error":"invalid_body","message":"…"}`.
-- Efeito: `gate.Pause(ctx, time.Duration(n) * time.Second)` grava `SET debug:pause_until_ms <agora_ms + n×1000> PX 60000` no Valkey (a última chamada vence) → `204`. Valkey indisponível → `503 {"error":"dependency_unavailable"}` (C19).
-- Log `WARN` "debug pause" com `seconds` e `until`.
-- A pausa é **global** (C05): todo `ReserveDriver`, em qualquer pod, que esteja entre adquirir o lock e o `UPDATE` no Postgres enquanto `agora < pause_until_ms` espera. Não há estado de pausa no processo, e não é preciso chamar cada pod nem reduzir réplicas.
-- O máximo de 60 s cabe no `StartToCloseTimeout` de 60 s / `ScheduleToCloseTimeout` de 90 s do `ReserveDriver` (B04).
+`POST /debug/pause` (registered **only** with `DEV_MODE=true`; otherwise the route doesn't exist → 404):
+- Body `{"seconds": n}`; `n` integer, `1 ≤ n ≤ 60` (the panel and Q01 use the 35 s default, greater than `LOCK_TTL_MS`). Invalid, missing or out-of-range JSON → `400 {"error":"invalid_body","message":"…"}`.
+- Effect: `gate.Pause(ctx, time.Duration(n) * time.Second)` writes `SET debug:pause_until_ms <now_ms + n×1000> PX 60000` to Valkey (the last call wins) → `204`. Valkey unavailable → `503 {"error":"dependency_unavailable"}` (C19).
+- `WARN` log "debug pause" with `seconds` and `until`.
+- The pause is **global** (C05): every `ReserveDriver`, in any pod, that is between acquiring the lock and the `UPDATE` in Postgres while `now < pause_until_ms` waits. There is no pause state in the process, and there's no need to call each pod or reduce replicas.
+- The 60 s maximum fits within `ReserveDriver`'s 60 s `StartToCloseTimeout` / 90 s `ScheduleToCloseTimeout` (B04).
 
-### 6. Shutdown gracioso (≤ 20 s)
+### 6. Graceful shutdown (≤ 20 s)
 
-Ao receber o sinal:
+On receiving the signal:
 
-1. Marca não pronto (`/readyz` → 503).
-2. `gate.Close()` (libera `ReserveDriver` presos numa pausa neste pod; eles escrevem e terminam; a chave no Valkey não é apagada).
-3. `w.Stop()` (para os pollers e espera as activities em execução até `WorkerStopTimeout` 15 s).
+1. Marks not ready (`/readyz` → 503).
+2. `gate.Close()` (releases `ReserveDriver`s stuck in a pause in this pod; they write and finish; the key in Valkey is not deleted).
+3. `w.Stop()` (stops the pollers and waits for running activities up to `WorkerStopTimeout` 15 s).
 4. `tc.Close()`, `vk.Close()`, `pool.Close()`.
-5. Desliga o admin (`Shutdown` com o que sobrar dos 20 s) e o OTel.
+5. Shuts down the admin (`Shutdown` with whatever remains of the 20 s) and OTel.
 
-Use um `context.WithTimeout(context.Background(), 20*time.Second)` para o conjunto; se estourar, loga `ERROR` e sai com código 1.
+Use a `context.WithTimeout(context.Background(), 20*time.Second)` for the whole set; if it times out, log `ERROR` and exit with code 1.
 
-## Métricas e logs
+## Metrics and logs
 
-- Todas as métricas das activities (`rm_worker_lock_denied_total`, `rm_worker_lock_errors_total`, `rm_worker_fence_lost_total`, `rm_worker_fenced_noop_total`, `rm_worker_offers_total{result}`, `rm_worker_reserve_total{result}`, `rm_worker_activity_idempotent_total`, `rm_worker_invalid_state_total`, `rm_worker_candidates`, `rm_ride_matching_seconds{result}`, `rm_worker_pause_active`, `rm_worker_pause_blocked_total`, `rm_rides_finished_total{status}`, `rm_ride_fare_cents`, `rm_payments_captured_total`) aparecem em `/metrics` com `service="worker"`.
-- Do binário: `rm_worker_ready` (gauge 0/1), `rm_worker_debug_pause_total` (counter de chamadas aceitas).
-- Métricas do SDK do Temporal (opcional): se `temporalx` expuser um `MetricsHandler` Prometheus, ligue-o no mesmo registry.
-- Logs: `INFO` "worker started" (`task_queue`, opções); `INFO` "shutdown" com duração; `WARN` "debug pause"; `ERROR` em falha de dependência no start (com retry).
+- All activity metrics (`rm_worker_lock_denied_total`, `rm_worker_lock_errors_total`, `rm_worker_fence_lost_total`, `rm_worker_fenced_noop_total`, `rm_worker_offers_total{result}`, `rm_worker_reserve_total{result}`, `rm_worker_activity_idempotent_total`, `rm_worker_invalid_state_total`, `rm_worker_candidates`, `rm_ride_matching_seconds{result}`, `rm_worker_pause_active`, `rm_worker_pause_blocked_total`, `rm_rides_finished_total{status}`, `rm_ride_fare_cents`, `rm_payments_captured_total`) appear in `/metrics` with `service="worker"`.
+- From the binary: `rm_worker_ready` (gauge 0/1), `rm_worker_debug_pause_total` (counter of accepted calls).
+- Temporal SDK metrics (optional): if `temporalx` exposes a Prometheus `MetricsHandler`, wire it into the same registry.
+- Logs: `INFO` "worker started" (`task_queue`, options); `INFO` "shutdown" with duration; `WARN` "debug pause"; `ERROR` on dependency failure at start (with retry).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `go build ./cmd/worker` e imagem pelo `Dockerfile` da raiz (`--build-arg SERVICE=worker`).
-- [ ] Workflow registrado como `RideWorkflow` e as 15 activities com os nomes do contrato, task queue `ride`.
-- [ ] Opções do worker como na seção 3.
-- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal, worker iniciado), `/metrics` no `ADMIN_ADDR`.
-- [ ] `POST /debug/pause` só com `DEV_MODE=true`; 204 válido (grava `debug:pause_until_ms` no Valkey), 400 `invalid_body` fora de 1–60, 404 sem `DEV_MODE`, 503 `dependency_unavailable` sem Valkey.
-- [ ] A pausa vale para todos os pods (estado só no Valkey) e só segura `ReserveDriver` (C05).
-- [ ] Shutdown gracioso em ≤ 20 s, liberando o portão de pausa.
-- [ ] Testes da seção "Como testar" passando.
+- [ ] `go build ./cmd/worker` and image via the root `Dockerfile` (`--build-arg SERVICE=worker`).
+- [ ] Workflow registered as `RideWorkflow` and the 15 activities with the contract names, task queue `ride`.
+- [ ] Worker options as in section 3.
+- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal, worker started), `/metrics` on `ADMIN_ADDR`.
+- [ ] `POST /debug/pause` only with `DEV_MODE=true`; 204 valid (writes `debug:pause_until_ms` to Valkey), 400 `invalid_body` outside 1–60, 404 without `DEV_MODE`, 503 `dependency_unavailable` without Valkey.
+- [ ] The pause applies to all pods (state only in Valkey) and only holds `ReserveDriver` (C05).
+- [ ] Graceful shutdown in ≤ 20 s, releasing the pause gate.
+- [ ] Tests from the "How to test" section passing.
 
-## Como testar
+## How to test
 
 ```bash
 go test ./cmd/worker/... -race -count=1
@@ -157,28 +156,28 @@ go test -tags integration ./cmd/worker/... -race -count=1
 make lint
 ```
 
-Unidade:
+Unit:
 
-1. **Registro**: `register(fake, acts)` com um `registrar` falso que grava os nomes → workflow `RideWorkflow` registrado; via `reflect`, `*activities.Activities` tem exatamente os 15 métodos exportados do contrato (nem mais, nem menos).
-2. **Pausa**: `httptest` no handler com `Gate` sobre um `PauseStore` falso: `DEV_MODE=false` → 404; `{"seconds":35}` → 204 e o store recebeu `agora + 35000` (relógio falso); `{"seconds":0}`, `{"seconds":61}`, `{"seconds":"x"}`, corpo vazio → 400 `invalid_body`; segunda chamada sobrescreve; store com erro → 503 `dependency_unavailable`.
-3. **Readiness**: checks falsos; um falhando → 503 com o nome do check; todos ok + worker iniciado → 200.
+1. **Registration**: `register(fake, acts)` with a fake `registrar` that records the names → `RideWorkflow` workflow registered; via `reflect`, `*activities.Activities` has exactly the 15 exported methods of the contract (neither more nor less).
+2. **Pause**: `httptest` on the handler with `Gate` over a fake `PauseStore`: `DEV_MODE=false` → 404; `{"seconds":35}` → 204 and the store received `now + 35000` (fake clock); `{"seconds":0}`, `{"seconds":61}`, `{"seconds":"x"}`, empty body → 400 `invalid_body`; second call overwrites; store with error → 503 `dependency_unavailable`.
+3. **Readiness**: fake checks; one failing → 503 with the check name; all ok + worker started → 200.
 
-Integração (testcontainers `postgres:16`, `valkey/valkey:8.0`, `temporalio/temporal` com `server start-dev`):
+Integration (testcontainers `postgres:16`, `valkey/valkey:8.0`, `temporalio/temporal` with `server start-dev`):
 
-4. **Fumaça ponta a ponta**: aplicar schema (migrations de `db/migrations` se existirem, senão cópia do schema de `database.md`) e fixtures (passageiro 1, motorista 42 `AVAILABLE`); `GEOADD drivers:all` do motorista perto do embarque e `ZADD drivers:last_seen` com agora; `run(ctx, cfg)` numa goroutine; iniciar `RideWorkflow` pelo cliente (`ride-<uuid>`, task queue `ride`, `Timing` curto); esperar `DriverOffered` na outbox; `UpdateWorkflow("answer-offer", UpdateID=offer_id)` → `ASSIGNED`; `arrived`, `start`, `complete` → `COMPLETED` com `FareCents`; conferir outbox com versões 1..N contíguas e `payments` com uma linha.
-5. **Pausa real (global)**: dois `run(ctx, cfg)` (dois "pods") sobre o mesmo Valkey/Postgres/Temporal; `POST /debug/pause {"seconds":3}` no admin do primeiro; iniciar um `RideWorkflow` → o `DriverOffered` só aparece na outbox ≥ 3 s depois, qualquer que seja o pod que executou o `ReserveDriver`; `GET debug:pause_until_ms` no Valkey ≈ agora + 3000; soma de `rm_worker_pause_blocked_total` dos dois > 0; aceitar a oferta depois **não** espera (o `ConfirmRide` não pausa).
-6. **Shutdown**: cancelar o contexto de `run` durante uma pausa → retorna em < 20 s.
+4. **End-to-end smoke**: apply schema (migrations from `db/migrations` if they exist, otherwise a copy of the schema from `database.md`) and fixtures (passenger 1, driver 42 `AVAILABLE`); `GEOADD drivers:all` for the driver near the pickup and `ZADD drivers:last_seen` with now; `run(ctx, cfg)` in a goroutine; start `RideWorkflow` via the client (`ride-<uuid>`, task queue `ride`, short `Timing`); wait for `DriverOffered` in the outbox; `UpdateWorkflow("answer-offer", UpdateID=offer_id)` → `ASSIGNED`; `arrived`, `start`, `complete` → `COMPLETED` with `FareCents`; verify the outbox has contiguous versions 1..N and `payments` has one row.
+5. **Real pause (global)**: two `run(ctx, cfg)` (two "pods") over the same Valkey/Postgres/Temporal; `POST /debug/pause {"seconds":3}` on the first one's admin; start a `RideWorkflow` → `DriverOffered` only appears in the outbox ≥ 3 s later, whichever pod executed `ReserveDriver`; `GET debug:pause_until_ms` in Valkey ≈ now + 3000; sum of `rm_worker_pause_blocked_total` for the two > 0; accepting the offer afterwards does **not** wait (`ConfirmRide` does not pause).
+6. **Shutdown**: cancel the `run` context during a pause → returns in < 20 s.
 
-## Armadilhas
+## Pitfalls
 
-- `RegisterActivity(acts)` registra **todo** método exportado; helpers precisam ser não exportados nas B05/B06.
-- Não registre o workflow com o nome da função Go por acidente (`RegisterWorkflow` sem opções usa o nome da função, que coincide hoje, mas fixe `Name: "RideWorkflow"`).
-- `/debug/pause` não deve existir fora de `DEV_MODE` (nem retornar 403): a rota simplesmente não é registrada.
-- `gate.Close()` antes de `w.Stop()`, senão o `Stop` espera `ReserveDriver` presos na pausa até estourar.
-- Não guarde a pausa em memória do processo nem a limite ao pod: o contrato é a chave global `debug:pause_until_ms` (C05).
-- `/readyz` deve ser barato: timeouts de 1 s e checks em paralelo; não bloquear o probe do Kubernetes.
-- O label `service` não pode ser registrado duas vezes (wrap do registerer **ou** const label do `httpx`, não os dois).
-- Não leia `TIME_WARP` no worker: dividir de novo encurtaria os timers duas vezes.
+- `RegisterActivity(acts)` registers **every** exported method; helpers must be unexported in B05/B06.
+- Do not accidentally register the workflow with the Go function name (`RegisterWorkflow` without options uses the function name, which happens to match today, but set `Name: "RideWorkflow"`).
+- `/debug/pause` must not exist outside `DEV_MODE` (nor return 403): the route is simply not registered.
+- `gate.Close()` before `w.Stop()`, otherwise `Stop` waits for `ReserveDriver` stuck in the pause until it times out.
+- Do not store the pause in process memory or limit it to the pod: the contract is the global key `debug:pause_until_ms` (C05).
+- `/readyz` must be cheap: 1 s timeouts and checks in parallel; do not block the Kubernetes probe.
+- The `service` label must not be registered twice (registerer wrap **or** `httpx` const label, not both).
+- Do not read `TIME_WARP` in the worker: dividing again would shorten the timers twice.
 
-## Notas do implementador
+## Implementer notes
 

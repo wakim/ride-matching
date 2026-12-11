@@ -1,6 +1,6 @@
 ---
 id: I06
-title: Chart Helm genérico, values de todos os serviços, builds no Tilt
+title: Generic Helm chart, values for all services, builds in Tilt
 track: infra
 status: todo
 assignee: ""
@@ -8,69 +8,68 @@ depends_on: [I01]
 contracts: [config.md, kafka.md, http-api.md]
 ---
 
-## Contexto
+## Context
 
-Os serviços (B01–B12, W01) **não tocam em `deploy/`** (`TODO.md#como-paralelizar`). Esta tarefa cria, de uma vez, o chart genérico que instala qualquer serviço Go, os values de **todos** os serviços de `docs/contracts/config.md` e a seção de serviços do Tilt (build da imagem + deploy + port-forward). Quando um serviço passar a ter `cmd/<svc>/main.go`, ele aparece no Tilt automaticamente, sem ninguém editar deploy.
+The services (B01–B12, W01) **do not touch `deploy/`** (`TODO.md#how-to-parallelize`). This task creates, in one go, the generic chart that installs any Go service, the values for **all** services in `docs/contracts/config.md`, and the services section of the Tiltfile (image build + deploy + port-forward). Once a service has `cmd/<svc>/main.go`, it shows up in Tilt automatically, with nobody editing deploy.
 
-## Objetivo
+## Objective
+`deploy/helm/service` (chart), `deploy/helm/values/<svc>.yaml` for `ingest`, `processor`, `rideapi`, `worker`, `relay`, `gateway`, `simulator`, `panel`, and `deploy/helm/Tiltfile` that builds and brings up each existing service in `rm` with the correct env, ports, probes, resources, replicas, HPA, and `PodMonitor`.
 
-`deploy/helm/service` (chart), `deploy/helm/values/<svc>.yaml` para `ingest`, `processor`, `rideapi`, `worker`, `relay`, `gateway`, `simulator`, `panel`, e `deploy/helm/Tiltfile` que constrói e sobe cada serviço existente em `rm` com env, portas, probes, recursos, réplicas, HPA e `PodMonitor` corretos.
+## Scope
 
-## Escopo
+**In scope**
 
-**Dentro**
+- Chart `deploy/helm/service` (Deployment or StatefulSet, Services, HPA, PodMonitor, Secret ref, Downward API).
+- Common and per-service values.
+- Dev Secret `rm-dev` with `DEV_JWT_SECRET`.
+- `deploy/helm/Tiltfile` with `docker_build` and deploy of each service, port-forwards, and dependencies.
 
-- Chart `deploy/helm/service` (Deployment ou StatefulSet, Services, HPA, PodMonitor, Secret ref, Downward API).
-- Values comuns e por serviço.
-- Secret de dev `rm-dev` com `DEV_JWT_SECRET`.
-- `deploy/helm/Tiltfile` com `docker_build` e deploy de cada serviço, port-forwards e dependências.
+**Out of scope**
 
-**Fora**
+- `ScaledObject`s (I08, in `deploy/helm/scaling/**`). Here we only leave the replicas of `processor` and `worker` under external control.
+- OSRM (I09) and the `migrate` Job (I03).
+- Panel Dockerfile (W01, in `web/panel/`).
+- Service code.
 
-- `ScaledObject`s (I08, em `deploy/helm/scaling/**`). Aqui só deixamos as réplicas de `processor` e `worker` sob controle externo.
-- OSRM (I09) e o Job `migrate` (I03).
-- Dockerfile do painel (W01, em `web/panel/`).
-- Código dos serviços.
+## Files
 
-## Arquivos
+May create/modify:
 
-Pode criar/alterar:
+- `deploy/helm/**` **except** `deploy/helm/scaling/**` (which belongs to I08): `deploy/helm/service/**`, `deploy/helm/values/**`, `deploy/helm/secrets/**`, `deploy/helm/Tiltfile`
+- Tilt services section = `deploy/helm/Tiltfile` (already included by the root `Tiltfile`, I01)
 
-- `deploy/helm/**` **exceto** `deploy/helm/scaling/**` (que é da I08): `deploy/helm/service/**`, `deploy/helm/values/**`, `deploy/helm/secrets/**`, `deploy/helm/Tiltfile`
-- Seção de serviços do Tilt = `deploy/helm/Tiltfile` (já incluído pelo `Tiltfile` da raiz, I01)
-
-## Especificação
+## Specification
 
 ### 1. Chart `deploy/helm/service`
 
 `Chart.yaml`: `name: service`, `version: 0.1.0`, `appVersion: dev`.
 
-`values.yaml` (defaults; cada chave documentada em comentário):
+`values.yaml` (defaults; each key documented in a comment):
 
 ```yaml
-name: ""                    # obrigatório; = nome do serviço = label service
+name: ""                    # required; = service name = service label
 kind: Deployment            # Deployment | StatefulSet
 image:
   repository: ""            # default: ridematching/<name>
   tag: dev
   pullPolicy: IfNotPresent
 replicas: 1
-manageReplicas: true        # false → o campo replicas é omitido (KEDA/HPA controla)
+manageReplicas: true        # false → the replicas field is omitted (KEDA/HPA controls it)
 ports:
-  http: 8080                # null para serviços sem API pública
-  admin: 9090               # null para o painel
+  http: 8080                # null for services without a public API
+  admin: 9090               # null for the panel
 service:
   enabled: true
-  port: 8080                # porta do Service
+  port: 8080                # Service port
   targetPort: http          # http | admin
 headless:
   enabled: false            # StatefulSet: Service "<name>-headless"
-simReplicasEnv: false       # true só no simulator: gera SIM_REPLICAS a partir de replicas
-env: {}                     # mapa VAR: valor (strings)
+simReplicasEnv: false       # true only in simulator: generates SIM_REPLICAS from replicas
+env: {}                     # map VAR: value (strings)
 secretEnv: []               # [{name: DEV_JWT_SECRET, secret: rm-dev, key: DEV_JWT_SECRET}]
-podNameEnv: true            # injeta POD_NAME via Downward API
+podNameEnv: true            # injects POD_NAME via Downward API
 probes:
-  type: admin               # admin (/healthz,/readyz na porta admin) | http (path na porta http) | tcp
+  type: admin               # admin (/healthz,/readyz on the admin port) | http (path on the http port) | tcp
   httpPath: /
   readiness: { initialDelaySeconds: 3, periodSeconds: 5, failureThreshold: 3 }
   liveness:  { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 6 }
@@ -83,29 +82,29 @@ hpa:
   maxReplicas: 4
   cpuUtilization: 70
 podMonitor:
-  enabled: true             # requer CRD do kube-prometheus-stack (I07)
-terminationGracePeriodSeconds: 25   # > 20 s de shutdown gracioso (conventions.md)
+  enabled: true             # requires the kube-prometheus-stack CRD (I07)
+terminationGracePeriodSeconds: 25   # > 20 s graceful shutdown (conventions.md)
 ```
 
-Templates obrigatórios:
+Required templates:
 
-- `_helpers.tpl`: labels `app.kubernetes.io/name: <name>`, `app.kubernetes.io/part-of: ride-matching`, `service: <name>`; selector por `app.kubernetes.io/name`.
-- `workload.yaml`: `Deployment` ou `StatefulSet` conforme `kind`.
-  - `replicas` só se `manageReplicas`.
-  - StatefulSet: `serviceName: <name>-headless` (exige `headless.enabled: true`; falhe com `fail` se não), `podManagementPolicy: Parallel`. Se `simReplicasEnv`, **env `SIM_REPLICAS` gerado automaticamente** a partir de `.Values.replicas` (garante a regra de `config.md`: `SIM_REPLICAS` igual a `replicas`). Dois serviços usam StatefulSet: `simulator` e `gateway` (C20); só o `simulator` liga `simReplicasEnv`.
-  - Env sempre: `SERVICE_NAME=<name>`, `HTTP_ADDR=:<ports.http>` (se houver), `ADMIN_ADDR=:<ports.admin>` (se houver); depois `env` (ordenado por chave para não gerar diffs falsos); depois `secretEnv` via `secretKeyRef`; `POD_NAME` via `fieldRef: metadata.name` se `podNameEnv`.
-  - Portas de container nomeadas `http` e `admin`.
-  - Probes: `admin` → readiness `GET /readyz` e liveness `GET /healthz` na porta `admin`; `http` → `GET httpPath` na porta `http`; `tcp` → `tcpSocket`.
-  - `securityContext`: `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false` (distroless nonroot). Para o painel, `readOnlyRootFilesystem` configurável (`securityContext.readOnlyRootFilesystem`).
-  - Annotation `checksum/env` com hash do `env` para reiniciar pods quando o env muda.
-- `service.yaml`: `ClusterIP` `<name>` (se `service.enabled`) com porta `service.port` → `targetPort`. Nome da porta: `http` ou `admin`.
-- `headless.yaml`: `<name>-headless`, `clusterIP: None`, `publishNotReadyAddresses: true`, mesma porta.
-- `hpa.yaml`: `autoscaling/v2` com CPU `averageUtilization` (se `hpa.enabled`; exige `manageReplicas: false`, falhe com `fail` se ambos true).
-- `podmonitor.yaml`: `monitoring.coreos.com/v1 PodMonitor` `<name>` com `podMetricsEndpoints: [{port: admin, path: /metrics, interval: 15s}]` (só se `ports.admin` e `podMonitor.enabled`).
+- `_helpers.tpl`: labels `app.kubernetes.io/name: <name>`, `app.kubernetes.io/part-of: ride-matching`, `service: <name>`; selector by `app.kubernetes.io/name`.
+- `workload.yaml`: `Deployment` or `StatefulSet` depending on `kind`.
+  - `replicas` only if `manageReplicas`.
+  - StatefulSet: `serviceName: <name>-headless` (requires `headless.enabled: true`; fail with `fail` if not), `podManagementPolicy: Parallel`. If `simReplicasEnv`, **`SIM_REPLICAS` env generated automatically** from `.Values.replicas` (guarantees the `config.md` rule: `SIM_REPLICAS` equal to `replicas`). Two services use StatefulSet: `simulator` and `gateway` (C20); only `simulator` enables `simReplicasEnv`.
+  - Always-present env: `SERVICE_NAME=<name>`, `HTTP_ADDR=:<ports.http>` (if present), `ADMIN_ADDR=:<ports.admin>` (if present); then `env` (sorted by key to avoid false diffs); then `secretEnv` via `secretKeyRef`; `POD_NAME` via `fieldRef: metadata.name` if `podNameEnv`.
+  - Container ports named `http` and `admin`.
+  - Probes: `admin` → readiness `GET /readyz` and liveness `GET /healthz` on the `admin` port; `http` → `GET httpPath` on the `http` port; `tcp` → `tcpSocket`.
+  - `securityContext`: `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false` (distroless nonroot). For the panel, `readOnlyRootFilesystem` is configurable (`securityContext.readOnlyRootFilesystem`).
+  - Annotation `checksum/env` with a hash of `env` to restart pods when env changes.
+- `service.yaml`: `ClusterIP` `<name>` (if `service.enabled`) with port `service.port` → `targetPort`. Port name: `http` or `admin`.
+- `headless.yaml`: `<name>-headless`, `clusterIP: None`, `publishNotReadyAddresses: true`, same port.
+- `hpa.yaml`: `autoscaling/v2` with CPU `averageUtilization` (if `hpa.enabled`; requires `manageReplicas: false`, fail with `fail` if both are true).
+- `podmonitor.yaml`: `monitoring.coreos.com/v1 PodMonitor` `<name>` with `podMetricsEndpoints: [{port: admin, path: /metrics, interval: 15s}]` (only if `ports.admin` and `podMonitor.enabled`).
 
 ### 2. Values
 
-`deploy/helm/values/_common.yaml` (aplicado a todos os serviços Go, antes do específico):
+`deploy/helm/values/_common.yaml` (applied to all Go services, before the specific one):
 
 ```yaml
 env:
@@ -118,34 +117,34 @@ env:
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.rm-obs.svc:4317
   DEV_MODE: "true"
   TIME_WARP: "1"
-  SIM_EPOCH_MS: "1767225600000"   # C23; comum a todos os serviços Go
+  SIM_EPOCH_MS: "1767225600000"   # C23; common to all Go services
 ```
 
-Atenção: em Helm, `env` do arquivo específico **mescla** com o comum (mapas fazem merge profundo). Por isso `env` é mapa, não lista.
+Note: in Helm, the specific file's `env` **merges** with the common one (maps do a deep merge). That's why `env` is a map, not a list.
 
-`deploy/helm/secrets/rm-dev.yaml`: `Secret rm-dev` em `rm`, `stringData.DEV_JWT_SECRET: dev-only-change-me-0123456789abcdef` (32+ bytes; só para dev, comentar isso).
+`deploy/helm/secrets/rm-dev.yaml`: `Secret rm-dev` in `rm`, `stringData.DEV_JWT_SECRET: dev-only-change-me-0123456789abcdef` (32+ bytes; dev only, comment this).
 
-Tabela de values por serviço (valores obrigatórios; env específicos com os defaults de `config.md`, explicitados para ficarem visíveis):
+Per-service values table (mandatory values; specific env with the defaults from `config.md`, made explicit so they are visible):
 
-| Serviço | kind | réplicas | ports (http/admin) | Service | probes | resources (req → lim) | HPA / escala | env específicos | secretEnv |
+| Service | kind | replicas | ports (http/admin) | Service | probes | resources (req → lim) | HPA / scaling | specific env | secretEnv |
 |---|---|---|---|---|---|---|---|---|---|
-| `ingest` | Deployment | — (HPA) | 8080/9090 | `ingest:8080`→http | admin | 100m/128Mi → 1/256Mi | HPA min 1, max 4, CPU 70% (`config.md#escala`) | `INGEST_MAX_BATCH: "5000"` | — |
-| `processor` | Deployment | 1, `manageReplicas: false` | —/9090 | nenhum (`service.enabled: false`) | admin | 100m/128Mi → 1/256Mi | KEDA (I08), min 1, máx. 12 | `GEOFENCE_RADIUS_M: "50"`, `GEOFENCE_MAX_SPEED_KMH: "5"`, `GEOFENCE_READINGS: "2"`, `MAX_PLAUSIBLE_SPEED_KMH: "150"` | — |
-| `rideapi` | Deployment | — (HPA) | 8080/9090 | `rideapi:8080`→http | admin | 100m/128Mi → 1/256Mi | HPA min 1, max 4, CPU 70% | `OFFER_TIMEOUT_S: "10"`, `MAX_ROUNDS: "5"`, `SEARCH_RADII_M: "1000,2000,3000,5000,8000"`, `ARRIVAL_WAIT_S: "300"`, `RIDE_ID_NAMESPACE: "6f1c1f7e-3f1e-4f3a-9f5e-2b7f0c1d2e3a"` | `DEV_JWT_SECRET` de `rm-dev` |
-| `worker` | Deployment | 1, `manageReplicas: false` | —/9090 | `worker:9090`→admin | admin | 100m/128Mi → 1/256Mi | KEDA (I08), min 1, máx. 6 | `LOCK_TTL_MS: "30000"`, `DRIVER_STALE_S: "30"` | — |
-| `relay` | Deployment | 2 | —/9090 | nenhum | admin | 50m/64Mi → 500m/128Mi | fixa | `RELAY_BATCH: "200"`, `RELAY_POLL_MS: "100"` | — |
-| `gateway` | **StatefulSet** (C20) | 2 (`gateway-0`, `gateway-1`) | 8080/9090 | `gateway:8080`→http **e** `gateway-headless` | admin | 100m/128Mi → 1/256Mi | fixa | `GATEWAY_PUSH_MS: "1000"`, `GATEWAY_ALLOWED_ORIGINS: "*"` (dev, com `DEV_MODE`), `GATEWAY_STALE_S: "30"` | — |
-| `simulator` | StatefulSet (`simReplicasEnv: true`) | 1 | 8080/9090 | `simulator:8080`→http **e** `simulator-headless` | admin | 200m/128Mi → 1/512Mi | fixa (mudar com simulação pausada) | `SIM_DRIVERS: "500"`, `SIM_PASSENGERS: "200"`, `SIM_TICK_MS: "2000"`, `SIM_SPEED_KMH: "40"`, `SIM_SPEED_MODE: fixed`, `OSRM_URL: http://osrm.rm.svc:5000`, `INGEST_URL: http://ingest.rm.svc:8080`, `RIDEAPI_URL: http://rideapi.rm.svc:8080` (`SIM_REPLICAS` vem do template) | — |
-| `panel` | Deployment | 1 | 3000/— | `panel:3000`→http | http `GET /` (ou `tcp`) | 100m/256Mi → 1/512Mi | fixa | `RIDEAPI_URL: http://rideapi.rm.svc:8080`, `GATEWAY_WS_URL: ws://localhost:18083/ws`, `SIMULATOR_URL: http://simulator.rm.svc:8080`, `WORKER_ADMIN_URL: http://worker.rm.svc:9090`, `PORT: "3000"`, `NODE_ENV: production` | — |
+| `ingest` | Deployment | — (HPA) | 8080/9090 | `ingest:8080`→http | admin | 100m/128Mi → 1/256Mi | HPA min 1, max 4, CPU 70% (`config.md#scaling-keda-and-hpa`) | `INGEST_MAX_BATCH: "5000"` | — |
+| `processor` | Deployment | 1, `manageReplicas: false` | —/9090 | none (`service.enabled: false`) | admin | 100m/128Mi → 1/256Mi | KEDA (I08), min 1, max 12 | `GEOFENCE_RADIUS_M: "50"`, `GEOFENCE_MAX_SPEED_KMH: "5"`, `GEOFENCE_READINGS: "2"`, `MAX_PLAUSIBLE_SPEED_KMH: "150"` | — |
+| `rideapi` | Deployment | — (HPA) | 8080/9090 | `rideapi:8080`→http | admin | 100m/128Mi → 1/256Mi | HPA min 1, max 4, CPU 70% | `OFFER_TIMEOUT_S: "10"`, `MAX_ROUNDS: "5"`, `SEARCH_RADII_M: "1000,2000,3000,5000,8000"`, `ARRIVAL_WAIT_S: "300"`, `RIDE_ID_NAMESPACE: "6f1c1f7e-3f1e-4f3a-9f5e-2b7f0c1d2e3a"` | `DEV_JWT_SECRET` from `rm-dev` |
+| `worker` | Deployment | 1, `manageReplicas: false` | —/9090 | `worker:9090`→admin | admin | 100m/128Mi → 1/256Mi | KEDA (I08), min 1, max 6 | `LOCK_TTL_MS: "30000"`, `DRIVER_STALE_S: "30"` | — |
+| `relay` | Deployment | 2 | —/9090 | none | admin | 50m/64Mi → 500m/128Mi | fixed | `RELAY_BATCH: "200"`, `RELAY_POLL_MS: "100"` | — |
+| `gateway` | **StatefulSet** (C20) | 2 (`gateway-0`, `gateway-1`) | 8080/9090 | `gateway:8080`→http **and** `gateway-headless` | admin | 100m/128Mi → 1/256Mi | fixed | `GATEWAY_PUSH_MS: "1000"`, `GATEWAY_ALLOWED_ORIGINS: "*"` (dev, with `DEV_MODE`), `GATEWAY_STALE_S: "30"` | — |
+| `simulator` | StatefulSet (`simReplicasEnv: true`) | 1 | 8080/9090 | `simulator:8080`→http **and** `simulator-headless` | admin | 200m/128Mi → 1/512Mi | fixed (change with simulation paused) | `SIM_DRIVERS: "500"`, `SIM_PASSENGERS: "200"`, `SIM_TICK_MS: "2000"`, `SIM_SPEED_KMH: "40"`, `SIM_SPEED_MODE: fixed`, `OSRM_URL: http://osrm.rm.svc:5000`, `INGEST_URL: http://ingest.rm.svc:8080`, `RIDEAPI_URL: http://rideapi.rm.svc:8080` (`SIM_REPLICAS` comes from the template) | — |
+| `panel` | Deployment | 1 | 3000/— | `panel:3000`→http | http `GET /` (or `tcp`) | 100m/256Mi → 1/512Mi | fixed | `RIDEAPI_URL: http://rideapi.rm.svc:8080`, `GATEWAY_WS_URL: ws://localhost:18083/ws`, `SIMULATOR_URL: http://simulator.rm.svc:8080`, `WORKER_ADMIN_URL: http://worker.rm.svc:9090`, `PORT: "3000"`, `NODE_ENV: production` | — |
 
-Observações:
+Notes:
 
-- `POD_NAME` vai para **todos** os pods, inclusive o painel (default `podNameEnv: true`, nenhum values desliga; C20): o simulador usa para o ordinal, o gateway para o group `gateway-<POD_NAME>` (`kafka.md`) e todos para logs.
-- O gateway é StatefulSet para que `gateway-0`/`gateway-1` reaproveitem o consumer group no restart (C20); um Deployment geraria um group novo a cada pod.
-- HPA de `ingest`/`rideapi` exige `metrics-server`, instalado pela I08 (C26).
-- O painel **não** recebe `_common.yaml` (não é Go); `podMonitor.enabled: false`, `ports.admin: null`, `securityContext.readOnlyRootFilesystem: false`.
-- `processor` e `worker` com `manageReplicas: false` e `hpa.enabled: false`: quem controla é o `ScaledObject` (I08). Sem o campo `replicas` no manifest, o Tilt não "briga" com o KEDA.
-- `ingest` e `rideapi` com `manageReplicas: false` e `hpa.enabled: true`.
+- `POD_NAME` goes to **all** pods, including the panel (default `podNameEnv: true`, no values setting disables it; C20): the simulator uses it for the ordinal, the gateway for the group `gateway-<POD_NAME>` (`kafka.md`), and all of them for logs.
+- The gateway is a StatefulSet so that `gateway-0`/`gateway-1` reuse the consumer group on restart (C20); a Deployment would generate a new group for each pod.
+- The HPA for `ingest`/`rideapi` requires `metrics-server`, installed by I08 (C26).
+- The panel **does not** receive `_common.yaml` (it is not Go); `podMonitor.enabled: false`, `ports.admin: null`, `securityContext.readOnlyRootFilesystem: false`.
+- `processor` and `worker` with `manageReplicas: false` and `hpa.enabled: false`: the `ScaledObject` is what controls them (I08). Without the `replicas` field in the manifest, Tilt does not "fight" with KEDA.
+- `ingest` and `rideapi` with `manageReplicas: false` and `hpa.enabled: true`.
 
 ### 3. `deploy/helm/Tiltfile`
 
@@ -164,7 +163,7 @@ INFRA = {
     'gateway':   deps('redpanda-topics'),
     'simulator': deps('valkey', 'redpanda-topics', 'osrm'),
 }
-EXTRA_DEPS = {'simulator': ['ingest'], 'panel': ['rideapi', 'gateway']}   # só se esses recursos existirem
+EXTRA_DEPS = {'simulator': ['ingest'], 'panel': ['rideapi', 'gateway']}   # only if these resources exist
 PORT_FORWARDS = {
     'ingest':    ['18081:8080'],
     'rideapi':   ['18082:8080'],
@@ -196,30 +195,30 @@ if os.path.exists(os.path.join(config.main_dir, 'web', 'panel', 'Dockerfile')):
                  resource_deps=[d for d in EXTRA_DEPS['panel'] if d in present], labels=['services'])
 ```
 
-Notas:
+Notes:
 
-- Ordem do loop importa para `EXTRA_DEPS` (`ingest` antes de `simulator`).
-- `helm()` do Tilt é `helm template`: sem hooks, o que é o desejado aqui.
-- Se o CRD `PodMonitor` não existir (I07 ainda não pronta), o apply falha. Passe `--set podMonitor.enabled=false` quando `deps('kps')` for vazio (use `set=` no `helm()`), e adicione `deps('kps')` em `resource_deps` quando existir.
-- Para iteração rápida, pode-se usar `live_update`? **Não**: imagem distroless sem shell; rebuild completo é aceitável (cache do Docker cobre `go mod download`).
+- The loop order matters for `EXTRA_DEPS` (`ingest` before `simulator`).
+- Tilt's `helm()` is `helm template`: no hooks, which is what is desired here.
+- If the `PodMonitor` CRD does not exist (I07 not ready yet), the apply fails. Pass `--set podMonitor.enabled=false` when `deps('kps')` is empty (use `set=` in `helm()`), and add `deps('kps')` to `resource_deps` when it exists.
+- For quick iteration, can `live_update` be used? **No**: distroless image without a shell; a full rebuild is acceptable (Docker cache covers `go mod download`).
 
-## Métricas e logs
+## Metrics and logs
 
-O chart não emite métricas; garante o scrape: `PodMonitor` por serviço Go na porta `admin` `/metrics` a cada 15 s. Labels de pod `service: <name>` permitem `sum by (service)` nos dashboards (Q03).
+The chart does not emit metrics; it ensures scraping: `PodMonitor` per Go service on the `admin` port `/metrics` every 15 s. Pod labels `service: <name>` allow `sum by (service)` in dashboards (Q03).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `helm lint deploy/helm/service -f deploy/helm/values/_common.yaml -f deploy/helm/values/<svc>.yaml` passa para os 7 serviços Go; `helm lint ... -f values/panel.yaml` passa.
-- [ ] `helm template` de cada serviço (os 7 Go **e** o painel) gera `POD_NAME` por `fieldRef: metadata.name`; os Go também `SIM_EPOCH_MS`, env com todas as variáveis da tabela, `SERVICE_NAME`, `HTTP_ADDR`/`ADMIN_ADDR` coerentes com as portas; probes corretas; `processor`/`worker`/`ingest`/`rideapi` **sem** campo `replicas`.
-- [ ] `helm template simulator` gera `StatefulSet` com `serviceName: simulator-headless`, Services `simulator` (ClusterIP) e `simulator-headless` (`clusterIP: None`), e `SIM_REPLICAS` = `replicas`; com `--set replicas=3`, `SIM_REPLICAS: "3"`.
-- [ ] `helm template gateway` gera `StatefulSet` `gateway` com 2 réplicas, `serviceName: gateway-headless`, Services `gateway` (ClusterIP 8080) e `gateway-headless`, env `GATEWAY_ALLOWED_ORIGINS` e `GATEWAY_STALE_S`, e **sem** `SIM_REPLICAS`.
-- [ ] `helm template rideapi` contém `secretKeyRef` para `rm-dev/DEV_JWT_SECRET` e `HorizontalPodAutoscaler` min 1 max 4; `helm template ingest` idem (HPA min 1 max 4).
-- [ ] `hpa.enabled=true` com `manageReplicas=true` falha no template com mensagem clara.
-- [ ] Script `deploy/helm/test.sh` (ou alvo documentado) que roda `helm lint` + `helm template` para todos e valida com `kubeconform -strict -ignore-missing-schemas` (PodMonitor/HPA). Sai ≠ 0 em erro.
-- [ ] Com um `cmd/<svc>/main.go` mínimo que use `httpx.NewAdmin` (ex.: criado localmente, sem commitar), `tilt up` constrói `ridematching/<svc>:dev`, o pod fica `Ready` e o port-forward da tabela responde em `/healthz` (via `kubectl port-forward` na 9090) — documente o teste nas notas.
-- [ ] Sem nenhum `cmd/*/main.go` nem `web/panel/Dockerfile`, o `Tiltfile` carrega sem erro (só cria `rm-secrets`).
+- [ ] `helm lint deploy/helm/service -f deploy/helm/values/_common.yaml -f deploy/helm/values/<svc>.yaml` passes for the 7 Go services; `helm lint ... -f values/panel.yaml` passes.
+- [ ] `helm template` of each service (the 7 Go **and** the panel) generates `POD_NAME` via `fieldRef: metadata.name`; the Go ones also get `SIM_EPOCH_MS`, env with all the variables from the table, `SERVICE_NAME`, `HTTP_ADDR`/`ADMIN_ADDR` consistent with the ports; correct probes; `processor`/`worker`/`ingest`/`rideapi` **without** a `replicas` field.
+- [ ] `helm template simulator` generates `StatefulSet` with `serviceName: simulator-headless`, Services `simulator` (ClusterIP) and `simulator-headless` (`clusterIP: None`), and `SIM_REPLICAS` = `replicas`; with `--set replicas=3`, `SIM_REPLICAS: "3"`.
+- [ ] `helm template gateway` generates `StatefulSet` `gateway` with 2 replicas, `serviceName: gateway-headless`, Services `gateway` (ClusterIP 8080) and `gateway-headless`, env `GATEWAY_ALLOWED_ORIGINS` and `GATEWAY_STALE_S`, and **without** `SIM_REPLICAS`.
+- [ ] `helm template rideapi` contains `secretKeyRef` for `rm-dev/DEV_JWT_SECRET` and `HorizontalPodAutoscaler` min 1 max 4; `helm template ingest` likewise (HPA min 1 max 4).
+- [ ] `hpa.enabled=true` with `manageReplicas=true` fails in the template with a clear message.
+- [ ] Script `deploy/helm/test.sh` (or documented target) that runs `helm lint` + `helm template` for all and validates with `kubeconform -strict -ignore-missing-schemas` (PodMonitor/HPA). Exits ≠ 0 on error.
+- [ ] With a minimal `cmd/<svc>/main.go` that uses `httpx.NewAdmin` (e.g., created locally, without committing), `tilt up` builds `ridematching/<svc>:dev`, the pod becomes `Ready`, and the port-forward from the table responds at `/healthz` (via `kubectl port-forward` on 9090) — document the test in the notes.
+- [ ] Without any `cmd/*/main.go` or `web/panel/Dockerfile`, the `Tiltfile` loads without error (it only creates `rm-secrets`).
 
-## Como testar
+## How to test
 
 ```bash
 for s in ingest processor rideapi worker relay gateway simulator; do
@@ -229,19 +228,19 @@ for s in ingest processor rideapi worker relay gateway simulator; do
 done
 helm template panel deploy/helm/service -n rm -f deploy/helm/values/panel.yaml | kubeconform -strict -ignore-missing-schemas
 helm template simulator deploy/helm/service -f deploy/helm/values/_common.yaml -f deploy/helm/values/simulator.yaml --set replicas=3 | grep -A1 SIM_REPLICAS
-make up   # e verificar no Tilt a label "services"
+make up   # and check the "services" label in Tilt
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **Merge de listas no Helm**: listas são substituídas, não mescladas. Por isso `env` é mapa; não converta para lista de `{name,value}` nos values.
-- **Números em env**: valores precisam ser strings no manifest (`"5000"`); use `quote` no template.
-- **`replicas` + KEDA/HPA**: se o manifest tiver `replicas`, cada `tilt up` reseta a escala. Omitir o campo é obrigatório para `processor`, `worker`, `ingest` e `rideapi`.
-- **`SIM_REPLICAS` no gateway**: o template só gera a variável com `simReplicasEnv`; não acople a geração a `kind: StatefulSet`.
-- **`SIM_REPLICAS` divergente** de `replicas` quebra o sharding `driver_id % N` silenciosamente; nunca o coloque em `values/simulator.yaml` à mão.
-- **Painel e `GATEWAY_WS_URL`**: o valor é a URL **pública** (`ws://localhost:18083/ws`), usada pelo navegador via port-forward; não troque pela interna.
-- **`docker_build` com `only`**: esquecer `internal` quebra o build; incluir `web/` deixa o contexto enorme.
-- **`readOnlyRootFilesystem`** pode quebrar bibliotecas que escrevem em `/tmp`; se algum serviço precisar, adicione `emptyDir` em `/tmp` no template (para todos).
+- **List merging in Helm**: lists are replaced, not merged. That is why `env` is a map; do not convert it to a list of `{name,value}` in the values.
+- **Numbers in env**: values must be strings in the manifest (`"5000"`); use `quote` in the template.
+- **`replicas` + KEDA/HPA**: if the manifest has `replicas`, each `tilt up` resets the scaling. Omitting the field is mandatory for `processor`, `worker`, `ingest`, and `rideapi`.
+- **`SIM_REPLICAS` in the gateway**: the template only generates the variable with `simReplicasEnv`; do not couple the generation to `kind: StatefulSet`.
+- **`SIM_REPLICAS` diverging** from `replicas` silently breaks `driver_id % N` sharding; never put it in `values/simulator.yaml` by hand.
+- **Panel and `GATEWAY_WS_URL`**: the value is the **public** URL (`ws://localhost:18083/ws`), used by the browser via port-forward; do not replace it with the internal one.
+- **`docker_build` with `only`**: forgetting `internal` breaks the build; including `web/` makes the context huge.
+- **`readOnlyRootFilesystem`** can break libraries that write to `/tmp`; if any service needs it, add `emptyDir` at `/tmp` in the template (for all).
 
-## Notas do implementador
+## Implementer notes
 

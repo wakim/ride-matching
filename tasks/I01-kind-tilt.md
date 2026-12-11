@@ -1,6 +1,6 @@
 ---
 id: I01
-title: Cluster kind, namespaces, Tiltfile base, alvos make up/down
+title: kind cluster, namespaces, base Tiltfile, make up/down targets
 track: infra
 status: todo
 assignee: ""
@@ -8,39 +8,39 @@ depends_on: [F01]
 contracts: [config.md]
 ---
 
-## Contexto
+## Context
 
-Todo o ambiente local roda num cluster kind gerenciado pelo Tilt (`README.md`, `docs/conventions.md#imagens-e-deploy`). Esta tarefa cria a **base** sobre a qual as tarefas I02–I09 vão trabalhar **em paralelo**. O ponto central é a estrutura do `Tiltfile`: cada componente tem o seu próprio `Tiltfile` em `deploy/...` e o `Tiltfile` da raiz apenas os inclui. Assim, nenhuma tarefa de infra edita o arquivo da raiz e não há conflito de merge.
+The entire local environment runs in a kind cluster managed by Tilt (`README.md`, `docs/conventions.md#images-and-deploy`). This task creates the **base** on which tasks I02–I09 will work **in parallel**. The central point is the structure of the `Tiltfile`: each component has its own `Tiltfile` in `deploy/...`, and the root `Tiltfile` only includes them. Thus, no infra task edits the root file, and there are no merge conflicts.
 
-## Objetivo
+## Objective
 
-`make up` cria (se necessário) o cluster kind `rm`, aplica os namespaces `rm`, `rm-infra`, `rm-obs` e sobe o Tilt, que inclui automaticamente os `Tiltfile` de componentes que existirem; `make down` desfaz tudo.
+`make up` creates (if necessary) the kind cluster `rm`, applies the `rm`, `rm-infra`, `rm-obs` namespaces, and starts Tilt, which automatically includes the `Tiltfile`s of components that exist; `make down` tears everything down.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
 - `deploy/kind/kind-config.yaml` (cluster `rm`).
 - `deploy/kind/namespaces.yaml`.
-- `deploy/kind/lib/Tiltfile`: biblioteca Starlark com a tabela de recursos e o helper `deps()`.
-- `Tiltfile` da raiz com a lista fixa de sub-Tiltfiles.
-- Alvos `up`, `down` (e auxiliares `up-ci`, `cluster`, `cluster-delete`) no `Makefile`, substituindo os stubs da F01.
+- `deploy/kind/lib/Tiltfile`: Starlark library with the resource table and the `deps()` helper.
+- Root `Tiltfile` with the fixed list of sub-Tiltfiles.
+- `up`, `down` targets (and auxiliary `up-ci`, `cluster`, `cluster-delete`) in the `Makefile`, replacing the F01 stubs.
 
-**Fora**
+**Out of scope**
 
-- Conteúdo de qualquer componente (Redpanda, Postgres…): cada I0x cria o seu `Tiltfile`.
-- Builds e deploy dos serviços Go (I06, em `deploy/helm/Tiltfile`).
-- `make e2e` e `make chaos-*` (ambos da Q01, `CHANGES.md` C26).
+- Content of any component (Redpanda, Postgres…): each I0x creates its own `Tiltfile`.
+- Builds and deployment of the Go services (I06, in `deploy/helm/Tiltfile`).
+- `make e2e` and `make chaos-*` (both from Q01, `CHANGES.md` C26).
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/modify:
 
-- `deploy/kind/**` (`kind-config.yaml`, `namespaces.yaml`, `lib/Tiltfile`, `README.md` opcional dentro da pasta)
+- `deploy/kind/**` (`kind-config.yaml`, `namespaces.yaml`, `lib/Tiltfile`, optional `README.md` inside the folder)
 - `Tiltfile`
-- `Makefile`: apenas os alvos `up`, `down` e novos alvos auxiliares de cluster
+- `Makefile`: only the `up`, `down` targets and new auxiliary cluster targets
 
-## Especificação
+## Specification
 
 ### 1. `deploy/kind/kind-config.yaml`
 
@@ -50,34 +50,34 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: rm
 nodes:
   - role: control-plane
-    image: kindest/node:v1.31.4   # fixe uma imagem 1.30–1.32 suportada pela versão do kind instalada
+    image: kindest/node:v1.31.4   # pin a 1.30–1.32 image supported by the installed kind version
     kubeadmConfigPatches:
       - |
         kind: KubeletConfiguration
         maxPods: 200
 ```
 
-- Nó único basta. Contexto resultante: `kind-rm`.
-- **Sem `extraPortMappings`**: todo acesso do host é por port-forward do Tilt (tabela abaixo). Se no futuro alguém precisar de Ingress, adiciona 80/443; não é escopo.
-- Recursos do Docker recomendados: ≥ 6 CPUs e ≥ 12 GB de RAM (Redpanda, Temporal, kube-prometheus-stack e o preparo do OSRM somados). Documente em comentário no topo do arquivo.
-- Sem registry local: o Tilt detecta kind e carrega as imagens com `kind load`. (Opcional: `ctlptl` com registry; se fizer, documente e mantenha `make up` funcionando sem ele.)
+- A single node is enough. Resulting context: `kind-rm`.
+- **No `extraPortMappings`**: all host access is via Tilt port-forward (table below). If in the future someone needs Ingress, add 80/443; it is out of scope.
+- Recommended Docker resources: ≥ 6 CPUs and ≥ 12 GB of RAM (Redpanda, Temporal, kube-prometheus-stack and OSRM preparation combined). Document in a comment at the top of the file.
+- No local registry: Tilt detects kind and loads the images with `kind load`. (Optional: `ctlptl` with a registry; if you do it, document it and keep `make up` working without it.)
 
 ### 2. `deploy/kind/namespaces.yaml`
 
-Três `Namespace`: `rm` (serviços do projeto, OSRM, painel), `rm-infra` (Redpanda, Valkey, Postgres, Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector). Label `app.kubernetes.io/part-of: ride-matching` em todos.
+Three `Namespace`s: `rm` (project services, OSRM, panel), `rm-infra` (Redpanda, Valkey, Postgres, Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector). Label `app.kubernetes.io/part-of: ride-matching` on all of them.
 
-### 3. Estrutura do Tilt
+### 3. Tilt Structure
 
-#### 3.1 `Tiltfile` (raiz)
+#### 3.1 `Tiltfile` (root)
 
 ```python
 # -*- mode: Python -*-
-# Base do ambiente local. NÃO adicione componentes aqui: crie deploy/<...>/Tiltfile
-# e acrescente o caminho em SUBTILTFILES (única edição permitida a outras tarefas).
+# Base of the local environment. DO NOT add components here: create deploy/<...>/Tiltfile
+# and add the path to SUBTILTFILES (the only edit allowed for other tasks).
 allow_k8s_contexts('kind-rm')
 update_settings(max_parallel_updates=4, k8s_upsert_timeout_secs=900, suppress_unused_image_warnings=None)
 
-config.define_bool('no-osrm')       # tilt up -- --no-osrm  (pula o preparo pesado do OSRM)
+config.define_bool('no-osrm')       # tilt up -- --no-osrm  (skips the heavy OSRM preparation)
 cfg = config.parse()
 
 k8s_yaml('deploy/kind/namespaces.yaml')
@@ -93,7 +93,7 @@ SUBTILTFILES = [
     'deploy/observability/Tiltfile',    # I07
     'deploy/infra/keda/Tiltfile',       # I08 (KEDA, metrics-server, ScaledObjects)
     'deploy/osrm/Tiltfile',             # I09
-    'deploy/helm/Tiltfile',             # I06 (serviços Go e painel)
+    'deploy/helm/Tiltfile',             # I06 (Go services and panel)
 ]
 for f in SUBTILTFILES:
     if f == 'deploy/osrm/Tiltfile' and cfg.get('no-osrm', False):
@@ -102,18 +102,18 @@ for f in SUBTILTFILES:
         include(f)
 ```
 
-Regras para os sub-Tiltfiles (documente no topo do `Tiltfile` da raiz e em `deploy/kind/lib/Tiltfile`):
+Rules for the sub-Tiltfiles (document at the top of the root `Tiltfile` and in `deploy/kind/lib/Tiltfile`):
 
-1. Cada sub-Tiltfile carrega por conta própria as extensões de que precisa (`load('ext://helm_resource', 'helm_resource', 'helm_repo')`); `include()` não compartilha símbolos.
-2. Caminhos de arquivo dentro de um sub-Tiltfile são relativos ao **diretório dele**. Para referenciar a raiz, use `config.main_dir`.
-3. Nomes de recurso e de `helm_repo` são **globais**: use exatamente os nomes da tabela 3.3; para `helm_repo`, use `resource_name='repo-<componente>'`.
-4. Dependências entre componentes **sempre** por `deps(...)` (abaixo), nunca nomes literais em `resource_deps`, porque o componente pode ainda não existir.
+1. Each sub-Tiltfile loads the extensions it needs on its own (`load('ext://helm_resource', 'helm_resource', 'helm_repo')`); `include()` does not share symbols.
+2. File paths inside a sub-Tiltfile are relative to **its directory**. To reference the root, use `config.main_dir`.
+3. Resource and `helm_repo` names are **global**: use exactly the names from table 3.3; for `helm_repo`, use `resource_name='repo-<componente>'`.
+4. Dependencies between components **always** via `deps(...)` (below), never literal names in `resource_deps`, because the component may not exist yet.
 
 #### 3.2 `deploy/kind/lib/Tiltfile`
 
 ```python
-# Biblioteca compartilhada. Uso num sub-Tiltfile:
-#   load('../../kind/lib/Tiltfile', 'deps', 'RESOURCE_OWNERS')   # caminho relativo ao sub-Tiltfile
+# Shared library. Use in a sub-Tiltfile:
+#   load('../../kind/lib/Tiltfile', 'deps', 'RESOURCE_OWNERS')   # path relative to the sub-Tiltfile
 RESOURCE_OWNERS = {
     'namespaces':      'Tiltfile',
     'redpanda':        'deploy/infra/redpanda/Tiltfile',
@@ -149,27 +149,27 @@ def deps(*names):
     return out
 ```
 
-Se `config.parse()` não puder ser chamado de dentro de um arquivo carregado com `load()` (depende da versão do Tilt), troque por um parâmetro `deps(*names, skip_osrm=False)` e documente; o critério é: `deps('osrm')` devolve `[]` quando `--no-osrm`.
+If `config.parse()` cannot be called from inside a file loaded with `load()` (depends on the Tilt version), replace it with a `deps(*names, skip_osrm=False)` parameter and document it; the criterion is: `deps('osrm')` returns `[]` when `--no-osrm`.
 
-#### 3.3 Tabela de nomes de recursos Tilt (contrato entre I01–I09)
+#### 3.3 Tilt resource name table (contract between I01–I09)
 
-| Recurso | Dono | Namespace | Port-forward | Label Tilt |
+| Resource | Owner | Namespace | Port-forward | Tilt Label |
 |---|---|---|---|---|
 | `namespaces` | I01 | — | — | `base` |
 | `redpanda`, `redpanda-topics` | I02 | rm-infra | — | `infra` |
 | `postgres`, `migrate` | I03 | rm-infra / rm | `15432:5432` (Postgres, `config.md`, C25) | `infra` |
 | `valkey` | I04 | rm-infra | — | `infra` |
 | `temporal` | I05 | rm-infra | `8233:8080` (UI) | `infra` |
-| `kps`, `tempo`, `otel-collector`, `obs-extras` | I07 | rm-obs | `3001:3000` (Grafana, no `kps`) | `obs` |
-| `metrics-server`, `keda`, `scaling` | I08 (inclusive `metrics-server`, C26) | kube-system / rm-infra / rm | — | `scaling` |
+| `kps`, `tempo`, `otel-collector`, `obs-extras` | I07 | rm-obs | `3001:3000` (Grafana, on `kps`) | `obs` |
+| `metrics-server`, `keda`, `scaling` | I08 (including `metrics-server`, C26) | kube-system / rm-infra / rm | — | `scaling` |
 | `osrm-prep`, `osrm` | I09 | rm | `5000:5000` | `osrm` |
-| `ingest`, `processor`, `rideapi`, `worker`, `relay`, `gateway`, `simulator`, `panel` | I06 | rm | ver `config.md` (18081–18085, 3000) | `services` |
+| `ingest`, `processor`, `rideapi`, `worker`, `relay`, `gateway`, `simulator`, `panel` | I06 | rm | see `config.md` (18081–18085, 3000) | `services` |
 
-Kafka não tem port-forward: o broker anuncia o endereço interno, então a leitura a partir do host é por `kubectl -n rm-infra exec <redpanda-0> -- rpk …` (`config.md`, C25).
+Kafka has no port-forward: the broker advertises the internal address, so reading from the host is via `kubectl -n rm-infra exec <redpanda-0> -- rpk …` (`config.md`, C25).
 
 ### 4. `Makefile`
 
-Substituir os stubs `up`/`down` da F01:
+Replace the `up`/`down` stubs from F01:
 
 ```make
 KIND_CLUSTER ?= rm
@@ -181,7 +181,7 @@ cluster:
 up: cluster
 	tilt up
 
-up-ci: cluster            # sobe tudo e sai com 0 quando todos os recursos estão prontos
+up-ci: cluster            # starts everything and exits with 0 when all resources are ready
 	tilt ci --timeout 45m
 
 down:
@@ -192,41 +192,41 @@ cluster-delete:
 	kind delete cluster --name $(KIND_CLUSTER)
 ```
 
-`e2e` continua stub (Q01). Acrescente `.PHONY` para os novos alvos.
+`e2e` remains a stub (Q01). Add `.PHONY` for the new targets.
 
-## Métricas e logs
+## Metrics and logs
 
-Nenhuma métrica. O Tilt deve mostrar o recurso `namespaces` verde e, sem nenhum componente criado ainda, nada mais (sem erros).
+No metrics. Tilt should show the `namespaces` resource green and, with no component created yet, nothing else (no errors).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `make up` num Docker limpo cria o cluster `kind-rm` e abre o Tilt sem erros de Tiltfile; `make up` rodado de novo reaproveita o cluster.
-- [ ] `kubectl get ns rm rm-infra rm-obs` lista os três namespaces.
-- [ ] `make up-ci` termina com código 0 quando só existem os arquivos desta tarefa.
-- [ ] Teste do mecanismo de inclusão: criar localmente (sem commitar) `deploy/infra/valkey/Tiltfile` com `load('../../kind/lib/Tiltfile', 'deps'); print(deps('postgres', 'valkey'))` e um `k8s_yaml` qualquer; o Tilt inclui o arquivo e imprime `['valkey']` (postgres ainda não existe). Remover depois.
-- [ ] `deps('nao-existe')` falha com mensagem clara.
-- [ ] `tilt up -- --no-osrm` não inclui `deploy/osrm/Tiltfile` e `deps('osrm')` devolve `[]`.
-- [ ] `make down` remove o cluster (`kind get clusters` não lista `rm`).
-- [ ] Comentário no topo do `Tiltfile` explica as 4 regras para sub-Tiltfiles.
+- [ ] `make up` in a clean Docker creates the `kind-rm` cluster and opens Tilt without Tiltfile errors; `make up` run again reuses the cluster.
+- [ ] `kubectl get ns rm rm-infra rm-obs` lists the three namespaces.
+- [ ] `make up-ci` exits with code 0 when only this task's files exist.
+- [ ] Test of the inclusion mechanism: locally create (without committing) `deploy/infra/valkey/Tiltfile` with `load('../../kind/lib/Tiltfile', 'deps'); print(deps('postgres', 'valkey'))` and any `k8s_yaml`; Tilt includes the file and prints `['valkey']` (postgres does not exist yet). Remove afterwards.
+- [ ] `deps('nao-existe')` fails with a clear message.
+- [ ] `tilt up -- --no-osrm` does not include `deploy/osrm/Tiltfile` and `deps('osrm')` returns `[]`.
+- [ ] `make down` removes the cluster (`kind get clusters` does not list `rm`).
+- [ ] A comment at the top of `Tiltfile` explains the 4 rules for sub-Tiltfiles.
 
-## Como testar
+## How to test
 
 ```bash
-make up            # Ctrl+C para sair da UI; o cluster continua
+make up            # Ctrl+C to exit the UI; the cluster keeps running
 kubectl --context kind-rm get ns
 make up-ci
 make down
 kind get clusters
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **`include()` não compartilha variáveis** e cada arquivo incluído roda no seu diretório; por isso a biblioteca é carregada com `load()` por caminho relativo e usa `config.main_dir` para checar existência.
-- **`config.parse()` só pode ser chamado uma vez em algumas versões**; se o Tilt reclamar, passe o valor por parâmetro (ver 3.2).
-- **Recurso em `resource_deps` que não existe** derruba o Tiltfile inteiro; daí o `deps()`.
-- **`allow_k8s_contexts`**: sem ele o Tilt recusa contextos não-locais; com nome errado, recusa o kind. O contexto é `kind-rm`.
-- **Windows**: `make` deve rodar em Git Bash/WSL; `grep -qx` existe no Git Bash. Não use sintaxe do cmd.
-- **Imagem do nó**: a imagem `kindest/node` precisa ser compatível com a versão do binário `kind`; confira a tabela de releases do kind e fixe.
+- **`include()` does not share variables** and each included file runs in its own directory; therefore the library is loaded with `load()` by relative path and uses `config.main_dir` to check existence.
+- **`config.parse()` can only be called once in some versions**; if Tilt complains, pass the value as a parameter (see 3.2).
+- **A resource in `resource_deps` that does not exist** takes down the entire Tiltfile; hence the `deps()`.
+- **`allow_k8s_contexts`**: without it, Tilt refuses non-local contexts; with the wrong name, it refuses kind. The context is `kind-rm`.
+- **Windows**: `make` must run in Git Bash/WSL; `grep -qx` exists in Git Bash. Do not use cmd syntax.
+- **Node image**: the `kindest/node` image must be compatible with the version of the `kind` binary; check kind's releases table and pin it.
 
-## Notas do implementador
+## Implementer notes
 

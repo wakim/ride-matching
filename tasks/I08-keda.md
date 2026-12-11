@@ -1,6 +1,6 @@
 ---
 id: I08
-title: KEDA e ScaledObjects
+title: KEDA and ScaledObjects
 track: infra
 status: todo
 assignee: ""
@@ -8,45 +8,45 @@ depends_on: [I01]
 contracts: [kafka.md, temporal.md, config.md]
 ---
 
-## Contexto
+## Context
 
-Dois serviços escalam por fila, não por CPU (`docs/architecture.md#componentes`):
+Two services scale by queue, not by CPU (`docs/architecture.md#components`):
 
-- `processor`: pelo **lag** do consumer group `processor` no tópico `locations` (12 partições → `maxReplicaCount` 12, regra de `kafka.md`).
-- `worker`: pelo **backlog** da task queue `ride` do Temporal (namespace `default`).
+- `processor`: by the **lag** of consumer group `processor` on topic `locations` (12 partitions → `maxReplicaCount` 12, rule from `kafka.md`).
+- `worker`: by the **backlog** of Temporal's `ride` task queue (namespace `default`).
 
-`ingest` e `rideapi` usam HPA por CPU (criado pelo chart da I06), que precisa do **metrics-server**, ausente no kind. Esta tarefa instala o KEDA, o metrics-server (dona: I08, `CHANGES.md` C26) e os `ScaledObject`s. Os números de escala estão em `config.md#escala-keda-e-hpa` (C25). O chart da I06 já omite `replicas` em `processor` e `worker` para não brigar com o KEDA.
+`ingest` and `rideapi` use CPU-based HPA (created by the I06 chart), which requires **metrics-server**, absent in kind. This task installs KEDA, metrics-server (owner: I08, `CHANGES.md` C26), and the `ScaledObject`s. The scaling numbers are in `config.md#scaling-keda-and-hpa` (C25). The I06 chart already omits `replicas` in `processor` and `worker` to avoid conflicting with KEDA.
 
-## Objetivo
+## Objective
 
-KEDA rodando em `rm-infra`, metrics-server em `kube-system`, e `ScaledObject`s `processor` (Kafka) e `worker` (Temporal) em `rm`, verificáveis com carga sintética.
+KEDA running in `rm-infra`, metrics-server in `kube-system`, and `ScaledObject`s `processor` (Kafka) and `worker` (Temporal) in `rm`, verifiable with synthetic load.
 
-## Escopo
+## Scope
 
-**Dentro**
+**In scope**
 
-- Chart `kedacore/keda` (≥ 2.17, que traz o scaler `temporal`).
-- Chart `metrics-server` com `--kubelet-insecure-tls`.
-- `deploy/helm/scaling/processor.yaml` e `deploy/helm/scaling/worker.yaml`.
-- `deploy/infra/keda/Tiltfile` com recursos `metrics-server`, `keda`, `scaling`.
+- `kedacore/keda` chart (≥ 2.17, which ships the `temporal` scaler).
+- `metrics-server` chart with `--kubelet-insecure-tls`.
+- `deploy/helm/scaling/processor.yaml` and `deploy/helm/scaling/worker.yaml`.
+- `deploy/infra/keda/Tiltfile` with resources `metrics-server`, `keda`, `scaling`.
 
-**Fora**
+**Out of scope**
 
-- HPA de CPU de `ingest`/`rideapi` (template na I06).
-- Código do processor/worker.
+- CPU HPA for `ingest`/`rideapi` (template in I06).
+- processor/worker code.
 
-## Arquivos
+## Files
 
-Pode criar/alterar:
+You may create/change:
 
-- `deploy/infra/keda/**` (`values.yaml`, `metrics-server-values.yaml`, `Tiltfile`, `README.md` opcional)
+- `deploy/infra/keda/**` (`values.yaml`, `metrics-server-values.yaml`, `Tiltfile`, `README.md` optional)
 - `deploy/helm/scaling/**` (`processor.yaml`, `worker.yaml`)
 
-## Especificação
+## Specification
 
 ### 1. metrics-server
 
-- Repo `https://kubernetes-sigs.github.io/metrics-server/` (nome `metrics-server`), chart `metrics-server/metrics-server`, release `metrics-server`, namespace `kube-system`.
+- Repo `https://kubernetes-sigs.github.io/metrics-server/` (name `metrics-server`), chart `metrics-server/metrics-server`, release `metrics-server`, namespace `kube-system`.
 - `metrics-server-values.yaml`:
 
 ```yaml
@@ -57,17 +57,17 @@ args:
 
 ### 2. KEDA
 
-- Repo `https://kedacore.github.io/charts` (nome `kedacore`), chart `kedacore/keda`, versão fixada ≥ 2.17. Release `keda`, namespace `rm-infra`.
+- Repo `https://kedacore.github.io/charts` (name `kedacore`), chart `kedacore/keda`, version pinned ≥ 2.17. Release `keda`, namespace `rm-infra`.
 - `values.yaml`:
 
 ```yaml
-watchNamespace: ""            # todos
+watchNamespace: ""            # all
 resources:
   operator:       { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   metricServer:   { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
   webhooks:       { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
 prometheus:
-  operator:     { enabled: true }   # métricas keda_* na porta 8080
+  operator:     { enabled: true }   # keda_* metrics on port 8080
   metricServer: { enabled: true }
 ```
 
@@ -82,9 +82,9 @@ metadata:
   labels: { app.kubernetes.io/part-of: ride-matching, service: processor }
 spec:
   scaleTargetRef:
-    name: processor                   # Deployment da I06
+    name: processor                   # I06 Deployment
   minReplicaCount: 1
-  maxReplicaCount: 12                 # = partições de locations (kafka.md)
+  maxReplicaCount: 12                 # = locations partitions (kafka.md)
   pollingInterval: 10
   cooldownPeriod: 60
   advanced:
@@ -102,15 +102,15 @@ spec:
         bootstrapServers: redpanda.rm-infra.svc:9092
         consumerGroup: processor
         topic: locations
-        lagThreshold: "1000"          # lag alvo por réplica
+        lagThreshold: "1000"          # target lag per replica
         activationLagThreshold: "0"
-        offsetResetPolicy: latest     # igual ao consumidor (kafka.md: latest na primeira vez)
-        allowIdleConsumers: "false"   # nunca mais réplicas que partições
+        offsetResetPolicy: latest     # same as the consumer (kafka.md: latest the first time)
+        allowIdleConsumers: "false"   # never more replicas than partitions
         scaleToZeroOnInvalidOffset: "false"
         limitToPartitionsWithLag: "false"
 ```
 
-`lagThreshold 1000`, min 1, max 12 vêm de `config.md` (C25); não mude sem registrar em `CHANGES.md`. Contexto: 700 entidades a cada 2 s ≈ 350 msg/s em regime; lag de 1 000 por réplica significa ~3 s de atraso, o que é perceptível no geofence.
+`lagThreshold 1000`, min 1, max 12 come from `config.md` (C25); do not change them without recording it in `CHANGES.md`. Context: 700 entities every 2 s ≈ 350 msg/s at steady state; a lag of 1 000 per replica means ~3 s of delay, which is noticeable in the geofence.
 
 ### 4. `deploy/helm/scaling/worker.yaml`
 
@@ -139,9 +139,9 @@ spec:
         activationTargetQueueSize: "0"
 ```
 
-`targetQueueSize: 20` (alvo de backlog), min 1 e `maxReplicaCount: 6` vêm de `config.md` (C25).
+`targetQueueSize: 20` (backlog target), min 1 and `maxReplicaCount: 6` come from `config.md` (C25).
 
-**Plano B** (se a versão do Temporal/KEDA não suportar o scaler `temporal`): trigger `prometheus` sobre uma métrica de backlog do Temporal server (ex.: `sum(approximate_backlog_count{namespace="default",taskqueue="ride"})`, nome conforme a versão), com `serverAddress: http://kps-prometheus.rm-obs.svc:9090`, `threshold: "20"`. Documente qual foi usado.
+**Plan B** (if the Temporal/KEDA version does not support the `temporal` scaler): a `prometheus` trigger on a Temporal server backlog metric (e.g.: `sum(approximate_backlog_count{namespace="default",taskqueue="ride"})`, name depending on the version), with `serverAddress: http://kps-prometheus.rm-obs.svc:9090`, `threshold: "20"`. Document which one was used.
 
 ### 5. `deploy/infra/keda/Tiltfile`
 
@@ -164,32 +164,32 @@ k8s_resource(new_name='scaling', objects=['processor:scaledobject', 'worker:scal
              resource_deps=['keda'] + deps('redpanda-topics', 'temporal'), labels=['scaling'])
 ```
 
-Os `ScaledObject`s podem existir antes dos Deployments: o KEDA mostra `READY False` até o alvo aparecer, sem erro no Tilt.
+The `ScaledObject`s can exist before the Deployments: KEDA shows `READY False` until the target appears, with no error in Tilt.
 
-## Métricas e logs
+## Metrics and logs
 
-- KEDA expõe `keda_scaler_metrics_value`, `keda_scaler_errors_total`, `keda_scaled_object_errors_total` (operator, porta 8080). Se quiser scrape, adicione um `PodMonitor` **dentro de `deploy/infra/keda/`** (aplicado só se `deps('kps')` não for vazio).
-- HPAs gerados: `keda-hpa-processor`, `keda-hpa-worker` (`kubectl get hpa -n rm`).
+- KEDA exposes `keda_scaler_metrics_value`, `keda_scaler_errors_total`, `keda_scaled_object_errors_total` (operator, port 8080). If you want to scrape, add a `PodMonitor` **inside `deploy/infra/keda/`** (applied only if `deps('kps')` is not empty).
+- Generated HPAs: `keda-hpa-processor`, `keda-hpa-worker` (`kubectl get hpa -n rm`).
 
-## Critérios de aceite
+## Acceptance criteria
 
-- [ ] `tilt up` deixa `metrics-server`, `keda`, `scaling` verdes.
-- [ ] `kubectl top nodes` e `kubectl top pods -A` funcionam (metrics-server).
-- [ ] `kubectl get scaledobject -n rm` lista `processor` e `worker`; com os Deployments presentes, `READY True` e `ACTIVE` coerente.
-- [ ] HPAs `keda-hpa-processor` (max 12) e `keda-hpa-worker` (max 6) existem.
-- [ ] **Teste de lag** (sem precisar do processor real): com um Deployment `processor` de teste (`registry.k8s.io/pause:3.10`) ou o real **parado** (`kubectl scale` não, pois o KEDA re-escala; use o pause), criar o group e gerar lag:
+- [ ] `tilt up` leaves `metrics-server`, `keda`, `scaling` green.
+- [ ] `kubectl top nodes` and `kubectl top pods -A` work (metrics-server).
+- [ ] `kubectl get scaledobject -n rm` lists `processor` and `worker`; with the Deployments present, `READY True` and `ACTIVE` consistent.
+- [ ] HPAs `keda-hpa-processor` (max 12) and `keda-hpa-worker` (max 6) exist.
+- [ ] **Lag test** (without needing the real processor): with a test `processor` Deployment (`registry.k8s.io/pause:3.10`) or the real one **stopped** (not `kubectl scale`, since KEDA rescales; use pause), create the group and generate lag:
   ```bash
   R="kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk"
-  $R topic consume locations -g processor -n 1 --offset end   # cria o group no fim
-  # produzir 20000 mensagens
+  $R topic consume locations -g processor -n 1 --offset end   # creates the group at the end
+  # produce 20000 messages
   kubectl -n rm-infra exec redpanda-0 -c redpanda -- bash -c 'for i in $(seq 1 20000); do echo "{\"i\":$i}"; done | rpk topic produce locations -k driver:1'
-  kubectl -n rm get hpa keda-hpa-processor -w      # desired sobe (lag 20000 / 1000 → até 12)
+  kubectl -n rm get hpa keda-hpa-processor -w      # desired goes up (lag 20000 / 1000 → up to 12)
   ```
-  Documente nas notas a saída observada. Apague o Deployment de teste depois.
-- [ ] **Teste do worker**: com o Deployment `worker` de teste (pause) e 50 workflows iniciados sem worker real (`temporal workflow start --task-queue ride --type RideWorkflow --workflow-id kedatest-$i` em loop), `keda-hpa-worker` sobe acima de 1; depois `temporal workflow terminate --query 'WorkflowId STARTS_WITH "kedatest-"'`.
-- [ ] Reaplicar o Tilt não reseta as réplicas escaladas (confirma que o chart da I06 omite `replicas`).
+  Document the observed output in the notes. Delete the test Deployment afterwards.
+- [ ] **Worker test**: with a test `worker` Deployment (pause) and 50 workflows started without a real worker (`temporal workflow start --task-queue ride --type RideWorkflow --workflow-id kedatest-$i` in a loop), `keda-hpa-worker` goes above 1; then `temporal workflow terminate --query 'WorkflowId STARTS_WITH "kedatest-"'`.
+- [ ] Reapplying Tilt does not reset the scaled replicas (confirms that the I06 chart omits `replicas`).
 
-## Como testar
+## How to test
 
 ```bash
 make up
@@ -199,14 +199,13 @@ kubectl -n rm describe scaledobject processor
 kubectl -n rm-infra logs deploy/keda-operator | grep -i -E 'error|processor|worker' | tail
 ```
 
-## Armadilhas
+## Pitfalls
 
-- **`allowIdleConsumers`**: com `true`, o KEDA pode passar de 12 réplicas ociosas; o contrato exige máximo 12.
-- **Group inexistente**: antes do primeiro commit do group `processor`, o scaler Kafka reporta lag 0 ou erro conforme `offsetResetPolicy`; não confunda com falha.
-- **Scaler `temporal`** precisa de KEDA ≥ 2.17 e de um Temporal server com suporte a estatísticas de backlog (≥ 1.25); senão use o Plano B.
-- **`kubelet-insecure-tls`** é obrigatório no kind (certificados autoassinados); sem ele, `kubectl top` falha e o HPA de CPU fica `<unknown>`.
-- **Dois controladores de escala**: nunca habilite `hpa.enabled` no values do processor/worker (I06) junto com `ScaledObject`; o KEDA cria o próprio HPA.
-- **Caminhos no Tiltfile**: `deploy/helm/scaling` é referenciado a partir de `deploy/infra/keda/`; use caminhos relativos ao sub-Tiltfile ou `config.main_dir`.
+- **`allowIdleConsumers`**: with `true`, KEDA can go above 12 idle replicas; the contract requires a maximum of 12.
+- **Nonexistent group**: before the first commit of the `processor` group, the Kafka scaler reports lag 0 or an error depending on `offsetResetPolicy`; do not confuse it with a failure.
+- **`temporal` scaler** requires KEDA ≥ 2.17 and a Temporal server with backlog statistics support (≥ 1.25); otherwise use Plan B.
+- **`kubelet-insecure-tls`** is mandatory in kind (self-signed certificates); without it, `kubectl top` fails and the CPU HPA stays `<unknown>`.
+- **Two scaling controllers**: never enable `hpa.enabled` in the processor/worker values (I06) together with `ScaledObject`; KEDA creates its own HPA.
+- **Paths in the Tiltfile**: `deploy/helm/scaling` is referenced from `deploy/infra/keda/`; use paths relative to the sub-Tiltfile or `config.main_dir`.
 
-## Notas do implementador
-
+## Implementer notes
