@@ -1,0 +1,9 @@
+.git
+web/
+loadtest/
+tests/e2e/
+**/node_modules
+*.osm.pbf
+*.osrm*
+tilt_modules/
+.tilt-dev/
