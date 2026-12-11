@@ -1,0 +1,15 @@
+# Recomendado: Docker/Podman com >= 6 CPUs e >= 12 GB de RAM.
+# Redpanda, Temporal, kube-prometheus-stack e a preparacao do OSRM somam bastante memoria.
+# No extraPortMappings: todo acesso ao host e feito por port-forward do Tilt (ver tabela 3.3).
+# Sem registry local: o Tilt detecta o kind e carrega imagens com 'kind load'.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: rm
+nodes:
+  - role: control-plane
+    # Imagem fixa (kind v0.33.0 aceita nos nos 1.30-1.32); contexto resultante: kind-rm.
+    image: kindest/node:v1.31.4
+    kubeadmConfigPatches:
+      - |
+        kind: KubeletConfiguration
+        maxPods: 200
