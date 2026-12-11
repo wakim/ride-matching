@@ -69,7 +69,7 @@ Each task lists under "Files" what it may create or change. Outside that list, o
 `web/panel` is the only frontend: TanStack Start (React 19 + strict TypeScript + Vite), MapLibre GL, Zustand and `sonner`.
 
 - **Styling: Tailwind CSS v4** through `@tailwindcss/vite`, with the theme in `src/styles.css` (CSS variables plus `@theme inline`, shadcn format). No inline `style={{}}` for new UI.
-- **UI components: shadcn/ui** (new-york style, neutral base). Configuration lives in `web/panel/components.json`, the `cn()` helper in `src/lib/utils.ts` and the generic components in `src/components/ui/` (`button`, `tabs`, `badge`, `card`, `separator`, ...).
+- **UI components: shadcn/ui** (new-york style, neutral base). Prefer the shadcn component over raw HTML: `Button` instead of `<button>`, `Tabs` for tab bars, `Badge`, `Card`, `ScrollArea`, the `sonner` Toaster, and so on; fall back to a plain element only when there is no shadcn equivalent. Configuration lives in `web/panel/components.json`, the `cn()` helper in `src/lib/utils.ts` and the generic components in `src/components/ui/` (`button`, `tabs`, `badge`, `card`, `separator`, `scroll-area`, `sonner`, ...).
 - Add a component with `pnpm dlx shadcn@latest add <component>` (or copy the official source) instead of writing a one-off primitive; compose them in `src/components/` and `src/features/<feature>/`.
 - Use semantic tokens (`bg-background`, `text-muted-foreground`, `border-border`, `bg-card`, ...) instead of raw colors; icons come from `lucide-react`.
 - Keep `src/components/ui/` free of business logic: feature code stays in `src/features/<feature>/`, shared client logic in `src/lib/` and server-only code in `src/server/`.
