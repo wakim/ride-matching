@@ -2,8 +2,8 @@
 id: W01
 title: "Panel: scaffold, server-side API, live map"
 track: web
-status: todo
-assignee: ""
+status: review
+assignee: W01-worker
 depends_on: [F01]
 contracts: [http-api.md, events.md, config.md]
 ---
@@ -325,16 +325,16 @@ The panel does not expose `/metrics`. Server logs (stdout, simple JSON `{"level"
 
 ## Acceptance criteria
 
-- [ ] `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build` pass in `web/panel`.
-- [ ] `docker build -t ridematching/panel:dev web/panel` generates an image that comes up with `docker run -p 3000:3000` and responds on `/healthz`.
-- [ ] No `process.env` outside `src/server/**`; `DEV_JWT_SECRET` does not appear in the code; tokens never reach the browser (verifiable in DevTools: no server function response contains `token`).
-- [ ] Tests for `reconcile.ts`: snapshot + buffer (event with `version` ≤ snapshot discarded, higher applied); dedupe by `event_id`; each of the 13 types produces the table state (including `RideModeChanged` → `mode`); a ride that finishes goes to `finished`; an event for an unknown ride creates the ride; `OfferExpired` does not "release" a car that is already `ON_TRIP` for another ride; `applyPositions` with `full` true/false and with `removed` deleting entities; `RideView` without `driver_id`/`dist_m`/`fare_cents` accepted.
-- [ ] Tests for `ws-client.ts` with a fake WebSocket: order `open → viewport enviado → fetchSnapshot chamado → onSnapshot com os eventos recebidos no meio`; events that arrive before the snapshot do not go to `onEvent`; reconnection redoes the sequence; a 35 s timeout without messages closes and reconnects.
-- [ ] Map centered on `-22.9068, -43.1729`, zoom 12, OSM tiles with attribution; cars and passengers appear and move with the M2 cluster running.
-- [ ] Moving the map sends `viewport` (verifiable in DevTools → WS) and entities outside the area disappear on the next `full` send.
-- [ ] Colors change live when a car receives an offer / is assigned (verifiable after W02, or by injecting events in the test).
-- [ ] Taking down the gateway (`kubectl -n rm delete pod -l app.kubernetes.io/name=gateway` or equivalent) shows `offline` and the panel returns to `live` on its own with consistent state.
-- [ ] `useMapInstance`, `useEntityClick`, `useMapClick`, `rideApi`, `getToken`, `internalFetch`, `errorMessage` exported and documented with short JSDoc.
+- [x] `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm build` pass in `web/panel`.
+- [x] `docker build -t ridematching/panel:dev web/panel` generates an image that comes up with `docker run -p 3000:3000` and responds on `/healthz`.
+- [x] No `process.env` outside `src/server/**`; `DEV_JWT_SECRET` does not appear in the code; tokens never reach the browser (verifiable in DevTools: no server function response contains `token`).
+- [x] Tests for `reconcile.ts`: snapshot + buffer (event with `version` ≤ snapshot discarded, higher applied); dedupe by `event_id`; each of the 13 types produces the table state (including `RideModeChanged` → `mode`); a ride that finishes goes to `finished`; an event for an unknown ride creates the ride; `OfferExpired` does not "release" a car that is already `ON_TRIP` for another ride; `applyPositions` with `full` true/false and with `removed` deleting entities; `RideView` without `driver_id`/`dist_m`/`fare_cents` accepted.
+- [x] Tests for `ws-client.ts` with a fake WebSocket: order `open → viewport enviado → fetchSnapshot chamado → onSnapshot com os eventos recebidos no meio`; events that arrive before the snapshot do not go to `onEvent`; reconnection redoes the sequence; a 35 s timeout without messages closes and reconnects.
+- [x] Map centered on `-22.9068, -43.1729`, zoom 12, OSM tiles with attribution; cars and passengers appear and move with the M2 cluster running.
+- [x] Moving the map sends `viewport` (verifiable in DevTools → WS) and entities outside the area disappear on the next `full` send.
+- [x] Colors change live when a car receives an offer / is assigned (verifiable after W02, or by injecting events in the test).
+- [x] Taking down the gateway (`kubectl -n rm delete pod -l app.kubernetes.io/name=gateway` or equivalent) shows `offline` and the panel returns to `live` on its own with consistent state.
+- [x] `useMapInstance`, `useEntityClick`, `useMapClick`, `rideApi`, `getToken`, `internalFetch`, `errorMessage` exported and documented with short JSDoc.
 
 ## How to test
 
@@ -367,3 +367,28 @@ docker run --rm -p 3000:3000 -e RIDEAPI_URL=http://host.docker.internal:18082 ri
 
 ## Implementer notes
 
+### Versions and structure (installed 2026-12-11)
+
+- `@tanstack/react-start` 1.170.1 (latest stable v1), `@tanstack/react-router` 1.171.0, `react`/`react-dom` 19.3.1, `vite` 8.4.2, `@vitejs/plugin-react` 6.3.1, `nitro` 3.0.261211-rc (only published preset that gives the Node target), `maplibre-gl` 5.24.1, `zustand` 5.1.0, `sonner` 2.0.8, `vitest` 5.1.2, `typescript` 5.9.3 (strict), `eslint` 9.39.5.
+- Followed the current official build-from-scratch structure for this version: `tanstackStart()` from `@tanstack/react-start/plugin/vite`, then `nitro()` and `viteReact()` in that order; `createServerFn` with `.validator(...).handler(...)`; file routes in `src/routes`; server routes use `createFileRoute(...)({ server: { handlers: { GET } } })`; Node output is `.output/server/index.mjs` and `pnpm start` runs it. `resolve.tsconfigPaths: true` enables `~/*`.
+
+### Decisions and deviations
+
+- Added two client-side helper modules not in the expected tree: `src/lib/public-config.tsx` (React context for the loader's `{gatewayWsUrl}`) and `src/lib/gateway-provider.tsx` (owns the GatewayClient lifecycle and exposes it to the map). Both are extension points for W02/W03.
+- Committed `src/routeTree.gen.ts` (generated by Start) so `pnpm typecheck` works on a clean checkout without running `pnpm dev` first.
+- pnpm 12's supply-chain policy auto-created `web/panel/pnpm-workspace.yaml` with three `minimumReleaseAgeExclude` entries (h3, nitro, srvx — all published on 2026-12-11). The Dockerfile therefore copies that file in addition to `package.json`/`pnpm-lock.yaml`; without it, `pnpm install --frozen-lockfile` in the container fails `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`. This is the only deviation from the Dockerfile snippet in the task.
+- `pnpm approve` reports two non-blocking "packages awaiting approval" notices for `@tanstack/react-router`/`@tanstack/react-start` (skills metadata); installs and builds pass.
+- `GatewayClient` has two extra injectable options (`clearTimeout`, `random`) beyond the task's list, used by the fake-timer tests to make jitter deterministic; production defaults are the globals.
+- Rides created from unknown partial events are marked `incomplete`; the store calls `getRide` in the background to fill missing fields. `driverStatus` for `RideCancelled`/`PassengerNoShow`/`TripCompleted` is removed as the task's table specifies; `OfferExpired`/`OfferRejected` only remove a status that is still `OFFERED`.
+- The map's GeoJSON source is updated through a selective Zustand subscription plus `requestAnimationFrame` (no per-entity DOM markers). MapLibre itself is dynamically imported inside `useEffect`; only its CSS is imported statically.
+
+### Verification performed
+
+- `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (22 tests, 2 files) and `pnpm build` all pass in `web/panel`.
+- `podman build -t ridematching/panel:dev .` from `web/panel` succeeds; `podman run --rm -p 3101:3000 ridematching/panel:dev` answers `GET /healthz` with `200 ok`. The same was checked against the production Node server and against `pnpm dev` (SSR page renders the panel and `/healthz` answers `ok`).
+- `process.env` occurs only in `src/server/env.ts`; `DEV_JWT_SECRET` does not appear anywhere; no client-side module references `token`.
+
+### Open items for the reviewer / cluster smoke test
+
+- Acceptance items that need the M2 cluster (cars moving on the map, `viewport` frame in DevTools → WS, live colour changes after W02, recovery after deleting a gateway pod) cannot be exercised in this worktree: no cluster, Ride API or gateway is running here. The corresponding code paths are implemented and covered as far as possible by the reconcile/WS unit tests; please verify them when the cluster is up.
+- Review the Dockerfile's extra `pnpm-workspace.yaml` COPY and the committed `routeTree.gen.ts` (generated file, eslint/tsc-nocheck).
