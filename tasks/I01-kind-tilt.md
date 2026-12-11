@@ -2,8 +2,8 @@
 id: I01
 title: kind cluster, namespaces, base Tiltfile, make up/down targets
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: I01-worker
 depends_on: [F01]
 contracts: [config.md]
 ---
@@ -200,14 +200,14 @@ No metrics. Tilt should show the `namespaces` resource green and, with no compon
 
 ## Acceptance criteria
 
-- [ ] `make up` in a clean Docker creates the `kind-rm` cluster and opens Tilt without Tiltfile errors; `make up` run again reuses the cluster.
-- [ ] `kubectl get ns rm rm-infra rm-obs` lists the three namespaces.
-- [ ] `make up-ci` exits with code 0 when only this task's files exist.
-- [ ] Test of the inclusion mechanism: locally create (without committing) `deploy/infra/valkey/Tiltfile` with `load('../../kind/lib/Tiltfile', 'deps'); print(deps('postgres', 'valkey'))` and any `k8s_yaml`; Tilt includes the file and prints `['valkey']` (postgres does not exist yet). Remove afterwards.
-- [ ] `deps('nao-existe')` fails with a clear message.
-- [ ] `tilt up -- --no-osrm` does not include `deploy/osrm/Tiltfile` and `deps('osrm')` returns `[]`.
-- [ ] `make down` removes the cluster (`kind get clusters` does not list `rm`).
-- [ ] A comment at the top of `Tiltfile` explains the 4 rules for sub-Tiltfiles.
+- [x] `make up` in a clean Docker creates the `kind-rm` cluster and opens Tilt without Tiltfile errors; `make up` run again reuses the cluster. (Verified with the podman provider — see notes.)
+- [x] `kubectl get ns rm rm-infra rm-obs` lists the three namespaces.
+- [x] `make up-ci` exits with code 0 when only this task's files exist.
+- [x] Test of the inclusion mechanism: locally create (without committing) `deploy/infra/valkey/Tiltfile` with `load('../../kind/lib/Tiltfile', 'deps'); print(deps('postgres', 'valkey'))` and any `k8s_yaml`; Tilt includes the file and prints `['valkey']` (postgres does not exist yet). Remove afterwards. (Tilt prints `["valkey"]`; same list.)
+- [x] `deps('nao-existe')` fails with a clear message.
+- [x] `tilt up -- --no-osrm` does not include `deploy/osrm/Tiltfile` and `deps('osrm')` returns `[]`. (Verified with `tilt ci -- --no-osrm` plus a bounded `tilt up` startup check.)
+- [x] `make down` removes the cluster (`kind get clusters` does not list `rm`).
+- [x] A comment at the top of `Tiltfile` explains the 4 rules for sub-Tiltfiles.
 
 ## How to test
 
@@ -229,4 +229,10 @@ kind get clusters
 - **Node image**: the `kindest/node` image must be compatible with the version of the `kind` binary; check kind's releases table and pin it.
 
 ## Implementer notes
+
+- **Decisions**: single control-plane node with `kindest/node:v1.31.4` (accepted by the installed kind v0.33.0), `maxPods: 200`, no registry and no extraPortMappings. Added `deploy/kind/README.md` (allowed by the Files list) documenting the cluster, port-forwards and the rules for sub-Tiltfiles. Added the eight service resource names from table 3.3 to `RESOURCE_OWNERS` (owner `deploy/helm/Tiltfile`, I06) so `deps()` works for services too; this is backward-compatible and does not change any existing entry.
+- **Deviation — `--no-osrm` propagation**: with Tilt 0.38, `config.parse()` fails with "can only be called from one Tiltfile working directory per run" when the root and an `include()`d sub-Tiltfile both parse config. A plain `deps(*names, skip_osrm=False)` parameter would not satisfy "`deps('osrm')` returns `[]`" from a sub-Tiltfile. Instead the root parses the flag once and publishes `RM_NO_OSRM=1` via `os.putenv()`; `deploy/kind/lib/Tiltfile` reads that env var (no `config.parse()`). Documented in both files. `tilt ci -f <sub>/Tiltfile` without the root behaves as `--no-osrm=false`.
+- **Verification performed (kind v0.33.0, kubectl v1.37.4, tilt v0.38.0, Windows)**: `kind create cluster --config deploy/kind/kind-config.yaml --wait 300s` succeeded with `KIND_EXPERIMENTAL_PROVIDER=podman` (no Docker daemon on this machine; podman machine running, 8 CPUs / ~5.4 GB RAM). `make up-ci` exited 0 with "SUCCESS. All workloads are healthy."; `kubectl --context kind-rm get ns rm rm-infra rm-obs --show-labels` showed all three Active with `app.kubernetes.io/part-of=ride-matching`; `make cluster` run twice reused the cluster; `make up` opened the UI at localhost:10350 and loaded the Tiltfile without errors (stopped after 25 s); temporary sub-Tiltfiles confirmed inclusion (`["valkey"]`), unknown-dep failure and `--no-osrm` skip with `deps('osrm') == []` (all temp files removed); `make down` deleted the cluster and `kind get clusters` reported none.
+- **Not run**: the exact "clean Docker" path (Docker is not installed here) and the interactive Tilt UI was stopped with a bounded timeout rather than Ctrl+C. Tilt warns "running Kind without a local image registry"; optional `ctlptl` was intentionally not added (out of scope, `make up` works without it). No Go tests are applicable — this task adds no Go code.
+- **Open items**: none.
 
