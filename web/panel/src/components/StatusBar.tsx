@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Badge } from '~/components/ui/badge'
+import { Separator } from '~/components/ui/separator'
 import { serverNow } from '~/lib/clock'
 import { parseEntityId } from '~/lib/geo'
 import { usePanelStore } from '~/lib/store'
 import type { ConnectionStatus } from '~/lib/ws-client'
 
-const COLORS: Record<ConnectionStatus, string> = {
-  live: '#16a34a',
-  syncing: '#eab308',
-  connecting: '#3b82f6',
-  offline: '#dc2626',
+const STATUS_CLASS: Record<ConnectionStatus, string> = {
+  live: 'bg-emerald-500',
+  syncing: 'bg-amber-500',
+  connecting: 'bg-blue-500',
+  offline: 'bg-red-500',
 }
 
 /** Connection state, gateway pod, viewport counters, active rides and event age. */
@@ -42,26 +44,16 @@ export function StatusBar() {
     : null
 
   return (
-    <footer
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 12,
-        alignItems: 'center',
-        padding: '8px 12px',
-        borderTop: '1px solid #e5e7eb',
-        fontSize: 11,
-        color: '#475569',
-      }}
-    >
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+    <footer className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-[11px] text-muted-foreground">
+      <Badge variant="outline" className="gap-1.5 px-1.5 py-0 text-[11px] font-semibold">
         <span
           aria-hidden
-          style={{ width: 8, height: 8, borderRadius: '50%', background: COLORS[connection.status] }}
+          className={`size-2 rounded-full ${STATUS_CLASS[connection.status]}`}
         />
-        <strong style={{ color: COLORS[connection.status] }}>{connection.status}</strong>
-      </span>
+        {connection.status}
+      </Badge>
       <span>pod: {connection.pod ?? '—'}</span>
+      <Separator orientation="vertical" className="h-3" />
       <span>cars: {counts.drivers}</span>
       <span>passengers: {counts.passengers}</span>
       <span>active rides: {Object.keys(rides).length}</span>

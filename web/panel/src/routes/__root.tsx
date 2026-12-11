@@ -9,6 +9,7 @@ import { Toaster } from 'sonner'
 import { GatewayProvider } from '~/lib/gateway-provider'
 import { PublicConfigProvider } from '~/lib/public-config'
 import { getPublicConfig } from '~/server/functions'
+import appCss from '~/styles.css?url'
 
 export const Route = createRootRoute({
   loader: async () => ({ publicConfig: await getPublicConfig() }),
@@ -18,6 +19,7 @@ export const Route = createRootRoute({
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'ride-matching · painel' },
     ],
+    links: [{ rel: 'stylesheet', href: appCss }],
   }),
   component: RootComponent,
 })
@@ -42,7 +44,7 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
       <head>
         <HeadContent />
       </head>
-      <body style={{ margin: 0, fontFamily: 'system-ui, sans-serif', overflow: 'hidden' }}>
+      <body className="overflow-hidden bg-background font-sans text-foreground antialiased">
         {children}
         <Scripts />
       </body>

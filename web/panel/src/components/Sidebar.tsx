@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { OffersTab, RidesTab } from '~/features/rides'
 import { SimTab, TestsTab } from '~/features/sim'
 
@@ -12,37 +13,36 @@ const TABS = [
 /** Right sidebar with the four panel tabs; W02/W03 fill in the tab contents. */
 export function Sidebar() {
   const [active, setActive] = useState<string>('rides')
-  const Current = TABS.find((tab) => tab.id === active)?.Component ?? RidesTab
 
   return (
-    <section style={{ display: 'flex', flexDirection: 'column', minHeight: 0, flex: 1 }}>
-      <nav
-        aria-label="Painel"
-        style={{ display: 'flex', borderBottom: '1px solid #e5e7eb', flexShrink: 0 }}
-      >
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActive(tab.id)}
-            aria-pressed={active === tab.id}
-            style={{
-              flex: 1,
-              padding: '10px 4px',
-              fontSize: 12,
-              border: 'none',
-              cursor: 'pointer',
-              background: active === tab.id ? '#0f172a' : '#f8fafc',
-              color: active === tab.id ? 'white' : '#334155',
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+    <Tabs
+      value={active}
+      onValueChange={setActive}
+      className="flex min-h-0 flex-1 flex-col gap-0"
+    >
+      <nav aria-label="Painel" className="shrink-0 border-b px-2">
+        <TabsList className="h-10 w-full justify-start gap-1 rounded-none bg-transparent p-0">
+          {TABS.map((tab) => (
+            <TabsTrigger
+              key={tab.id}
+              value={tab.id}
+              className="h-10 flex-none rounded-none border-b-2 border-transparent px-3 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
+            >
+              {tab.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
       </nav>
-      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }} data-testid={`tab-${active}`}>
-        <Current />
-      </div>
-    </section>
+      {TABS.map((tab) => (
+        <TabsContent
+          key={tab.id}
+          value={tab.id}
+          className="min-h-0 flex-1 overflow-y-auto p-4"
+          data-testid={`tab-${tab.id}`}
+        >
+          <tab.Component />
+        </TabsContent>
+      ))}
+    </Tabs>
   )
 }

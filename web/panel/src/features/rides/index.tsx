@@ -1,9 +1,25 @@
+import { Card, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
+
 /** Placeholder replaced by W02. */
 export function RidesTab() {
-  return <p style={{ color: '#64748b', fontSize: 13 }}>Rides — em breve (W02).</p>
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Rides</CardTitle>
+        <CardDescription>Em breve (W02).</CardDescription>
+      </CardHeader>
+    </Card>
+  )
 }
 
 /** Placeholder replaced by W02. */
 export function OffersTab() {
-  return <p style={{ color: '#64748b', fontSize: 13 }}>Offers — em breve (W02).</p>
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Offers</CardTitle>
+        <CardDescription>Em breve (W02).</CardDescription>
+      </CardHeader>
+    </Card>
+  )
 }

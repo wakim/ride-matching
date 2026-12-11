@@ -11,20 +11,11 @@ export const Route = createFileRoute('/')({
 function PanelPage() {
   return (
     <MapProvider>
-      <main style={{ display: 'flex', height: '100vh', width: '100vw' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+      <main className="flex h-dvh w-screen overflow-hidden bg-background">
+        <div className="min-w-0 flex-1">
           <MapView />
         </div>
-        <aside
-          style={{
-            width: 420,
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            background: '#fff',
-            borderLeft: '1px solid #e5e7eb',
-          }}
-        >
+        <aside className="flex w-[420px] shrink-0 flex-col border-l bg-card">
           <Sidebar />
           <StatusBar />
         </aside>

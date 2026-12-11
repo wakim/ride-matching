@@ -158,21 +158,11 @@ export function MapView() {
   }, [gateway, setMap, emitEntityClick, emitMapClick])
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
-      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="h-full w-full" />
       <div
         aria-label="Legenda"
-        style={{
-          position: 'absolute',
-          left: 12,
-          bottom: 12,
-          background: 'rgba(255,255,255,0.92)',
-          borderRadius: 6,
-          padding: '8px 10px',
-          fontSize: 12,
-          lineHeight: 1.6,
-          boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-        }}
+        className="absolute bottom-3 left-3 rounded-md border bg-background/90 px-3 py-2 text-xs leading-relaxed shadow-sm"
       >
         <div>🟢 livre · 🟠 oferta · 🔉 indo ao pickup</div>
         <div>🟣 em corrida · ⚪ offline · 🔵 passageiro</div>
