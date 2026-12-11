@@ -2,8 +2,8 @@
 id: F01
 title: Repository scaffold, Makefile, lint, Dockerfile, basic platform
 track: foundation
-status: todo
-assignee: ""
+status: review
+assignee: F01-worker
 depends_on: []
 contracts: [config.md]
 ---
@@ -377,17 +377,17 @@ Logs: JSON to stdout with `time`, `level`, `msg`, `service`, and `trace_id`/`spa
 
 ## Acceptance criteria
 
-- [ ] `go build ./...` passes with `go 1.23` in `go.mod` (without a higher `go` directive).
-- [ ] `make lint` passes (golangci-lint v2).
-- [ ] `make test` passes; each package in `internal/platform/{config,logx,otelx,httpx}` has tests.
-- [ ] `config`: table tests covering defaults, override, `KAFKA_BROKERS` with spaces and a trailing comma, `OTEL_EXPORTER_OTLP_ENDPOINT=""` disables, `TIME_WARP=0` fails, `SIM_EPOCH_MS` with default `1767225600000`, `POD_NAME` read from the environment (and `os.Hostname()` without it), `DEV_MODE=true` without a secret fails, `Reader` accumulating two errors.
-- [ ] `logx`: test that writes to a `bytes.Buffer`, decodes the JSON and checks `service`, and checks `trace_id` is present when the ctx has a valid span (use `sdktrace.NewTracerProvider()` in memory) and absent without a span.
-- [ ] `otelx`: `Setup` with `Endpoint: ""` returns without error and `shutdown` works; `otel.GetTextMapPropagator()` injects `traceparent` into a carrier after `Setup`; `Setup` with an unreachable endpoint (`http://127.0.0.1:1`) returns in < 1 s.
-- [ ] `httpx`: tests with `httptest` for `/healthz` 200, `/readyz` 200 with check OK and 503 with check failing (JSON with `failed`), `/metrics` contains `go_goroutines`; `Middleware` increments `rm_http_requests_total` with `route` from the pattern; `WriteError` generates `{"error","message"}`.
-- [ ] `Run`: test that cancels the ctx and verifies `nil` return in < 2 s.
-- [ ] `docker build --build-arg SERVICE=<x> .` works (verify with a temporary **uncommitted** `cmd/hello/main.go`, see "How to test").
-- [ ] `.dockerignore` exists and excludes at least `.git`, `web/`, `**/node_modules`, `*.osm.pbf` and `*.osrm*`.
-- [ ] `make up`, `make down`, `make e2e` exist and exit with code ≠ 0 and a message pointing to I01/Q01.
+- [x] `go build ./...` passes with `go 1.23` in `go.mod` (without a higher `go` directive).
+- [x] `make lint` passes (golangci-lint v2).
+- [x] `make test` passes; each package in `internal/platform/{config,logx,otelx,httpx}` has tests.
+- [x] `config`: table tests covering defaults, override, `KAFKA_BROKERS` with spaces and a trailing comma, `OTEL_EXPORTER_OTLP_ENDPOINT=""` disables, `TIME_WARP=0` fails, `SIM_EPOCH_MS` with default `1767225600000`, `POD_NAME` read from the environment (and `os.Hostname()` without it), `DEV_MODE=true` without a secret fails, `Reader` accumulating two errors.
+- [x] `logx`: test that writes to a `bytes.Buffer`, decodes the JSON and checks `service`, and checks `trace_id` is present when the ctx has a valid span (use `sdktrace.NewTracerProvider()` in memory) and absent without a span.
+- [x] `otelx`: `Setup` with `Endpoint: ""` returns without error and `shutdown` works; `otel.GetTextMapPropagator()` injects `traceparent` into a carrier after `Setup`; `Setup` with an unreachable endpoint (`http://127.0.0.1:1`) returns in < 1 s.
+- [x] `httpx`: tests with `httptest` for `/healthz` 200, `/readyz` 200 with check OK and 503 with check failing (JSON with `failed`), `/metrics` contains `go_goroutines`; `Middleware` increments `rm_http_requests_total` with `route` from the pattern; `WriteError` generates `{"error","message"}`.
+- [x] `Run`: test that cancels the ctx and verifies `nil` return in < 2 s.
+- [x] `docker build --build-arg SERVICE=<x> .` works (verify with a temporary **uncommitted** `cmd/hello/main.go`, see "How to test").
+- [x] `.dockerignore` exists and excludes at least `.git`, `web/`, `**/node_modules`, `*.osm.pbf` and `*.osrm*`.
+- [x] `make up`, `make down`, `make e2e` exist and exit with code ≠ 0 and a message pointing to I01/Q01.
 
 ## How to test
 
@@ -417,3 +417,10 @@ rm -rf cmd/hello
 
 ## Implementer notes
 
+- **Dependencies pinned for Go 1.23.** `go mod tidy` with unpinned imports selected the newest modules and rewrote `go 1.23` to `go 1.26.0`. Pinned OTel/OTLP to v1.34.0, `otelhttp` to v0.59.0, `client_golang` to v1.21.1 and `testify` to v1.10.0; `go.mod` now has `go 1.23`, no `toolchain` line, and `go mod tidy` is stable.
+- **Verification run on Windows:** `go build ./...` OK; `make lint` (golangci-lint v2.16.0) 0 issues; `make test RACE=` OK (`-race` needs gcc, unavailable here); `make build` OK. `make up`/`make down`/`make e2e` each exit 2 with messages pointing to I01/Q01.
+- **Dockerfile verified with podman** (docker is not installed): `podman build --build-arg SERVICE=hello -t ridematching/hello:dev .` succeeded and `podman run --rm ridematching/hello:dev` printed `ok`. The temporary `cmd/hello/main.go` was removed afterwards and is not committed.
+- **`logx`:** with `WithGroup`, slog applies the group to attributes added inside `Handle` too, so dynamic `trace_id`/`span_id` appear inside the group while `service` stays at the top level. `WithAttrs`/`WithGroup` preserve the wrapping handler; a test covers this.
+- **`otelx`:** with an empty Endpoint the global tracer is a noop, so locally started spans have no valid context; the propagator is still installed and the test injects a valid remote span context. `Setup` uses `WithEndpointURL` and lazy gRPC connections; `http://127.0.0.1:1` returns in milliseconds (shutdown of that provider is bounded by the caller's context).
+- **`httpx.Middleware`:** `otelhttp` clones the request before calling the next handler, so a per-request holder in the context captures `r.Pattern` set by `ServeMux` and the route label is correct. Metrics are registered through `Admin.Registerer` (wrapped with the constant `service` label), never the global registry. `statusRecorder` forwards `Unwrap`, `Flush` and `Hijack` so the future WebSocket gateway still works.
+- No contract changes were needed; `.dockerignore` ownership follows CHANGES.md C26.

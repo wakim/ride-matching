@@ -1,1 +1,16 @@
 .impeccable/
+/bin/
+/dist/
+*.out
+coverage*
+.env
+.env.*
+tilt_modules/
+.tilt-dev/
+node_modules/
+web/panel/.output/
+web/panel/.vinxi/
+.idea/
+.vscode/
+*.osm.pbf
+*.osrm*
