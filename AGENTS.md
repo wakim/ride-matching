@@ -15,7 +15,7 @@ You will implement one task of this project in parallel with other agents. Follo
 - If a contract is wrong or incomplete for your task: stop, describe the problem in the "Implementer notes" section of the task file and propose the contract change in the same PR, in a separate commit. Do not change contracts silently.
 - Touch only the files listed in "Files" of the task. Shared files (`go.mod`, `go.sum`, `Makefile`, `Tiltfile`) may receive minimal additions; describe them in the PR.
 - Use the packages from `internal/platform` and `internal/contracts`. If something is missing there, add it in a backward-compatible way and mention it in the PR.
-- Write the tests requested in the acceptance criteria. A task without tests is not done.
+- Automated tests are out of scope: do not write tests. Verify the work with build, lint and the manual checks in "How to test".
 
 ## When you finish
 
