@@ -2,8 +2,8 @@
 id: F02
 title: Contract types, infrastructure clients, geo, outbox, devauth
 track: foundation
-status: todo
-assignee: ""
+status: review
+assignee: F02-worker
 depends_on: [F01]
 contracts: [events.md, http-api.md, temporal.md, kafka.md, valkey.md, database.md, config.md]
 ---
@@ -655,20 +655,20 @@ Logs: no package here logs on its own, except `temporalx` (via the logger it rec
 
 ## Acceptance criteria
 
-- [ ] `make lint` and `make test` pass; `go.mod` still has `go 1.23`.
-- [ ] `events`: for **each** of the 13 types (includes `RideModeChanged`) there is a file `internal/contracts/events/testdata/<Type>.json` with a complete envelope (fields from `events.md`, realistic Rio values, `offer_id` in the format `<ride_id>:<seq>`, and `DriverOffered` with `seq`); the test decodes with `json.Unmarshal` into `Envelope`, calls `DecodePayload`, re-serializes, and compares with `assert.JSONEq`. Also `LocationItem.json` (example from `events.md` with a real UUID) and `LocationItem_no_ride.json` (without `ride_id`/`phase`, which **must not** appear in the output).
-- [ ] `events`: test that ensures `RideCancelled{DriverID: nil}` serializes **without** the `driver_id` key (C12) and that no output JSON contains `null`.
-- [ ] `events`: table tests for `Validate` covering each of the 8 codes from `events.md` (C18) and a valid item; `ParseEntityID`/`OfferID`/`ParseOfferID` with invalid cases (`OfferID("r", 3) == "r:3"`).
-- [ ] `api`: JSON round-trip of `RideView` (without `driver_id`/`dist_m`/`fare_cents` when nil: keys absent), `Snapshot`, `LocationBatchResponse` (rejected empty = `[]`), `PositionsMessage` (with `removed`, empty = `[]`), `SimConfig`, and `SimConfig.Apply` for a partial patch; constants `batch_too_large`, `body_too_large`, `invalid_query`, `dependency_unavailable` exist.
-- [ ] `ride`: `UpdateSetMode`, `UpdateIDSetMode("r", 2) == "r:mode:2"`, `ActSetMode`, `SubExpiring`, `Hold.Seq`, `ReserveDriverInput.{Seq,DistanceM}`, `Timing.RoundBackoff` exist; `RideState` has no `Version`; `IsInvalidState(NewErrInvalidState("x"))` is true and the error is non-retryable.
-- [ ] `ride`: `Fare` with cases (0 m/0 s = 500; 5 000 m/600 s = 500+1250+400 = 2150; rounding 1 234 m/61 s = 500+309+41 = 850); `RadiusForRound` (round 1 → 1000, round 9 → 8000); `IsDriverTaken(NewErrDriverTaken("x"))` is true and `IsFenceLost` is false for it; `WorkflowID`/UpdateIDs.
-- [ ] `geo`: Haversine Centro→Copacabana ≈ 7 530 m (±1%) and zero distance; `Bearing` north=0 and east≈90; `Lerp` t=0/0.5/1 and clamp; `InBBox` at the edges; `Offset` followed by `Haversine` returns the distance (±0,5 m); all `Hotspots` within `RioBBox`.
-- [ ] `kafkax`: unit tests for headers, `InjectTrace`/`ExtractTrace` (span context round-trip), `RideEventRecord` (key, `event_id`/`type` headers), `DLQRecord` (`error` header), `Deduper` (repeated event_id, lower version, LRU eviction). Integration (`//go:build integration`, Redpanda `v24.2.7` via testcontainers): create a topic, `SyncProduce` 100 records, consume and verify.
-- [ ] `valkeyx`: unit tests for key names (includes `debug:pause_until_ms`) and `Names()` containing `release_lock`. Integration (`valkey/valkey:8.0`): `LoadScripts`; `AcquireDriverLock` (same ride renews, another ride is denied); `ReleaseDriverLock` only deletes from the owner; `Exec` after `SCRIPT FLUSH` still works (EVAL fallback); `Exec` of a nonexistent name → `ErrScriptNotFound`.
-- [ ] `pgx`/`outbox` integration (`postgres:16`): create `rides` and `outbox` according to `database.md` in the test; `WithTx` rolls back on error; `Emit` increments `version` and writes the row with `payload` JSONB equal to `env.Payload`, `traceparent` populated when the ctx has a valid span (NULL without a span), and `created_at` from Postgres returned as `OccurredAt`; repeated `Insert` of the same `event_id` does not duplicate.
-- [ ] `devauth`: issue/verify the three roles; expired token, wrong signature, and `alg: none` rejected; `Middleware` returns 401 without a header and puts claims in the ctx with a valid header.
-- [ ] `temporalx`: unit test that `Dial` with a short ctx against an unreachable address returns an error (without hanging).
-- [ ] No import cycle (`go vet ./...` passes) and the graph follows the "Dependency graph" section.
+- [x] `make lint` and `make test` pass; `go.mod` still has `go 1.23`.
+- [x] `events`: for **each** of the 13 types (includes `RideModeChanged`) there is a file `internal/contracts/events/testdata/<Type>.json` with a complete envelope (fields from `events.md`, realistic Rio values, `offer_id` in the format `<ride_id>:<seq>`, and `DriverOffered` with `seq`); the test decodes with `json.Unmarshal` into `Envelope`, calls `DecodePayload`, re-serializes, and compares with `assert.JSONEq`. Also `LocationItem.json` (example from `events.md` with a real UUID) and `LocationItem_no_ride.json` (without `ride_id`/`phase`, which **must not** appear in the output).
+- [x] `events`: test that ensures `RideCancelled{DriverID: nil}` serializes **without** the `driver_id` key (C12) and that no output JSON contains `null`.
+- [x] `events`: table tests for `Validate` covering each of the 8 codes from `events.md` (C18) and a valid item; `ParseEntityID`/`OfferID`/`ParseOfferID` with invalid cases (`OfferID("r", 3) == "r:3"`).
+- [x] `api`: JSON round-trip of `RideView` (without `driver_id`/`dist_m`/`fare_cents` when nil: keys absent), `Snapshot`, `LocationBatchResponse` (rejected empty = `[]`), `PositionsMessage` (with `removed`, empty = `[]`), `SimConfig`, and `SimConfig.Apply` for a partial patch; constants `batch_too_large`, `body_too_large`, `invalid_query`, `dependency_unavailable` exist.
+- [x] `ride`: `UpdateSetMode`, `UpdateIDSetMode("r", 2) == "r:mode:2"`, `ActSetMode`, `SubExpiring`, `Hold.Seq`, `ReserveDriverInput.{Seq,DistanceM}`, `Timing.RoundBackoff` exist; `RideState` has no `Version`; `IsInvalidState(NewErrInvalidState("x"))` is true and the error is non-retryable.
+- [x] `ride`: `Fare` with cases (0 m/0 s = 500; 5 000 m/600 s = 500+1250+400 = 2150; rounding 1 234 m/61 s = 500+309+41 = 850); `RadiusForRound` (round 1 → 1000, round 9 → 8000); `IsDriverTaken(NewErrDriverTaken("x"))` is true and `IsFenceLost` is false for it; `WorkflowID`/UpdateIDs.
+- [x] `geo`: Haversine Centro→Copacabana ≈ 7 530 m (±1%) and zero distance; `Bearing` north=0 and east≈90; `Lerp` t=0/0.5/1 and clamp; `InBBox` at the edges; `Offset` followed by `Haversine` returns the distance (±0,5 m); all `Hotspots` within `RioBBox`.
+- [x] `kafkax`: unit tests for headers, `InjectTrace`/`ExtractTrace` (span context round-trip), `RideEventRecord` (key, `event_id`/`type` headers), `DLQRecord` (`error` header), `Deduper` (repeated event_id, lower version, LRU eviction). Integration (`//go:build integration`, Redpanda `v24.2.7` via testcontainers): create a topic, `SyncProduce` 100 records, consume and verify.
+- [x] `valkeyx`: unit tests for key names (includes `debug:pause_until_ms`) and `Names()` containing `release_lock`. Integration (`valkey/valkey:8.0`): `LoadScripts`; `AcquireDriverLock` (same ride renews, another ride is denied); `ReleaseDriverLock` only deletes from the owner; `Exec` after `SCRIPT FLUSH` still works (EVAL fallback); `Exec` of a nonexistent name → `ErrScriptNotFound`.
+- [x] `pgx`/`outbox` integration (`postgres:16`): create `rides` and `outbox` according to `database.md` in the test; `WithTx` rolls back on error; `Emit` increments `version` and writes the row with `payload` JSONB equal to `env.Payload`, `traceparent` populated when the ctx has a valid span (NULL without a span), and `created_at` from Postgres returned as `OccurredAt`; repeated `Insert` of the same `event_id` does not duplicate.
+- [x] `devauth`: issue/verify the three roles; expired token, wrong signature, and `alg: none` rejected; `Middleware` returns 401 without a header and puts claims in the ctx with a valid header.
+- [x] `temporalx`: unit test that `Dial` with a short ctx against an unreachable address returns an error (without hanging).
+- [x] No import cycle (`go vet ./...` passes) and the graph follows the "Dependency graph" section.
 
 ## How to test
 
@@ -693,4 +693,27 @@ go test ./internal/contracts/... ./internal/geo/... -v
 - **Versions that require Go ≥ 1.24** (testcontainers-go, recent otel): pin earlier versions instead of raising the `go` directive.
 
 ## Implementer notes
+
+### Decisions
+
+- **Pinned dependencies for Go 1.23**: franz-go v1.17.1 (+ kadm v1.12.0), valkey-go v1.0.45, pgx/v5 v5.7.1, Temporal SDK v1.31.0 with contrib/opentelemetry v0.6.0, testcontainers-go v0.34.0 (incl. postgres/valkey/redpanda modules), otel v1.34.0, jwt/v5 v5.2.1. `go.mod` keeps `go 1.23` and has no `toolchain` line. contrib/opentelemetry v0.7.0 with SDK >= v1.32 is incompatible: MVS selects a `go.temporal.io/api` version that removed `cloud/cloudservice/v1`, which the SDK still imports.
+- `LatLng` is defined once in `internal/geo` and aliased in events/api/ride. `contracts/api` imports events for WebSocket payloads; no cycles (`go vet ./...` clean).
+- `api.OfferView` includes `Seq int` to follow http-api.md and C29; the struct snippet in this task omitted it, so this is an additive reconciliation with the contract (source of truth).
+- `Snapshot`, `LocationBatchResponse` and `PositionsMessage` have small custom `MarshalJSON` methods so required slices are `[]` instead of `null` even when callers leave them nil (C12).
+- `kafkax.Deduper` keeps two bounded LRUs (event ids and ride -> last version); every operation is mutex-protected.
+- `valkeyx.Scripts.Exec` for an unknown name returns a `ValkeyResult` carrying `ErrScriptNotFound`. valkey-go v1.0.45 has no public constructor for an error result (it appears only in versions requiring Go >= 1.26), so the helper uses a context whose `Err()` is the sentinel; valkey-go returns `newErrResult(ctx.Err())`. The integration test verifies `errors.Is(res.Error(), ErrScriptNotFound)`.
+- `pgx` implements a small OTel `pgx.QueryTracer` locally instead of adding another dependency; `WithQueryTracer` can override it. `outbox.Insert` returns the original `created_at` on `ON CONFLICT DO NOTHING` and ignores `env.OccurredAt` as specified.
+- The optional `rm_kafka_produce_duration_seconds` histogram was not added (the contract marks it optional and no Registerer option was requested by any task).
+
+### Test results
+
+- `make lint` (golangci-lint v2.16.0): 0 issues. `make test RACE=`: all packages pass. `go vet ./...`: clean. `go test ./internal/contracts/... ./internal/geo/... -v`: all pass (13 event payload fixtures round-trip).
+- Integration tests compile with `-tags=integration`. Executed successfully against the podman machine API (`DOCKER_HOST=npipe:////./pipe/podman-machine-default`, `TESTCONTAINERS_RYUK_DISABLED=true`): valkeyx (LoadScripts, lock renew/deny/owner release, EVAL fallback after SCRIPT FLUSH, unknown script) and outbox/pgx (schema, WithTx rollback, Emit version+payload+traceparent+created_at, duplicate Insert no-op, ErrRideNotFound).
+- **Not executed**: `kafkax` integration test (Redpanda `v24.2.7`). Pulling `docker.redpanda.com/redpandadata/redpanda:v24.2.7` failed with `toomanyrequests: You have reached your unauthenticated pull rate limit` on this machine (both via testcontainers and `podman pull`). The test is written with `//go:build integration`, compiles, and must be rerun where the image is available.
+- On Windows with `core.autocrlf=true`, git checkout gives CRLF working-tree files that gofmt flags; `go fmt ./...` normalizes them locally. No F01 file has a content change in this commit.
+
+### Open items
+
+- B03 must add `internal/platform/valkeyx/scripts/apply_trip_position.lua`; `//go:embed scripts/*.lua` and `Names()` pick it up automatically.
+- Re-run `go test -tags=integration ./internal/platform/kafkax/...` on a machine with Redpanda image access.
 
