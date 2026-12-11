@@ -7,10 +7,10 @@ import { usePanelStore } from '~/lib/store'
 import type { ConnectionStatus } from '~/lib/ws-client'
 
 const STATUS_CLASS: Record<ConnectionStatus, string> = {
-  live: 'bg-emerald-500',
-  syncing: 'bg-amber-500',
-  connecting: 'bg-blue-500',
-  offline: 'bg-red-500',
+  live: 'bg-success',
+  syncing: 'bg-warning',
+  connecting: 'bg-info',
+  offline: 'bg-destructive',
 }
 
 /** Connection state, gateway pod, viewport counters, active rides and event age. */
