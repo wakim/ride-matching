@@ -5,7 +5,7 @@ import {
   Outlet,
   Scripts,
 } from '@tanstack/react-router'
-import { Toaster } from 'sonner'
+import { Toaster } from '~/components/ui/sonner'
 import { GatewayProvider } from '~/lib/gateway-provider'
 import { PublicConfigProvider } from '~/lib/public-config'
 import { getPublicConfig } from '~/server/functions'

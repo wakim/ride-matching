@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ScrollArea } from '~/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { OffersTab, RidesTab } from '~/features/rides'
 import { SimTab, TestsTab } from '~/features/sim'
@@ -37,10 +38,14 @@ export function Sidebar() {
         <TabsContent
           key={tab.id}
           value={tab.id}
-          className="min-h-0 flex-1 overflow-y-auto p-4"
+          className="min-h-0 flex-1"
           data-testid={`tab-${tab.id}`}
         >
-          <tab.Component />
+          <ScrollArea className="h-full">
+            <div className="p-4">
+              <tab.Component />
+            </div>
+          </ScrollArea>
         </TabsContent>
       ))}
     </Tabs>
