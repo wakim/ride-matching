@@ -1,0 +1,76 @@
+# Redpanda em nó único para o ambiente local (kind).
+# Chart redpanda/redpanda 5.9.15 (https://charts.redpanda.com), imagem Redpanda v24.2.7.
+# Contratos: docs/contracts/kafka.md e docs/contracts/config.md
+#   broker em redpanda.rm-infra.svc:9092, sem TLS/SASL, auto-criação de tópicos desligada.
+
+fullnameOverride: redpanda          # Headless Service "redpanda" -> redpanda.rm-infra.svc
+
+image:
+  repository: docker.redpanda.com/redpandadata/redpanda
+  tag: v24.2.7
+
+statefulset:
+  replicas: 1
+  sideCars:
+    configWatcher:
+      enabled: false
+
+tls:
+  enabled: false
+
+auth:
+  sasl:
+    enabled: false
+
+external:
+  enabled: false
+  service:
+    enabled: false
+
+listeners:
+  kafka:
+    port: 9092                      # o chart usa 9093 por padrão; o contrato exige 9092
+    tls:
+      enabled: false
+  admin:
+    port: 9644
+    tls:
+      enabled: false
+  http:
+    enabled: false                  # pandaproxy não é usado
+  schemaRegistry:
+    enabled: false
+  rpc:
+    port: 33145
+
+config:
+  cluster:
+    auto_create_topics_enabled: false
+    default_topic_replications: 1
+  tunable:
+    log_retention_ms: 604800000
+
+resources:
+  cpu:
+    cores: 1
+    overprovisioned: true
+  memory:
+    container:
+      max: 2Gi
+
+storage:
+  persistentVolume:
+    enabled: true
+    size: 5Gi
+
+console:
+  enabled: false
+
+monitoring:
+  enabled: false                    # I07 cria o PodMonitor sem depender do CRD aqui
+
+tuning:
+  tune_aio_events: false
+
+logging:
+  logLevel: info
