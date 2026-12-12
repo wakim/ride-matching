@@ -449,6 +449,7 @@ forwards() {
   need kubectl
   local entries=(
     "rm-infra postgres    15432 5432"
+    "rm-infra redpanda-console 8080 8080"
     "rm-infra temporal-ui 8233 8080"
     "rm-obs   kps-grafana 3001 80"
     "rm       osrm        5000 5000"

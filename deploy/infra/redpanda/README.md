@@ -12,6 +12,9 @@ Local Kafka for the project: one Redpanda broker in `rm-infra`, reachable at
 - No Kafka port-forward: the broker advertises
   `redpanda-0.redpanda.rm-infra.svc.cluster.local.:9092`. To debug use
   `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
+- Redpanda Console is enabled (`console.enabled: true` in `values.yaml`): a web UI
+  to browse topics, messages, consumer groups and lag. `make forwards` exposes it
+  at `http://localhost:8080` (Service `redpanda-console`, namespace `rm-infra`).
 
 ```bash
 kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk topic list

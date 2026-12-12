@@ -89,6 +89,7 @@ endpoints is skipped):
 | Service | Local | Remote | Namespace |
 |---|---|---|---|
 | postgres | 15432 | 5432 | rm-infra |
+| redpanda-console | 8080 | 8080 | rm-infra |
 | temporal-ui | 8233 | 8080 | rm-infra |
 | kps-grafana (admin/admin) | 3001 | 80 | rm-obs |
 | osrm | 5000 | 5000 | rm |
@@ -99,7 +100,9 @@ endpoints is skipped):
 | worker | 18085 | 9090 | rm |
 | panel | 3000 | 3000 | rm |
 
-Kafka has no port-forward: the broker advertises its internal address. Use
+The Kafka broker has no port-forward: it advertises its internal address. To
+browse topics and messages in the browser use Redpanda Console at
+`http://localhost:8080` (port-forward above); in the terminal use
 `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
 
 ## Temporal

@@ -64,7 +64,11 @@ storage:
     size: 5Gi
 
 console:
-  enabled: false
+  enabled: true                   # Redpanda Console (UI web): make forwards -> localhost:8080
+  service:
+    targetPort: 8080
+  ingress:
+    className: ""
 
 monitoring:
   enabled: false                    # I07 cria o PodMonitor sem depender do CRD aqui
