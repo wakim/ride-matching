@@ -19,7 +19,7 @@ IMAGES       ?=
 export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL IMAGES
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
-.PHONY: images forwards osrm-smoke e2e
+.PHONY: images forwards osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
 
 lint:
 	golangci-lint run $(PKGS)
@@ -80,8 +80,43 @@ forwards:
 osrm-smoke:
 	bash deploy/osrm/smoke.sh
 
+# E2E suite against the running cluster (task Q01). The suite's TIME_WARP
+# must match the cluster: E2E_TIME_WARP=10 make e2e
 e2e:
-	@echo "make e2e: not implemented yet (task Q01)" && exit 1
+	$(GO) test -tags e2e -count=1 -timeout 45m -p 1 ./tests/e2e/...
+
+# --- Chaos targets used by the E2E suite (Q01, CHANGES.md C26) ---
+# Restarts Valkey and waits for the rollout.
+chaos-valkey:
+	kubectl -n rm-infra rollout restart deployment/valkey
+	kubectl -n rm-infra rollout status deployment/valkey --timeout=5m
+
+# Kills the first worker pod (KEDA recreates it).
+chaos-worker:
+	@pod=$$(kubectl -n rm get pods -l app.kubernetes.io/name=worker -o jsonpath='{.items[0].metadata.name}'); \
+	test -n "$$pod" || { echo "chaos-worker: no worker pod found"; exit 1; }; \
+	echo "chaos-worker: deleting $$pod"; \
+	kubectl -n rm delete pod "$$pod" --wait=false
+
+# Finds the relay leader (rm_relay_is_leader == 1 on its admin port) and
+# deletes it; the other replica takes the advisory lock.
+chaos-relay:
+	@set -euo pipefail; \
+	leader=""; i=0; \
+	for pod in $$(kubectl -n rm get pods -l app.kubernetes.io/name=relay -o jsonpath='{.items[*].metadata.name}'); do \
+	  i=$$((i+1)); port=$$((19090+i)); \
+	  kubectl -n rm port-forward "pod/$$pod" "$$port:9090" >/dev/null 2>&1 & pf=$$!; \
+	  for try in 1 2 3 4 5; do \
+	    if curl -sf "http://127.0.0.1:$$port/metrics" | grep -Eq '^rm_relay_is_leader({.*})? 1$$'; then leader=$$pod; break; fi; \
+	    if [ -n "$$leader" ]; then break; fi; \
+	    sleep 1; \
+	  done; \
+	  kill $$pf >/dev/null 2>&1 || true; wait $$pf 2>/dev/null || true; \
+	  if [ -n "$$leader" ]; then break; fi; \
+	done; \
+	test -n "$$leader" || { echo "chaos-relay: no relay leader found"; exit 1; }; \
+	echo "chaos-relay: deleting leader $$leader"; \
+	kubectl -n rm delete pod "$$leader" --wait=false
 
 # --- Load tests (k6, task Q02) ---
 PROFILE ?= smoke
