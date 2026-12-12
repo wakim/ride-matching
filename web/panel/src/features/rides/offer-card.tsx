@@ -69,10 +69,11 @@ export function OfferCard({ offer }: { offer: OfferState }) {
           <Button
             variant={isDriverHighlighted ? 'default' : 'secondary'}
             size="xs"
+            aria-pressed={isDriverHighlighted}
             title={
               isDriverHighlighted
                 ? 'Remove driver highlight'
-                : 'Center the map on the driver and highlight it'
+                : 'Center the map on the driver (temporary highlight)'
             }
             onClick={() => {
               if (!focusEntity(`driver:${offer.driver_id}`)) {

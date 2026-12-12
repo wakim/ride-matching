@@ -69,6 +69,8 @@ export function MapView() {
     let viewportTimer: ReturnType<typeof setTimeout> | undefined
     let popup: Popup | null = null
     let highlightedDriver: number | null = null
+    // Assigned once maplibre-gl is loaded; a no-op before that.
+    let syncDriverPopup: (force?: boolean) => void = () => {}
 
     // Feature-state survives setData for the same feature id, but re-apply it
     // after every refresh so the highlight is never lost.
@@ -116,6 +118,7 @@ export function MapView() {
         const source = map.getSource(ENTITY_SOURCE_ID) as GeoJSONSource | undefined
         source?.setData(buildEntities(usePanelStore.getState()))
         syncDriverHighlight(true)
+        syncDriverPopup(true)
       })
 
       const entityClick = (event: MapLayerMouseEvent) => {
@@ -141,16 +144,23 @@ export function MapView() {
       })
 
       let popupEntityId: string | null = null
+      // A pinned popup (opened from an offer card) survives mouseleave and
+      // follows the highlighted driver until the highlight clears.
+      let popupPinned = false
+      let popupDriverId: number | null = null
       const hidePopup = () => {
         popup?.remove()
         popup = null
         popupEntityId = null
+        popupPinned = false
       }
       const showPopup = (
         props: EntityProperties,
         lngLat: { lng: number; lat: number },
+        pinned = false,
       ) => {
         if (!map) return
+        popupPinned = pinned
         if (popup && popupEntityId === props.id) {
           popup.setLngLat([lngLat.lng, lngLat.lat])
           return
@@ -161,6 +171,33 @@ export function MapView() {
           .setLngLat([lngLat.lng, lngLat.lat])
           .setDOMContent(popupContent(props, lngLat))
           .addTo(map)
+      }
+
+      // Shows (and keeps following) the popup of the driver highlighted from an
+      // offer card. A plain hover popup is never stolen back.
+      syncDriverPopup = (force = false) => {
+        const next = useRidesFeatureStore.getState().highlightedDriverId
+        if (!force && next === popupDriverId) return
+        const changed = next !== popupDriverId
+        popupDriverId = next
+        if (next === null) {
+          if (popupPinned) hidePopup()
+          return
+        }
+        // On position refreshes only follow a popup that is still pinned: a
+        // hover popup (or one dismissed by mouseleave) must not be resurrected.
+        if (!changed && !popupPinned) return
+        const id = `driver:${next}`
+        if (!changed && popupEntityId !== null && popupEntityId !== id) return
+        const feature = buildEntities(usePanelStore.getState()).features.find(
+          (item) => item.id === id,
+        )
+        if (!feature) return
+        showPopup(
+          feature.properties,
+          { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] },
+          true,
+        )
       }
 
       for (const layer of ENTITY_LAYER_IDS) {
@@ -179,7 +216,7 @@ export function MapView() {
         })
         map.on('mouseleave', layer, () => {
           if (map) map.getCanvas().style.cursor = ''
-          hidePopup()
+          if (!popupPinned) hidePopup()
         })
       }
 
@@ -202,7 +239,10 @@ export function MapView() {
       setMap(map)
     })()
 
-    const unsubscribeHighlight = useRidesFeatureStore.subscribe(() => syncDriverHighlight())
+    const unsubscribeHighlight = useRidesFeatureStore.subscribe(() => {
+      syncDriverHighlight()
+      syncDriverPopup()
+    })
 
     const unsubscribe = usePanelStore.subscribe((state, previous) => {
       if (
@@ -216,6 +256,7 @@ export function MapView() {
         const source = map?.getSource(ENTITY_SOURCE_ID) as GeoJSONSource | undefined
         source?.setData(buildEntities(usePanelStore.getState()))
         syncDriverHighlight(true)
+        syncDriverPopup(true)
       })
     })
 

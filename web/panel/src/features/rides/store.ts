@@ -48,6 +48,11 @@ export interface RidesFeatureState {
 
 const DEFAULT_MODE_KEY = 'rm:panel:default-ride-mode'
 
+/** How long an offer-card driver stays highlighted before the halo clears. */
+export const DRIVER_HIGHLIGHT_MS = 5000
+
+let driverHighlightTimer: ReturnType<typeof setTimeout> | undefined
+
 function readDefaultMode(): RideMode {
   try {
     if (typeof localStorage === 'undefined') return 'auto'
@@ -163,5 +168,15 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
 
   highlightRide: (highlightedRideId) => set({ highlightedRideId }),
 
-  highlightDriver: (highlightedDriverId) => set({ highlightedDriverId }),
+  highlightDriver: (highlightedDriverId) => {
+    clearTimeout(driverHighlightTimer)
+    driverHighlightTimer = undefined
+    if (highlightedDriverId !== null) {
+      driverHighlightTimer = setTimeout(() => {
+        driverHighlightTimer = undefined
+        useRidesFeatureStore.setState({ highlightedDriverId: null })
+      }, DRIVER_HIGHLIGHT_MS)
+    }
+    set({ highlightedDriverId })
+  },
 }))
