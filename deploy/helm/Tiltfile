@@ -1,0 +1,54 @@
+# -*- mode: Python -*-
+# Servicos Go e panel: build das imagens + deploy do chart generico (deploy/helm/service).
+# Incluido pelo Tiltfile raiz (I01). Regras para sub-Tiltfiles em deploy/kind/lib/Tiltfile.
+load('../kind/lib/Tiltfile', 'deps')
+
+k8s_yaml('secrets/rm-dev.yaml')
+k8s_resource(new_name='rm-secrets', objects=['rm-dev:secret'],
+             resource_deps=deps('namespaces'), labels=['services'])
+
+# Dependencias de infraestrutura de cada servico (sempre via deps(), nunca nomes literais).
+INFRA = {
+    'ingest':    deps('redpanda-topics'),
+    'processor': deps('redpanda-topics', 'valkey', 'migrate', 'temporal'),
+    'rideapi':   deps('temporal', 'valkey', 'migrate'),
+    'worker':    deps('temporal', 'valkey', 'migrate'),
+    'relay':     deps('migrate', 'redpanda-topics'),
+    'gateway':   deps('redpanda-topics'),
+    'simulator': deps('valkey', 'redpanda-topics', 'osrm'),
+}
+EXTRA_DEPS = {'simulator': ['ingest'], 'panel': ['rideapi', 'gateway']}   # only if these resources exist
+PORT_FORWARDS = {
+    'ingest':    ['18081:8080'],
+    'rideapi':   ['18082:8080'],
+    'gateway':   ['18083:8080'],
+    'simulator': ['18084:8080'],
+    'worker':    ['18085:9090'],
+    'panel':     ['3000:3000'],
+}
+
+# O PodMonitor exige o CRD do kube-prometheus-stack (I07). Enquanto ele nao existir,
+# desabilita o PodMonitor e nao depende do recurso 'kps'.
+kps = deps('kps')
+
+present = []
+for svc in ['ingest', 'processor', 'rideapi', 'worker', 'relay', 'gateway', 'simulator']:
+    if not os.path.exists(os.path.join(config.main_dir, 'cmd', svc, 'main.go')):
+        continue
+    present.append(svc)
+    docker_build('ridematching/' + svc, config.main_dir,
+                 dockerfile=os.path.join(config.main_dir, 'Dockerfile'),
+                 build_args={'SERVICE': svc},
+                 only=['go.mod', 'go.sum', 'cmd/' + svc, 'internal'])
+    k8s_yaml(helm('service', name=svc, namespace='rm',
+                  values=['values/_common.yaml', 'values/%s.yaml' % svc],
+                  set=[] if kps else ['podMonitor.enabled=false']))
+    k8s_resource(svc, port_forwards=PORT_FORWARDS.get(svc, []),
+                 resource_deps=['rm-secrets'] + INFRA[svc] + kps + [d for d in EXTRA_DEPS.get(svc, []) if d in present],
+                 labels=['services'])
+
+if os.path.exists(os.path.join(config.main_dir, 'web', 'panel', 'Dockerfile')):
+    docker_build('ridematching/panel', os.path.join(config.main_dir, 'web', 'panel'))
+    k8s_yaml(helm('service', name='panel', namespace='rm', values=['values/panel.yaml']))
+    k8s_resource('panel', port_forwards=PORT_FORWARDS['panel'],
+                 resource_deps=[d for d in EXTRA_DEPS['panel'] if d in present], labels=['services'])
