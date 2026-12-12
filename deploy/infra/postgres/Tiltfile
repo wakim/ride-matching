@@ -1,0 +1,20 @@
+load('ext://helm_resource', 'helm_resource')
+load('../../kind/lib/Tiltfile', 'deps')
+
+# Postgres on the host at 15432 (config.md, C25).
+helm_resource('postgres', 'oci://registry-1.docker.io/bitnamicharts/postgresql', namespace='rm-infra',
+              flags=['--version', '16.7.27', '-f', 'values.yaml', '--wait', '--timeout', '10m'],
+              port_forwards=['15432:5432'],
+              resource_deps=deps('namespaces'), labels=['infra'])
+
+docker_build('ridematching/migrate', config.main_dir,
+             build_args={'SERVICE': 'migrate'},
+             only=['go.mod', 'go.sum', 'cmd/migrate', 'internal', 'db'])
+
+# helm_resource runs a real helm upgrade --install, so the Job hook runs; with
+# --wait the resource only turns green after the Job finishes.
+helm_resource('migrate', 'migrate', namespace='rm',
+              image_deps=['ridematching/migrate'],
+              image_keys=[('image.repository', 'image.tag')],
+              flags=['--wait', '--timeout', '5m'],
+              resource_deps=deps('postgres'), labels=['infra'])

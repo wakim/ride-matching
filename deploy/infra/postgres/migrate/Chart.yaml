@@ -1,0 +1,6 @@
+apiVersion: v2
+name: migrate
+description: Applies the rm database migrations and seed as a Helm hook Job.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
