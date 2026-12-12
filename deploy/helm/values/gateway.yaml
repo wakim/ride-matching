@@ -17,5 +17,5 @@ resources:
   limits:   { cpu: "1", memory: 256Mi }
 env:
   GATEWAY_PUSH_MS: "1000"
-  GATEWAY_ALLOWED_ORIGINS: "*"    # dev only; with DEV_MODE
+  GATEWAY_ALLOWED_ORIGINS: "*"    # dev only; explicit (DEV_MODE is off by default)
   GATEWAY_STALE_S: "30"

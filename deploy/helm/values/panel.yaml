@@ -14,6 +14,8 @@ podMonitor:
   enabled: false                # no admin port /metrics
 securityContext:
   readOnlyRootFilesystem: false
+  runAsUser: 1000               # node user in node:26-alpine
+  runAsGroup: 1000
 resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits:   { cpu: "1", memory: 512Mi }

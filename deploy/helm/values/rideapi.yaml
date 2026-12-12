@@ -18,6 +18,7 @@ resources:
   requests: { cpu: 100m, memory: 128Mi }
   limits:   { cpu: "1", memory: 256Mi }
 env:
+  DEV_MODE: "true"              # dev tokens; needs DEV_JWT_SECRET (secretEnv below)
   OFFER_TIMEOUT_S: "10"
   MAX_ROUNDS: "5"
   SEARCH_RADII_M: "1000,2000,3000,5000,8000"
