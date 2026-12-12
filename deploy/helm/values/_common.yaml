@@ -1,0 +1,13 @@
+# Values shared by every Go service (loaded before the service-specific file).
+# Maps deep-merge in Helm, so each service adds to (or overrides) this env map.
+env:
+  LOG_LEVEL: info
+  KAFKA_BROKERS: redpanda.rm-infra.svc:9092
+  VALKEY_ADDR: valkey.rm-infra.svc:6379
+  PG_DSN: postgres://rm:rm@postgres.rm-infra.svc:5432/rm?sslmode=disable
+  TEMPORAL_ADDR: temporal-frontend.rm-infra.svc:7233
+  TEMPORAL_NAMESPACE: default
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.rm-obs.svc:4317
+  DEV_MODE: "true"
+  TIME_WARP: "1"
+  SIM_EPOCH_MS: "1767225600000"   # C23; common to all Go services

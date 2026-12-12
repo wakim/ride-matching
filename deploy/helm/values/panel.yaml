@@ -1,0 +1,26 @@
+# The panel is not a Go service: it does not load _common.yaml.
+name: panel
+ports:
+  http: 3000
+  admin: null
+service:
+  enabled: true
+  port: 3000
+  targetPort: http
+probes:
+  type: http
+  httpPath: /
+podMonitor:
+  enabled: false                # no admin port /metrics
+securityContext:
+  readOnlyRootFilesystem: false
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits:   { cpu: "1", memory: 512Mi }
+env:
+  RIDEAPI_URL: http://rideapi.rm.svc:8080
+  GATEWAY_WS_URL: ws://localhost:18083/ws   # public URL: the browser connects through the port-forward
+  SIMULATOR_URL: http://simulator.rm.svc:8080
+  WORKER_ADMIN_URL: http://worker.rm.svc:9090
+  PORT: "3000"
+  NODE_ENV: production

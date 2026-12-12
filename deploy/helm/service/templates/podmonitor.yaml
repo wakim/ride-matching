@@ -1,0 +1,17 @@
+{{- if and .Values.podMonitor.enabled .Values.ports.admin }}
+{{- $name := include "service.name" . -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
+      interval: 15s
+{{- end }}

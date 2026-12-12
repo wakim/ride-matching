@@ -1,0 +1,29 @@
+name: rideapi
+ports:
+  http: 8080
+  admin: 9090
+service:
+  enabled: true
+  port: 8080
+  targetPort: http
+manageReplicas: false           # HPA controls the replicas
+hpa:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 4
+  cpuUtilization: 70
+probes:
+  type: admin
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: "1", memory: 256Mi }
+env:
+  OFFER_TIMEOUT_S: "10"
+  MAX_ROUNDS: "5"
+  SEARCH_RADII_M: "1000,2000,3000,5000,8000"
+  ARRIVAL_WAIT_S: "300"
+  RIDE_ID_NAMESPACE: "6f1c1f7e-3f1e-4f3a-9f5e-2b7f0c1d2e3a"
+secretEnv:
+  - name: DEV_JWT_SECRET
+    secret: rm-dev
+    key: DEV_JWT_SECRET

@@ -1,0 +1,21 @@
+name: gateway
+kind: StatefulSet              # C20: gateway-0/gateway-1 keep their consumer group across restarts
+replicas: 2
+ports:
+  http: 8080                     # /ws
+  admin: 9090
+service:
+  enabled: true
+  port: 8080
+  targetPort: http
+headless:
+  enabled: true
+probes:
+  type: admin
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: "1", memory: 256Mi }
+env:
+  GATEWAY_PUSH_MS: "1000"
+  GATEWAY_ALLOWED_ORIGINS: "*"    # dev only; with DEV_MODE
+  GATEWAY_STALE_S: "30"

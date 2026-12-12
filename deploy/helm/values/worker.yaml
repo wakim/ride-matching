@@ -1,0 +1,17 @@
+name: worker
+ports:
+  http: null                    # admin only (includes /debug/pause)
+  admin: 9090
+service:
+  enabled: true
+  port: 9090
+  targetPort: admin
+manageReplicas: false           # KEDA ScaledObject controls the replicas (I08)
+probes:
+  type: admin
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: "1", memory: 256Mi }
+env:
+  LOCK_TTL_MS: "30000"
+  DRIVER_STALE_S: "30"

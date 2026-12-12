@@ -1,0 +1,42 @@
+# Defaults for the generic service chart. Every service overrides these in
+# deploy/helm/values/<service>.yaml (Go services also load _common.yaml first).
+
+name: ""                    # required; = service name = service label
+kind: Deployment            # Deployment | StatefulSet
+image:
+  repository: ""            # default: ridematching/<name>
+  tag: dev
+  pullPolicy: IfNotPresent
+replicas: 1
+manageReplicas: true        # false -> the replicas field is omitted (KEDA/HPA controls it)
+ports:
+  http: 8080                # null for services without a public API
+  admin: 9090               # null for the panel
+service:
+  enabled: true
+  port: 8080                # Service port
+  targetPort: http          # http | admin
+headless:
+  enabled: false            # StatefulSet: Service "<name>-headless"
+simReplicasEnv: false       # true only in simulator: generates SIM_REPLICAS from replicas
+env: {}                     # map VAR: value (strings; range over a map is sorted by key)
+secretEnv: []               # [{name: DEV_JWT_SECRET, secret: rm-dev, key: DEV_JWT_SECRET}]
+podNameEnv: true            # injects POD_NAME via Downward API
+probes:
+  type: admin               # admin (/healthz,/readyz on the admin port) | http (path on the http port) | tcp
+  httpPath: /
+  readiness: { initialDelaySeconds: 3, periodSeconds: 5, failureThreshold: 3 }
+  liveness:  { initialDelaySeconds: 10, periodSeconds: 10, failureThreshold: 6 }
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits:   { cpu: 500m, memory: 256Mi }
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 4
+  cpuUtilization: 70
+podMonitor:
+  enabled: true             # requires the kube-prometheus-stack CRD (I07)
+securityContext:
+  readOnlyRootFilesystem: true   # panel sets it to false
+terminationGracePeriodSeconds: 25   # > 20 s graceful shutdown (conventions.md)

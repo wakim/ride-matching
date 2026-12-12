@@ -1,0 +1,27 @@
+name: simulator
+kind: StatefulSet              # one pod per shard; ordinal from POD_NAME
+simReplicasEnv: true           # SIM_REPLICAS is generated from replicas by the template
+replicas: 1
+ports:
+  http: 8080                     # control API
+  admin: 9090
+service:
+  enabled: true
+  port: 8080
+  targetPort: http
+headless:
+  enabled: true
+probes:
+  type: admin
+resources:
+  requests: { cpu: 200m, memory: 128Mi }
+  limits:   { cpu: "1", memory: 512Mi }
+env:
+  SIM_DRIVERS: "500"
+  SIM_PASSENGERS: "200"
+  SIM_TICK_MS: "2000"
+  SIM_SPEED_KMH: "40"
+  SIM_SPEED_MODE: fixed
+  OSRM_URL: http://osrm.rm.svc:5000
+  INGEST_URL: http://ingest.rm.svc:8080
+  RIDEAPI_URL: http://rideapi.rm.svc:8080
