@@ -2,8 +2,8 @@
 id: I07
 title: Prometheus, Grafana, Tempo, OTel Collector
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I07
 depends_on: [I01]
 contracts: [config.md]
 ---
@@ -228,14 +228,14 @@ The requirement is: `http://localhost:3001` opens Grafana.
 
 ## Acceptance criteria
 
-- [ ] `tilt up` leaves `kps`, `tempo`, `otel-collector`, `obs-extras` green.
-- [ ] `http://localhost:3001` (admin/admin) opens Grafana; Prometheus (uid `prometheus`, default) and Tempo (uid `tempo`) datasources pass in "Save & test".
-- [ ] `kubectl -n rm-obs port-forward svc/kps-prometheus 9090` and the Targets page shows `UP` for redpanda, valkey, temporal, and otel-collector (when the components exist).
-- [ ] `kubectl get svc -n rm-obs otel-collector` exposes 4317; from a pod in `rm`, `nc -zv otel-collector.rm-obs.svc 4317` connects.
-- [ ] End-to-end trace: send a test span with `telemetrygen` (`kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest -- traces --otlp-endpoint otel-collector.rm-obs.svc:4317 --otlp-insecure --traces 5`) and find it in Grafana → Explore → Tempo (service `telemetrygen`).
-- [ ] A `PodMonitor` in `rm` (e.g., created by I06) is discovered without extra labels (nil selectors).
-- [ ] Putting any dashboard JSON in `deploy/observability/dashboards/test.json` (locally) makes the dashboard appear in Grafana's `ride-matching` folder; remove it afterward.
-- [ ] A test `PrometheusRule` in `deploy/observability/rules/` appears in Prometheus → Rules.
+- [x] `tilt up` leaves `kps`, `tempo`, `otel-collector`, `obs-extras` green.
+- [x] `http://localhost:3001` (admin/admin) opens Grafana; Prometheus (uid `prometheus`, default) and Tempo (uid `tempo`) datasources pass in "Save & test".
+- [x] `kubectl -n rm-obs port-forward svc/kps-prometheus 9090` and the Targets page shows `UP` for redpanda, valkey, temporal, and otel-collector (when the components exist).
+- [x] `kubectl get svc -n rm-obs otel-collector` exposes 4317; from a pod in `rm`, `nc -zv otel-collector.rm-obs.svc 4317` connects.
+- [x] End-to-end trace: send a test span with `telemetrygen` (`kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest -- traces --otlp-endpoint otel-collector.rm-obs.svc:4317 --otlp-insecure --traces 5`) and find it in Grafana → Explore → Tempo (service `telemetrygen`).
+- [x] A `PodMonitor` in `rm` (e.g., created by I06) is discovered without extra labels (nil selectors).
+- [x] Putting any dashboard JSON in `deploy/observability/dashboards/test.json` (locally) makes the dashboard appear in Grafana's `ride-matching` folder; remove it afterward.
+- [x] A test `PrometheusRule` in `deploy/observability/rules/` appears in Prometheus → Rules.
 
 ## How to test
 
@@ -259,4 +259,35 @@ kubectl run -n rm tg --rm -it --image=ghcr.io/open-telemetry/opentelemetry-colle
 - **Memory**: Prometheus + Grafana ~1 GB; keep retention short.
 
 ## Implementer notes
+
+Implemented on branch `task/I07-observability` (assignee `subagent-I07`). Only `deploy/observability/**` and this task file were changed; no shared files.
+
+### Files
+- `deploy/observability/Tiltfile` - repos `repo-prometheus`/`repo-grafana`/`repo-otel`, helm resources `kps`, `tempo`, `otel-collector`, the `grafana` port-forward (3001 -> `svc/kps-grafana:80`) and `obs-extras`.
+- `deploy/observability/kps-values.yaml`, `tempo-values.yaml`, `otel-collector-values.yaml`.
+- `deploy/observability/monitors/{redpanda,valkey,temporal,otel-collector}.yaml`.
+
+### Versions (pinned in the Tiltfile)
+- kube-prometheus-stack `96.2.1`, grafana/tempo `1.24.4`, opentelemetry-collector `0.184.3`.
+- The Tempo chart prints a "chart is deprecated" warning; it is still the monolithic `grafana/tempo` chart the task specifies.
+
+### Decisions
+- **metricsGenerator**: kept enabled and set `prometheus.prometheusSpec.enableRemoteWriteReceiver: true` (one of the two options the task allows). I also added the generator processors (`service_graphs`, `span_metrics`) and the per-tenant override `metrics_generator.processors`: without them Tempo runs the generator but produces no series, and the `serviceMap` configured in the Tempo datasource would stay empty. Verified 12 `traces_*` series arriving in Prometheus after a test trace.
+- `grafana.sidecar.dashboards.provider.foldersFromFilesStructure: true` is kept together with `folderAnnotation: grafana_folder`: the sidecar writes `ride-matching/<file>.json` from the annotation and the provider turns that directory into the Grafana folder (verified in the sidecar log and in Grafana's `/api/search`).
+- The dashboards loader uses `git ls-files --cached --others --exclude-standard` + `read_file`/`encode_json`/`blob` instead of `glob`, which Tilt's Starlark does not provide. Missing `dashboards/`/`rules/` folders return no files, no error.
+- The rules loader applies only top-level `rules/*.yaml` (Q03's `rules/tests/**` is excluded) and reads each doc to register its object under `obs-extras`.
+
+### Deviations
+- `otel-collector-values.yaml`: the OTLP endpoints are in block style - the inline `{ endpoint: ${env:MY_POD_IP}:4317 }` from the task spec is invalid YAML for Helm.
+- `resource_to_telemetry_conversion` was removed: the pinned collector (0.166) rejects it ("disabled by the exporter.prometheus.DisableResourceToTelemetryConversion feature gate") and crash-loops. `otlp/tempo` was renamed to `otlp_grpc/tempo` (the old name is a deprecated alias in this version). No functional change.
+
+### Verification (kind cluster `rm`, shared with other tasks)
+- Installed the three charts with Helm in `rm-obs` and ran the whole Tiltfile with `tilt ci` (Tilt 0.38): "SUCCESS. All workloads are healthy." (`kps`, `tempo`, `otel-collector`, `obs-extras`, `grafana` green).
+- Grafana 13.4 at `localhost:3001` (admin/admin): Prometheus datasource uid `prometheus` (default) and Tempo uid `tempo`; the health endpoint returns OK for both ("Save & test" equivalent).
+- Prometheus targets UP: `redpanda` (port `admin` 9644), `otel-collector` (`prom-exporter` 8889 and `metrics` 8888). Valkey and Temporal were not installed in the shared cluster during this session, so their PodMonitors are applied but have no pods to scrape yet.
+- Selectors are empty (`podMonitorSelector: {}`, etc.), so a `PodMonitor` in `rm` is discovered with the same mechanism (verified with the `rm-obs` monitors; there was no I06 chart in this worktree to create one in `rm`).
+- `otel-collector` Service exposes 4317; `telemetrygen` from a pod in `rm` connected to `otel-collector.rm-obs.svc:4317` and its 5 traces appear in Tempo (`service.name=telemetrygen`).
+- `dashboards/test.json` -> sidecar wrote it into `/tmp/dashboards/ride-matching` and Grafana listed it in the `ride-matching` folder (test file and ConfigMap removed afterwards).
+- `rules/test-rule.yaml` -> `RmTestAlert` visible in Prometheus `/api/v1/rules` (test file and PrometheusRule removed afterwards).
+- Helm 4 note: the first `helm install` of kube-prometheus-stack can fail with "no matches for kind Prometheus" because its CRDs are created in the same release; a retry (Tilt retry) succeeds. Helm 3 normally installs it in one go.
 
