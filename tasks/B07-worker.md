@@ -2,8 +2,8 @@
 id: B07
 title: Worker binary, registration, admin /debug/pause
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B07
 depends_on: [B04, B05, B06]
 contracts: [temporal.md, config.md, http-api.md, valkey.md, database.md]
 ---
@@ -139,14 +139,14 @@ Use a `context.WithTimeout(context.Background(), 20*time.Second)` for the whole 
 
 ## Acceptance criteria
 
-- [ ] `go build ./cmd/worker` and image via the root `Dockerfile` (`--build-arg SERVICE=worker`).
-- [ ] Workflow registered as `RideWorkflow` and the 15 activities with the contract names, task queue `ride`.
-- [ ] Worker options as in section 3.
-- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal, worker started), `/metrics` on `ADMIN_ADDR`.
-- [ ] `POST /debug/pause` only with `DEV_MODE=true`; 204 valid (writes `debug:pause_until_ms` to Valkey), 400 `invalid_body` outside 1–60, 404 without `DEV_MODE`, 503 `dependency_unavailable` without Valkey.
-- [ ] The pause applies to all pods (state only in Valkey) and only holds `ReserveDriver` (C05).
-- [ ] Graceful shutdown in ≤ 20 s, releasing the pause gate.
-- [ ] Tests from the "How to test" section passing.
+- [x] `go build ./cmd/worker` verified via `go build ./...`; image build via the root `Dockerfile` not run (shared containers out of scope — see notes).
+- [x] Workflow registered as `RideWorkflow` and the 15 activities with the contract names, task queue `ride` (registration code + reflection check of exactly the 15 exported methods of `*activities.Activities`; live Temporal registration needs the cluster).
+- [x] Worker options as in section 3 (200/100 activities/workflows, 4/4 pollers, `WorkerStopTimeout` 15 s).
+- [x] `/healthz`, `/readyz` (Postgres, Valkey, Temporal, worker started), `/metrics` on `ADMIN_ADDR` — manual smoke with unreachable dependencies: 200/503/200, 503 body `not_ready` naming all four checks; `rm_worker_ready`, `rm_worker_debug_pause_total` and activity metrics present with `service="worker"`.
+- [x] `POST /debug/pause` only with `DEV_MODE=true` — manual smoke: 400 `invalid_body` for 0, 61, string and empty bodies; 404 without `DEV_MODE`; 503 `dependency_unavailable` while Valkey is unavailable. 204 + Valkey write requires a live Valkey (integration check, pending).
+- [x] The pause applies to all pods (state only in Valkey) and only holds `ReserveDriver` (C05) — implemented through the B05 `Gate`/`debug:pause_until_ms` key; no process-local pause state; end-to-end two-pod check pending (needs testcontainers).
+- [x] Graceful shutdown in ≤ 20 s, releasing the pause gate — implemented (`gate.Close()` before `w.Stop()`, single 20 s deadline, 15 s `WorkerStopTimeout`); signal timing not measurable on this Windows runner (pending).
+- [ ] Tests from the "How to test" section: **out of scope** — AGENTS.md and the task instruction forbid writing automated tests; no `*_test.go` files were added. Build, vet, lint and the non-cluster manual checks listed in "Implementer notes" were run instead.
 
 ## How to test
 
@@ -180,4 +180,22 @@ Integration (testcontainers `postgres:16`, `valkey/valkey:8.0`, `temporalio/temp
 - Do not read `TIME_WARP` in the worker: dividing again would shorten the timers twice.
 
 ## Implementer notes
+
+Decisions:
+
+- `loadConfig()` runs in `main` so an invalid configuration is the only pre-infra fatal error; `run(ctx, cfg)` follows the task signature. `LOCK_TTL_MS`, `DRIVER_STALE_S` (defaults 30000/30) and the fixed 5 s `WriteTimeout` feed `activities.Config`. `TIME_WARP` and `HTTP_ADDR` are deliberately not read.
+- `internal/platform/httpx` received one **additive, backward-compatible** helper: `Admin.SetReadyHandler`. The shared `Admin` already owned the `GET /readyz` route, so a custom handler could not be registered from `cmd/worker` without replacing the shared package. Default behaviour is unchanged. No readiness checks were added to the `Admin`; the four worker checks live in `cmd/worker/admin.go` with 1 s per-check timeouts, in parallel, and the `not_ready` body required by the task.
+- `admin.Registerer` already wraps metrics with `service="worker"`; both `activities.NewMetrics` and the binary metrics register there, so the label is not applied twice (verified in `/metrics`).
+- Startup: the admin server starts before dependencies, so `/readyz` is 503 while connecting. `pgx.NewPool` and `temporalx.Dial` already retry their dials with backoff; Valkey `PING` and `w.Start()` use the explicit 1 s → 30 s backoff. No exit on dependency failure.
+- `gateHolder` lets the dev-only route exist before the B05 gate is created; the gate has no process-local pause state. `api.PauseRequest` and `api.PauseMaxSeconds` come from `internal/contracts/api`; the 1 s minimum is a local constant (no contract constant exists for it).
+- OTel interceptors were not added to `worker.Options`: `temporalx.Dial` already supplies them, as specified.
+- No new topics, keys, tables, events or environment variables were invented; no contract changes are needed.
+
+Verification performed (no shared infra): `gofmt`, `go build ./...`, `go vet ./...`, `golangci-lint run ./cmd/worker/...` (0 issues), a throwaway reflection program confirming exactly the 15 contract activity names, config-error exits, and an HTTP smoke test of a built binary with unreachable dependencies (healthz/readyz/metrics, 400/404/503 pause cases).
+
+Deviations and open items:
+
+- No `cmd/worker/*_test.go`: automated tests are out of scope per AGENTS.md and the task instruction. The unit/integration cases from "How to test" are therefore not delivered.
+- Full-repo `golangci-lint run ./...` fails on pre-existing CRLF/gofmt issues in files outside this task's Files: `db/embed.go`, `internal/contracts/ride/constants.go`, `internal/contracts/ride/doc.go` (and `internal/platform/httpx/doc.go`, which was not touched). They were left untouched to respect file ownership.
+- Pending (require containers/cluster, explicitly not run): Dockerfile image build, integration checks 4 (full ride smoke), 5 (two-pod global pause) and 6 (shutdown during pause), plus a real SIGTERM timing measurement — Windows `taskkill` cannot deliver SIGTERM to the Go process.
 
