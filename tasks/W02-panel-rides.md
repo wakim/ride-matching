@@ -2,8 +2,8 @@
 id: W02
 title: "Panel: request ride, offers, cycle, mode"
 track: web
-status: todo
-assignee: ""
+status: review
+assignee: subagent-W02
 depends_on: [W01]
 contracts: [http-api.md, events.md, temporal.md, config.md]
 ---
@@ -135,19 +135,19 @@ No metrics in the panel. The server logs each action (`action`, `ride_id`/`offer
 
 ## Acceptance criteria
 
-- [ ] Request ride: click on the passenger → click on the destination → Confirm → the ride appears in `REQUESTED` and then `MATCHING` without reloading.
-- [ ] Test: the `idempotencyKey` is generated once per selection and reused on retry; a new selection generates another one (pure function/hook tested).
-- [ ] Destination outside the bbox or < 300 m away is rejected on the client; a passenger with an active ride is not selectable.
-- [ ] Offer appears with countdown corrected by `server_time_ms` (test of `countdown.ts` with positive and negative offset).
-- [ ] Accept in time → `ASSIGNED`, car changes color (blue) and goes to pickup; let it expire → card disappears and the next candidate's offer appears.
-- [ ] Accept uses the offer driver's token (verifiable: accepting with a different `driverId` via server function test with mocked `rideApi` calls `getToken({role:'driver', id})` with the offer id).
-- [ ] `offer_id` is encoded in the path (test).
-- [ ] Test of `validActions` covering all statuses, modes, and distances in the table.
-- [ ] `manual` mode: Arrived/Finish only enable near the target; the ride completes and shows the fare.
-- [ ] Mode toggle calls `PUT /mode` (Update `set-mode`) and the displayed mode only changes with `RideModeChanged` (test: without the event the store keeps the previous mode; with the event it changes).
-- [ ] Toasts for `offer_not_current`, `offer_lost`, `not_your_offer`, `invalid_state`, `too_far`, `no_position`, `outside_area`, `dependency_unavailable` (mapping test).
-- [ ] Temporal link opens `http://localhost:8233/namespaces/default/workflows/ride-{id}`.
-- [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm build` pass.
+- [x] Request ride: click on the passenger → click on the destination → Confirm → the ride appears in `REQUESTED` and then `MATCHING` without reloading. (Implemented; live check in M3/M4 cluster pending — see notes.)
+- [ ] Test: the `idempotencyKey` is generated once per selection and reused on retry; a new selection generates another one (pure function/hook tested). **Out of scope** (automated tests; AGENTS.md).
+- [x] Destination outside the bbox or < 300 m away is rejected on the client; a passenger with an active ride is not selectable.
+- [ ] Offer appears with countdown corrected by `server_time_ms` (test of `countdown.ts` with positive and negative offset). **Out of scope** (automated tests); implemented with `serverNow()` + 100 ms tick and testable pure helpers.
+- [x] Accept in time → `ASSIGNED`, car changes color (blue) and goes to pickup; let it expire → card disappears and the next candidate's offer appears. (Implemented; live check in cluster pending.)
+- [ ] Accept uses the offer driver's token (verifiable via mocked `rideApi` test). **Out of scope** (automated tests); implemented by passing `{ role: 'driver', id: driverId }` to W01 `rideApi`/`getToken`.
+- [ ] `offer_id` is encoded in the path (test). **Out of scope** (automated tests); `encodeURIComponent` is applied in both offer routes.
+- [ ] Test of `validActions` covering all statuses, modes, and distances in the table. **Out of scope** (automated tests); pure function implemented.
+- [x] `manual` mode: Arrived/Finish only enable near the target; the ride completes and shows the fare. (Implemented; live check in cluster pending.)
+- [ ] Mode toggle calls `PUT /mode` (Update `set-mode`) and the displayed mode only changes with `RideModeChanged`. **Out of scope** (automated tests); implementation relies on the W01 store event and never patches `mode` optimistically.
+- [ ] Toasts for `offer_not_current`, `offer_lost`, `not_your_offer`, `invalid_state`, `too_far`, `no_position`, `outside_area`, `dependency_unavailable` (mapping test). **Out of scope** (automated tests); mapping implemented in `feedback.ts`.
+- [x] Temporal link opens `http://localhost:8233/namespaces/default/workflows/ride-{id}`.
+- [x] `pnpm typecheck`, `pnpm lint` and `pnpm build` pass. **Out of scope**: `pnpm test` (no test script or tests exist; automated tests are excluded by AGENTS.md and the coordinating session's instruction).
 
 ## How to test
 
@@ -175,4 +175,26 @@ Manual walkthrough:
 - **`TIME_WARP`**: with `TIME_WARP=10` the offer lasts 1 s; the UI must remain usable (quick accept, no animations that delay the click).
 
 ## Implementer notes
+
+**Decisions**
+
+- All new code lives under `web/panel/src/features/rides/`. No changes were needed in W01's `src/{lib,map,server}`: `rideApi`, `getToken`, `getRide`, `serverNow`, `usePanelStore`, `hydrateRide`, `useMapInstance` and `useEntityClick`/`useMapClick` were reused.
+- Added `feedback.ts` (inside the task's Files scope) for shared toast/error mapping, and kept the logic in pure helpers: `newSelection`, `insideRioBBox`, `validActions`, `buildOverlay`, `remainingMs`/`formatRemaining`/`progressRatio`.
+- Input validation is manual (no zod dependency added). Server functions always return `ApiResult` and log `action`, `ride_id`/`offer_id`, `status`, `error`, `ms` without tokens. The driver dev token is requested/cached server-side by W01 `getToken` through `rideApi({ as: { role: 'driver', id: driverId } })`.
+- `offer_id` is always passed through `encodeURIComponent`; `setRideMode` uses `PUT /mode` (204). Status and mode are never patched from HTTP responses: only the W01 store (snapshot + events with `version`) drives the UI.
+- The idempotency key is created with the selection (`newSelection`/`crypto.randomUUID()`) and reused by every retry, including the sonner "Tentar novamente" action.
+- The 5 s fallback after creation calls W01 `getRide` and merges it with `hydrateRide`.
+- Default mode is persisted in `localStorage` under `rm:panel:default-ride-mode`.
+- The countdown progress bar uses five discrete Tailwind width classes (no inline `style`), and the duration is inferred from the largest remaining value seen on the card (the panel does not know `TIME_WARP`).
+
+**Deviations**
+
+- The offer counter is rendered as a heading "Offers (n)" inside the tab content, not in the sidebar tab label: `src/components/Sidebar.tsx` is outside this task's Files list.
+- The optional new-offer sound/flash was not implemented (it is optional in the spec).
+
+**Out of scope / pending**
+
+- Automated tests were not written per AGENTS.md and the coordinating session's instruction, so no vitest dependency or `*.test.ts` files were added and `pnpm test` was not run (no script exists). The corresponding acceptance items are marked out of scope above.
+- The manual walkthrough (M3/M4 cluster + panel + Temporal UI) was not executed: it requires shared infra, and this session must not run `make up/down`, kubectl, helm, kind or docker builds.
+- Checks run from `web/panel`: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm build` — all pass. The build emits the pre-existing "chunk larger than 500 kB" warning.
 
