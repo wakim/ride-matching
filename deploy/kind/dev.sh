@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Helm-only local environment on kind (replaces the old Tilt workflow).
 #
-# Usage: deploy/kind/dev.sh <cluster|up|down|images|repos|forwards>
+# Usage: deploy/kind/dev.sh <cluster|up|deploy|down|images|repos|forwards>
 # Normally called through make (see Makefile): make cluster / up / down / ...
 #
 # Environment (set by the Makefile; all optional):
@@ -11,6 +11,7 @@
 #   OSRM          1 to deploy OSRM, 0 to skip it (default: 1)
 #   NO_OSRM       legacy alias: 1 means skip OSRM (RM_NO_OSRM is accepted too)
 #   PANEL         1 to build/deploy the panel, 0 to skip it (default: 1)
+#   SVC           only touch this service in images/services/deploy (default: all)
 #
 # Dependency order (the old deps() semantics from deploy/kind/lib/Tiltfile):
 #   namespaces
@@ -39,6 +40,7 @@ if [ "${NO_OSRM:-}" = 1 ] || [ "${RM_NO_OSRM:-}" = 1 ]; then
   OSRM=0
 fi
 PANEL=${PANEL:-1}
+SVC=${SVC:-}
 HELM_TIMEOUT=${HELM_TIMEOUT:-10m}
 SERVICE_WAIT_TIMEOUT=${SERVICE_WAIT_TIMEOUT:-5m}
 OSRM_TIMEOUT=${OSRM_TIMEOUT:-60m}
@@ -50,6 +52,8 @@ fi
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'WARN: %s\n' "$*" >&2; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "missing required command: $1" >&2; exit 1; }; }
+# SVC filter: with SVC set, only that service is built, upgraded or rolled out.
+selected() { [ -z "$SVC" ] || [ "$SVC" = "$1" ]; }
 
 cluster() {
   need kind
@@ -99,11 +103,12 @@ images() {
   local svc
   for svc in migrate ingest processor rideapi worker relay gateway simulator; do
     [ -f "cmd/$svc/main.go" ] || continue
+    selected "$svc" || continue
     log "image ridematching/$svc:$IMAGE_TAG"
     "$CONTAINER" build --build-arg SERVICE="$svc" -t "ridematching/$svc:$IMAGE_TAG" .
     load_image "ridematching/$svc:$IMAGE_TAG"
   done
-  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ]; then
+  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ] && selected panel; then
     log "image ridematching/panel:$IMAGE_TAG"
     "$CONTAINER" build -t "ridematching/panel:$IMAGE_TAG" web/panel
     load_image "ridematching/panel:$IMAGE_TAG"
@@ -154,7 +159,8 @@ infra() {
     -f deploy/infra/postgres/values.yaml --wait --timeout "$HELM_TIMEOUT"
 
   log "migrate"
-  helm_up migrate deploy/infra/postgres/migrate rm --wait --timeout 5m
+  helm_up migrate deploy/infra/postgres/migrate rm \
+    --set image.tag="$IMAGE_TAG" --wait --timeout 5m
 
   log "valkey"
   kubectl apply -f deploy/infra/valkey/valkey.yaml
@@ -279,6 +285,7 @@ services() {
   local svc dep missing wait_args
   for svc in ingest gateway relay rideapi worker processor simulator; do
     [ -f "cmd/$svc/main.go" ] || continue
+    selected "$svc" || continue
     missing=""
     for dep in $(service_deps "$svc"); do
       dep_available "$dep" || missing="$missing $dep"
@@ -290,13 +297,41 @@ services() {
     fi
     helm_up "$svc" deploy/helm/service rm \
       -f deploy/helm/values/_common.yaml -f "deploy/helm/values/$svc.yaml" \
+      --set image.tag="$IMAGE_TAG" \
       "${podmonitor[@]}" "${wait_args[@]}"
   done
 
-  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ]; then
+  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ] && selected panel; then
     helm_up panel deploy/helm/service rm -f deploy/helm/values/panel.yaml \
-      --wait --timeout "$SERVICE_WAIT_TIMEOUT"
+      --set image.tag="$IMAGE_TAG" --wait --timeout "$SERVICE_WAIT_TIMEOUT"
   fi
+}
+
+# kind load replaces the image behind the same tag, but Helm restarts nothing
+# when only the image content changed: force a rollout and wait for it.
+rollout() {
+  local svc
+  for svc in ingest gateway relay rideapi worker processor simulator panel; do
+    selected "$svc" || continue
+    if [ "$svc" = panel ] && [ "$PANEL" != 1 ]; then continue; fi
+    helm -n rm status "$svc" >/dev/null 2>&1 || continue
+    log "rollout $svc"
+    kubectl -n rm rollout restart "deployment/$svc"
+    kubectl -n rm rollout status "deployment/$svc" --timeout="$SERVICE_WAIT_TIMEOUT"
+  done
+}
+
+# Rebuilds the images and updates the service releases on the running cluster.
+# Infra and observability are left alone: use `make up` to add or change those.
+deploy() {
+  need kind
+  need kubectl
+  need helm
+  cluster
+  images
+  services
+  rollout
+  summary
 }
 
 summary() {
@@ -314,6 +349,8 @@ up() {
   need kind
   need kubectl
   need helm
+  local existed=0
+  if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then existed=1; fi
   cluster
   log "namespaces and dev secret"
   kubectl apply -f deploy/kind/namespaces.yaml
@@ -324,6 +361,9 @@ up() {
   observability
   osrm_deploy
   services
+  # On an existing cluster the services were already running: roll them so the
+  # pods pick up the images that were just loaded.
+  if [ "$existed" = 1 ]; then rollout; fi
   summary
 }
 
@@ -402,12 +442,13 @@ forwards() {
 case "${1:-}" in
   cluster)  cluster ;;
   up)       up ;;
+  deploy)   deploy ;;
   down)     down ;;
   images)   images ;;
   repos)    repos ;;
   forwards) forwards ;;
   *)
-    echo "usage: $0 <cluster|up|down|images|repos|forwards>" >&2
+    echo "usage: $0 <cluster|up|deploy|down|images|repos|forwards>" >&2
     exit 2
     ;;
 esac

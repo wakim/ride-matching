@@ -15,7 +15,7 @@ NO_OSRM      ?=
 PANEL        ?= 1
 export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL
 
-.PHONY: lint test test-int build tidy fmt docker cluster up up-ci down cluster-delete
+.PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
 .PHONY: images forwards osrm-smoke e2e
 
 lint:
@@ -51,6 +51,12 @@ up: cluster
 
 # Batch mode is the only mode now: up already waits and exits when everything is ready.
 up-ci: up
+
+# Rebuilds the images and rolls out the services on the already running
+# cluster. Infra and observability are left alone: use `make up` for those.
+# Usage: make deploy [SVC=ingest] [PANEL=0]
+deploy:
+	bash deploy/kind/dev.sh deploy
 
 # Removes the releases/manifests and deletes the kind cluster.
 down:
