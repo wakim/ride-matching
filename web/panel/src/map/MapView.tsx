@@ -10,22 +10,45 @@ import { usePanelStore } from '~/lib/store'
 import {
   addEntityLayers,
   buildEntities,
-  DRIVERS_LAYER_ID,
+  ENTITY_LAYER_IDS,
   ENTITY_SOURCE_ID,
-  PASSENGERS_LAYER_ID,
   type EntityProperties,
 } from './layers'
 import { useMapContext } from './map-context'
 import { OSM_STYLE } from './style'
+
+const DRIVER_STATUS_LABEL: Record<string, string> = {
+  AVAILABLE: 'Livre',
+  OFFERED: 'Com oferta',
+  ON_TRIP: 'Em corrida',
+  OFFLINE: 'Offline',
+}
+
+function statusLabel(properties: EntityProperties): string {
+  if (properties.kind === 'driver') {
+    const base = DRIVER_STATUS_LABEL[properties.status] ?? properties.status
+    if (properties.phase === 'pickup') return `${base} · indo ao pickup`
+    if (properties.phase === 'trip') return `${base} · com passageiro`
+    return base
+  }
+  if (properties.phase === 'trip') return 'A bordo'
+  if (properties.status === 'REQUESTED') return 'Solicitando corrida'
+  return 'Disponível'
+}
 
 function popupContent(properties: EntityProperties, lngLat: { lat: number; lng: number }): HTMLElement {
   const container = document.createElement('div')
   const title = document.createElement('strong')
   title.textContent = `${properties.kind === 'driver' ? 'Carro' : 'Passageiro'} ${properties.num}`
   const detail = document.createElement('div')
-  detail.textContent = `${properties.status} · ${Math.round(properties.speed_kmh)} km/h`
+  const speed = properties.speed_kmh >= 0.5 ? ` · ${Math.round(properties.speed_kmh)} km/h` : ''
+  detail.textContent = `${statusLabel(properties)}${speed}`
   const coords = document.createElement('small')
-  coords.textContent = `${lngLat.lat.toFixed(5)}, ${lngLat.lng.toFixed(5)}`
+  const heading =
+    properties.kind === 'driver' && properties.speed_kmh >= 0.5
+      ? ` · rumo ${Math.round(properties.heading)}°`
+      : ''
+  coords.textContent = `${lngLat.lat.toFixed(5)}, ${lngLat.lng.toFixed(5)}${heading}`
   container.append(title, detail, coords)
   return container
 }
@@ -90,43 +113,55 @@ export function MapView() {
           lngLat: { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] },
         })
       }
-      map.on('click', DRIVERS_LAYER_ID, entityClick)
-      map.on('click', PASSENGERS_LAYER_ID, entityClick)
+      for (const layer of ENTITY_LAYER_IDS) map.on('click', layer, entityClick)
       map.on('click', (event) => {
         const features = (event as MapLayerMouseEvent).features as
           | Array<{ layer?: { id?: string } }>
           | undefined
-        if (features?.some((feature) =>
-          feature.layer?.id === DRIVERS_LAYER_ID || feature.layer?.id === PASSENGERS_LAYER_ID,
-        )) return
+        if (features?.some((feature) => ENTITY_LAYER_IDS.includes(feature.layer?.id ?? ''))) return
         emitMapClick({ lng: event.lngLat.lng, lat: event.lngLat.lat })
       })
 
-      for (const layer of [DRIVERS_LAYER_ID, PASSENGERS_LAYER_ID]) {
+      let popupEntityId: string | null = null
+      const hidePopup = () => {
+        popup?.remove()
+        popup = null
+        popupEntityId = null
+      }
+      const showPopup = (
+        props: EntityProperties,
+        lngLat: { lng: number; lat: number },
+      ) => {
+        if (!map) return
+        if (popup && popupEntityId === props.id) {
+          popup.setLngLat([lngLat.lng, lngLat.lat])
+          return
+        }
+        popup?.remove()
+        popupEntityId = props.id
+        popup = new maplibregl.Popup({ closeButton: false, offset: 12 })
+          .setLngLat([lngLat.lng, lngLat.lat])
+          .setDOMContent(popupContent(props, lngLat))
+          .addTo(map)
+      }
+
+      for (const layer of ENTITY_LAYER_IDS) {
         map.on('mouseenter', layer, () => {
           if (map) map.getCanvas().style.cursor = 'pointer'
         })
         map.on('mousemove', layer, (event) => {
-          if (!map) return
           const feature = event.features?.[0] as
             | { properties: EntityProperties; geometry: { coordinates: [number, number] } }
             | undefined
           if (!feature) return
-          const props = feature.properties
-          const lngLat = {
+          showPopup(feature.properties, {
             lng: feature.geometry.coordinates[0],
             lat: feature.geometry.coordinates[1],
-          }
-          popup?.remove()
-          popup = new maplibregl.Popup({ closeButton: false, offset: 12 })
-            .setLngLat([lngLat.lng, lngLat.lat])
-            .setDOMContent(popupContent(props, lngLat))
-            .addTo(map)
+          })
         })
         map.on('mouseleave', layer, () => {
           if (map) map.getCanvas().style.cursor = ''
-          popup?.remove()
-          popup = null
+          hidePopup()
         })
       }
 
@@ -186,9 +221,10 @@ export function MapView() {
         aria-label="Legenda"
         className="absolute bottom-3 left-3 rounded-md border bg-background/90 px-3 py-2 text-xs leading-relaxed shadow-sm"
       >
-        <div>🟢 livre · 🟠 oferta · 🔉 indo ao pickup</div>
-        <div>🟣 em corrida · ⚪ offline · 🔵 passageiro</div>
-        <div>🔴 solicitando · 🟣 passageiro a bordo</div>
+        <div className="font-medium">Carro</div>
+        <div>🟢 livre · 🟠 oferta · 🔵 ao pickup · 🟣 em corrida · ⚪ offline</div>
+        <div className="mt-1 font-medium">Passageiro</div>
+        <div>🔵 disponível · 🔴 solicitando · 🟣 a bordo</div>
       </div>
     </div>
   )

@@ -29,8 +29,3 @@ export function passengerColor(hasActiveRequest: boolean, onTrip: boolean): stri
   if (onTrip) return ON_TRIP
   return hasActiveRequest ? PASSENGER_REQUEST : PASSENGER
 }
-
-/** Passengers on a trip are drawn slightly smaller. */
-export function passengerRadius(onTrip: boolean): number {
-  return onTrip ? 3 : 4
-}

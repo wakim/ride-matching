@@ -1,5 +1,5 @@
 import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
-import { driverColor, passengerColor, passengerRadius } from '~/lib/colors'
+import { driverColor, passengerColor } from '~/lib/colors'
 import type { DriverStatus, Phase } from '~/lib/contracts'
 import { isWaiting, type PanelState } from '~/lib/reconcile'
 import { parseEntityId } from '~/lib/geo'
@@ -7,14 +7,27 @@ import { parseEntityId } from '~/lib/geo'
 export const ENTITY_SOURCE_ID = 'entities'
 export const DRIVERS_LAYER_ID = 'drivers'
 export const PASSENGERS_LAYER_ID = 'passengers'
+export const CAR_ICON_LAYER_ID = 'driver-icons'
+export const PASSENGER_ICON_LAYER_ID = 'passenger-icons'
 export const LABELS_LAYER_ID = 'entity-labels'
+
+const CAR_ICON_ID = 'car-glyph'
+const PASSENGER_ICON_ID = 'passenger-glyph'
+
+/** Every layer that carries entity features, for clicks, hovers and hit-testing. */
+export const ENTITY_LAYER_IDS = [
+  LABELS_LAYER_ID,
+  PASSENGER_ICON_LAYER_ID,
+  CAR_ICON_LAYER_ID,
+  PASSENGERS_LAYER_ID,
+  DRIVERS_LAYER_ID,
+]
 
 export interface EntityProperties {
   id: string
   kind: 'driver' | 'passenger'
   num: number
   color: string
-  radius: number
   heading: number
   speed_kmh: number
   status: string
@@ -63,7 +76,6 @@ export function buildEntities(state: PanelState): EntityCollection {
         color: isDriver
           ? driverColor(status, phase, ride?.status)
           : passengerColor(waiting, onTrip),
-        radius: isDriver ? 5 : passengerRadius(onTrip),
         heading: item.heading,
         speed_kmh: item.speed_kmh,
         status: status ?? (waiting ? 'REQUESTED' : 'AVAILABLE'),
@@ -82,9 +94,10 @@ const driversLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'driver'] as never,
   paint: {
     'circle-color': ['get', 'color'] as never,
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 16, 7] as never,
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 14, 8, 16, 10] as never,
     'circle-stroke-width': 1.5,
     'circle-stroke-color': '#ffffff',
+    'circle-stroke-opacity': 0.9,
   },
 }
 
@@ -95,9 +108,37 @@ const passengersLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'passenger'] as never,
   paint: {
     'circle-color': ['get', 'color'] as never,
-    'circle-radius': ['get', 'radius'] as never,
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4, 16, 7] as never,
     'circle-stroke-width': 1,
     'circle-stroke-color': '#ffffff',
+  },
+}
+
+const carIconLayer: LayerSpecification = {
+  id: CAR_ICON_LAYER_ID,
+  type: 'symbol',
+  source: ENTITY_SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'driver'] as never,
+  layout: {
+    'icon-image': CAR_ICON_ID,
+    'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.42, 16, 0.72] as never,
+    'icon-rotate': ['get', 'heading'] as never,
+    'icon-rotation-alignment': 'map',
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true,
+  },
+}
+
+const passengerIconLayer: LayerSpecification = {
+  id: PASSENGER_ICON_LAYER_ID,
+  type: 'symbol',
+  source: ENTITY_SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'passenger'] as never,
+  layout: {
+    'icon-image': PASSENGER_ICON_ID,
+    'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.26, 16, 0.48] as never,
+    'icon-allow-overlap': true,
+    'icon-ignore-placement': true,
   },
 }
 
@@ -106,27 +147,80 @@ const labelsLayer: LayerSpecification = {
   type: 'symbol',
   source: ENTITY_SOURCE_ID,
   minzoom: 15,
-  filter: ['==', ['get', 'kind'], 'driver'] as never,
   layout: {
     'text-field': ['to-string', ['get', 'num']] as never,
     'text-size': 11,
-    'text-offset': [0, 1.2],
+    'text-offset': [0, 1.6],
     'text-anchor': 'top',
+    'text-allow-overlap': true,
+    'text-ignore-placement': true,
   },
   paint: {
     'text-color': '#111827',
     'text-halo-color': '#ffffff',
-    'text-halo-width': 1,
+    'text-halo-width': 1.2,
   },
 }
 
-/** Adds the GeoJSON source and the drivers/passengers/labels layers. */
+const GLYPH_UNITS = 24
+const GLYPH_SCALE = 3
+
+/** Rasterizes a 24-unit glyph and registers it as a map image. */
+function addGlyph(
+  map: MapLibreMap,
+  id: string,
+  draw: (ctx: CanvasRenderingContext2D) => void,
+): void {
+  const size = GLYPH_UNITS * GLYPH_SCALE
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.scale(GLYPH_SCALE, GLYPH_SCALE)
+  draw(ctx)
+  map.addImage(id, ctx.getImageData(0, 0, size, size), { pixelRatio: GLYPH_SCALE })
+}
+
+function addEntityGlyphs(map: MapLibreMap): void {
+  addGlyph(map, CAR_ICON_ID, (ctx) => {
+    // Top view, front pointing up, so icon-rotate follows the heading.
+    const outline = new Path2D(
+      'M8 1.5h8A2.5 2.5 0 0 1 18.5 4v15a2.5 2.5 0 0 1-2.5 2.5h-1.8l-.9 1.5h-4.6l-.9-1.5H8A2.5 2.5 0 0 1 5.5 19V4A2.5 2.5 0 0 1 8 1.5Z',
+    )
+    outline.addPath(new Path2D('M8.5 6.5A1.5 1.5 0 0 1 10 5h4a1.5 1.5 0 0 1 1.5 1.5V10h-7V6.5Z'))
+    outline.addPath(new Path2D('M8.5 13.5h7v4A1.5 1.5 0 0 1 14 19h-4a1.5 1.5 0 0 1-1.5-1.5v-4Z'))
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'
+    ctx.lineWidth = 0.9
+    ctx.lineJoin = 'round'
+    ctx.fill(outline, 'evenodd')
+    ctx.stroke(outline)
+  })
+
+  addGlyph(map, PASSENGER_ICON_ID, (ctx) => {
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = '#ffffff'
+    ctx.lineWidth = 2
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.arc(12, 4.6, 2.1, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke(new Path2D('M12 7.6v5.2M7.2 9.6l4.8 1.2 4.8-1.2M12 12.8 9 20M12 12.8 15 20'))
+  })
+}
+
+/** Adds the GeoJSON source, glyphs and the drivers/passengers/icons/labels layers. */
 export function addEntityLayers(map: MapLibreMap): void {
   map.addSource(ENTITY_SOURCE_ID, {
     type: 'geojson',
     data: { type: 'FeatureCollection', features: [] },
   })
+  addEntityGlyphs(map)
   map.addLayer(driversLayer)
   map.addLayer(passengersLayer)
+  map.addLayer(carIconLayer)
+  map.addLayer(passengerIconLayer)
   map.addLayer(labelsLayer)
 }
