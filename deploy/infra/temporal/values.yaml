@@ -1,0 +1,75 @@
+# Temporal server + UI on the Postgres from I03 (postgres.rm-infra.svc).
+# Chart temporal/temporal 1.9.0 = server 1.32.3, admintools 1.32.3, UI 2.59.0
+# (version pinned in the Tiltfile; >= 1.25 is required by the KEDA Temporal scaler).
+#
+# The chart shape changed in 1.x: persistence lives under
+# server.config.persistence.datastores.<store>.sql, and the schema toggles are
+# per store (createDatabase / manageSchema) instead of schema.setup/update.
+# The sub-charts (cassandra, mysql, postgresql, elasticsearch, prometheus,
+# grafana) were removed, so there is nothing to disable.
+
+server:
+  replicaCount: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: "1",  memory: 1Gi }
+  metrics:
+    annotations:
+      enabled: false
+    serviceMonitor:
+      enabled: false        # I07 creates the PodMonitor
+  config:
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 64  # immutable after creation; do not change
+      datastores:
+        default:
+          sql:
+            pluginName: postgres12
+            connectAddr: postgres.rm-infra.svc:5432
+            connectProtocol: tcp
+            databaseName: temporal
+            user: rm
+            password: rm
+            createDatabase: false   # temporal/temporal_visibility are created by I03
+            manageSchema: true      # setup-schema + update-schema by the chart Job
+            maxConns: 20
+            maxIdleConns: 20
+            maxConnLifetime: "1h"
+        visibility:
+          sql:
+            pluginName: postgres12
+            connectAddr: postgres.rm-infra.svc:5432
+            connectProtocol: tcp
+            databaseName: temporal_visibility
+            user: rm
+            password: rm
+            createDatabase: false
+            manageSchema: true
+            maxConns: 10
+            maxIdleConns: 10
+            maxConnLifetime: "1h"
+    namespaces:
+      # Post-install/post-upgrade hook Job: describe default, create if missing.
+      # With --wait the temporal resource is only green once the Job finished.
+      create: true
+      useHelmHooks: true
+      namespace:
+        - name: default
+          retention: 3d
+  # The chart defines metrics.annotations.enabled: true per service, which wins
+  # over the global server.metrics.annotations.enabled; I07 scrapes via PodMonitor.
+  frontend: { replicaCount: 1, metrics: { annotations: { enabled: false } } }
+  history:  { replicaCount: 1, metrics: { annotations: { enabled: false } } }
+  matching: { replicaCount: 1, metrics: { annotations: { enabled: false } } }
+  worker:   { replicaCount: 1, metrics: { annotations: { enabled: false } } }
+
+admintools:
+  enabled: true
+
+web:
+  enabled: true
+  replicaCount: 1
+  service:
+    port: 8080
