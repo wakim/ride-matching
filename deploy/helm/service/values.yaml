@@ -39,4 +39,6 @@ podMonitor:
   enabled: true             # requires the kube-prometheus-stack CRD (I07)
 securityContext:
   readOnlyRootFilesystem: true   # panel sets it to false
+  runAsUser: 65532              # distroless nonroot; panel overrides (node user)
+  runAsGroup: 65532
 terminationGracePeriodSeconds: 25   # > 20 s graceful shutdown (conventions.md)

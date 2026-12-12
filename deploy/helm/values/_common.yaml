@@ -8,6 +8,5 @@ env:
   TEMPORAL_ADDR: temporal-frontend.rm-infra.svc:7233
   TEMPORAL_NAMESPACE: default
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.rm-obs.svc:4317
-  DEV_MODE: "true"
   TIME_WARP: "1"
   SIM_EPOCH_MS: "1767225600000"   # C23; common to all Go services
