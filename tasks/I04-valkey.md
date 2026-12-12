@@ -2,8 +2,8 @@
 id: I04
 title: Valkey
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I04
 depends_on: [I01]
 contracts: [valkey.md, config.md]
 ---
@@ -164,4 +164,31 @@ kubectl -n rm-infra rollout restart deploy/valkey && kubectl -n rm-infra rollout
 - **Readiness with `valkey-cli`**: it exists in the official image; do not switch to the `-alpine` image without checking.
 
 ## Implementer notes
+
+Created `deploy/infra/valkey/valkey.yaml` (ConfigMap + Deployment + Service),
+`deploy/infra/valkey/Tiltfile` and `deploy/infra/valkey/README.md`, exactly as
+specified. No shared files were changed: the root `Tiltfile` already lists
+`deploy/infra/valkey/Tiltfile` in `SUBTILTFILES` (I01).
+
+Decisions:
+
+- Manifests with the official `valkey/valkey:8.0` image, no Bitnami chart, so the
+  Service is named `valkey` as required by the contract.
+- No persistence (`save ""`, `appendonly no`), `maxmemory-policy noeviction` and
+  `strategy: Recreate` for the reasons in the specification.
+- `redis_exporter` sidecar exposed as port `metrics` (9121) on the `valkey`
+  Service; the `PodMonitor` stays with I07.
+- The chaos restart command is documented in the folder's `README.md`; the
+  `make chaos-valkey` target stays with Q01 (C26).
+
+Deviations / open items:
+
+- **The runtime acceptance criteria were not executed by the agent.** This
+  environment has no Docker, Tilt or kind cluster (only `kubectl`, `kind` and
+  `gh` CLIs are present), so `tilt up` and the `kubectl` checks cannot run here.
+  What was verified: `valkey.yaml` parses as three well-formed documents
+  (ConfigMap `valkey-config`, Deployment `valkey`, Service `valkey`) with the
+  expected `valkey.conf` directives, and the Tiltfile is syntactically valid.
+  The reviewer must run `make up` and the "How to test" commands to check the
+  remaining boxes.
 
