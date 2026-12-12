@@ -2,8 +2,8 @@
 id: I02
 title: Redpanda and topic creation
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I02
 depends_on: [I01]
 contracts: [kafka.md, config.md]
 ---
@@ -164,13 +164,13 @@ Services that produce/consume (I06) depend on `redpanda-topics`, not `redpanda`.
 
 ## Acceptance criteria
 
-- [ ] `tilt up` leaves `redpanda` and `redpanda-topics` green.
-- [ ] `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk topic list` shows `locations` (12), `ride-events` (12), `ride-events.dlq` (1).
-- [ ] `rpk topic describe locations -c` shows `retention.ms=3600000`; `ride-events` and `.dlq` show `604800000`.
-- [ ] `rpk cluster config get auto_create_topics_enabled` = `false`; producing to a nonexistent topic fails.
-- [ ] From a pod in `rm` (`kubectl run -n rm kcat --rm -it --image=edenhill/kcat:1.7.1 -- -b redpanda.rm-infra.svc:9092 -L`) the metadata lists the broker on port 9092.
-- [ ] Running the Job again (`tilt trigger redpanda-topics`) finishes successfully without changing partitions.
-- [ ] Produce and consume: `rpk topic produce locations -k driver:1` + `rpk topic consume locations -n 1` work.
+- [ ] `tilt up` leaves `redpanda` and `redpanda-topics` green. *(Tilt não está instalado no ambiente do subagente; equivalente verificado no kind-rm: release Helm `redpanda` `deployed` + Job `redpanda-topics` `Complete`.)*
+- [x] `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk topic list` shows `locations` (12), `ride-events` (12), `ride-events.dlq` (1).
+- [x] `rpk topic describe locations -c` shows `retention.ms=3600000`; `ride-events` and `.dlq` show `604800000`.
+- [x] `rpk cluster config get auto_create_topics_enabled` = `false`; producing to a nonexistent topic fails.
+- [x] From a pod in `rm` (`kubectl run -n rm kcat --rm -it --image=edenhill/kcat:1.7.1 -- -b redpanda.rm-infra.svc:9092 -L`) the metadata lists the broker on port 9092.
+- [x] Running the Job again (`tilt trigger redpanda-topics`) finishes successfully without changing partitions.
+- [x] Produce and consume: `rpk topic produce locations -k driver:1` + `rpk topic consume locations -n 1` work.
 
 ## How to test
 
@@ -193,4 +193,15 @@ tilt trigger redpanda-topics && kubectl -n rm-infra logs job/redpanda-topics
 - `ttlSecondsAfterFinished` would make the Job disappear and Tilt recreate it in a loop.
 
 ## Implementer notes
+
+- **Chart pinado em `redpanda/redpanda` 5.9.15.** É o último 5.9.x cujo `appVersion` é `v24.2.7` (o 5.9.31 já aponta para `v24.3.18`); a imagem também é fixada em `v24.2.7`. O valor está no comentário de `values.yaml` e no `--version` do `Tiltfile`.
+- **`values.yaml`** segue o esqueleto da task e foi conferido contra o chart 5.9.15 com `helm lint` e `helm template`. Resultado renderizado: 1 réplica, PVC 5Gi, CPU 1/memória 2Gi, sem TLS/SASL/external, Kafka interno em 9092, admin 9644, `auto_create_topics_enabled=false`, `default_topic_replications=1` e `log_retention_ms=604800000`.
+  - Adicionei `external.service.enabled: false` além de `external.enabled: false` para não criar Service externo.
+  - `statefulset.sideCars.configWatcher.enabled: false` é aceito, mas no chart 5.9.x o container `sidecar` existe de qualquer forma (a flag só controla o watch de credenciais SASL). Mantido conforme a task.
+  - `listeners.http` e `listeners.schemaRegistry` desabilitados; o chart ainda gera as entradas internas 8082/8081 no `redpanda.yaml`, mas elas não são expostas no Service. Sem impacto no contrato.
+- **`topics-job.yaml`**: script idempotente (existe → `alter-config` e completa partições; não existe → `create`). A contagem de partições usa `rpk topic list` (colunas NAME/PARTITIONS/REPLICAS no v24.2.7) em vez de `rpk topic describe -p`, cuja saída é uma tabela com cabeçalho. Sintaxe validada com `bash -n`; manifesto validado com `kubectl apply --dry-run=client`.
+- **Verificação real**: o cluster `kind-rm` já estava de pé (Docker, Tilt, Helm e rpk não estão no PATH do subagente). Instalei o chart com um binário do Helm baixado em diretório temporário (`helm upgrade --install redpanda ... --wait`) e apliquei o Job com `kubectl`. Todas as checagens manuais da task passaram, incluindo o kcat a partir do namespace `rm` (broker em `redpanda-0.redpanda.rm-infra.svc.cluster.local.:9092`) e a reexecução do Job sem mudança de partições.
+- `tilt up` em si não foi executado (Tilt ausente no ambiente do subagente); o critério correspondente ficou desmarcado e foi verificado pelo equivalente acima.
+- Nenhum arquivo compartilhado foi alterado: o `Tiltfile` raiz do I01 já incluía `deploy/infra/redpanda/Tiltfile` em `SUBTILTFILES`.
+- Ao final, o release `redpanda` e o Job `redpanda-topics` permanecem instalados no cluster `kind-rm`.
 
