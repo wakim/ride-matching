@@ -56,6 +56,27 @@ grafana:
         tracesToMetrics: { datasourceUid: prometheus }
         serviceMap: { datasourceUid: prometheus }
         nodeGraph: { enabled: true }
+        # "Logs for this span" in Explore: open Loki filtered by the trace id.
+        # Grafana 13 uses tracesToLogsV2 (the old tracesToLogs is deprecated).
+        tracesToLogsV2:
+          datasourceUid: loki
+          spanStartTimeShift: '-1h'
+          spanEndTimeShift: '1h'
+          tags: [{ key: 'service.name', value: 'service' }]
+          filterByTraceID: true
+          filterBySpanID: false
+    - name: Loki
+      type: loki
+      uid: loki
+      url: http://loki.rm-obs.svc:3100
+      access: proxy
+      jsonData:
+        # A log line with "trace_id":"<hex>" links to its trace in Tempo.
+        derivedFields:
+          - name: TraceID
+            matcherRegex: '"trace_id":"([0-9a-f]+)"'
+            url: '$${__value.raw}'
+            datasourceUid: tempo
   grafana.ini:
     auth.anonymous: { enabled: true, org_role: Viewer }
 prometheus-node-exporter:

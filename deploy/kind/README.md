@@ -7,7 +7,7 @@ installs the whole stack, waits for readiness and exits.
 - Cluster: `rm` (context `kind-rm`), node `kindest/node:v1.37.0`, no local registry and no
   extraPortMappings. Images are loaded with `kind load`.
 - Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
-  Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector).
+  Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy).
 - Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
   preparation alone peaks at several GB.
 
@@ -50,6 +50,7 @@ namespaces + rm-dev secret
   temporal (task I05: not implemented yet, skipped with a warning)
   metrics-server (3.13.1), keda (2.18.3) -> ScaledObjects
   kube-prometheus-stack (96.2.1) -> tempo (3.2.2) -> otel-collector (0.184.3)
+    -> loki (22.0.1) -> alloy (1.16.1)
   obs extras: monitors/*.yaml, dashboards/*.json as ConfigMaps, rules/*.yaml
   osrm-prep Job -> osrm Deployment          (skipped with OSRM=0)
   services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
@@ -72,6 +73,8 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | kps | prometheus-community/kube-prometheus-stack | 96.2.1 | deploy/observability/kps-values.yaml |
 | tempo | grafana-community/tempo | 3.2.2 | deploy/observability/tempo-values.yaml |
 | otel-collector | open-telemetry/opentelemetry-collector | 0.184.3 | deploy/observability/otel-collector-values.yaml |
+| loki | grafana-community/loki | 22.0.1 | deploy/observability/loki-values.yaml |
+| alloy | grafana/alloy | 1.16.1 | deploy/observability/alloy-values.yaml |
 | <service>, panel | deploy/helm/service | local | deploy/helm/values/<service>.yaml |
 
 ## Port-forwards

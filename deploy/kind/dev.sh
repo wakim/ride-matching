@@ -20,7 +20,7 @@
 #     -> valkey
 #     -> temporal (I05, not implemented yet: skipped with a warning)
 #     -> metrics-server, keda -> scaling
-#     -> kps -> tempo -> otel-collector, obs-extras
+#     -> kps -> tempo -> otel-collector -> loki -> alloy, obs-extras
 #     -> osrm-prep -> osrm
 #     -> services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
 #        (each one waits only for the dependencies that are actually deployed)
@@ -68,6 +68,7 @@ repos() {
   helm repo add --force-update redpanda https://charts.redpanda.com
   helm repo add --force-update prometheus-community https://prometheus-community.github.io/helm-charts
   helm repo add --force-update grafana-community https://grafana-community.github.io/helm-charts
+  helm repo add --force-update grafana https://grafana.github.io/helm-charts
   helm repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
   helm repo add --force-update kedacore https://kedacore.github.io/charts
   helm repo add --force-update metrics-server https://kubernetes-sigs.github.io/metrics-server/
@@ -205,6 +206,14 @@ observability() {
   helm_up otel-collector open-telemetry/opentelemetry-collector rm-obs --version 0.184.3 \
     -f deploy/observability/otel-collector-values.yaml --wait --timeout "$HELM_TIMEOUT"
 
+  log "loki"
+  helm_up loki grafana-community/loki rm-obs --version 22.0.1 \
+    -f deploy/observability/loki-values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "alloy"
+  helm_up alloy grafana/alloy rm-obs --version 1.16.1 \
+    -f deploy/observability/alloy-values.yaml --wait --timeout "$HELM_TIMEOUT"
+
   log "obs extras (monitors, dashboards, rules)"
   kubectl apply -f deploy/observability/monitors/
 
@@ -297,7 +306,7 @@ Local environment is up (Helm only, no Tilt).
   make forwards                  port-forwards (table in deploy/kind/README.md)
   kubectl -n rm get pods         services, panel, OSRM
   kubectl -n rm-infra get pods   Redpanda, Postgres, Valkey, KEDA
-  kubectl -n rm-obs get pods     Prometheus, Grafana, Tempo, OTel Collector
+  kubectl -n rm-obs get pods     Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy
 EOF
 }
 
@@ -328,7 +337,7 @@ down() {
     for rel in keda redpanda postgres; do
       helm -n rm-infra uninstall "$rel" 2>/dev/null || true
     done
-    for rel in otel-collector tempo kps; do
+    for rel in alloy loki otel-collector tempo kps; do
       helm -n rm-obs uninstall "$rel" 2>/dev/null || true
     done
     helm -n kube-system uninstall metrics-server 2>/dev/null || true
