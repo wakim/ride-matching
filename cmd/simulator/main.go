@@ -97,7 +97,7 @@ func run() error {
 		Clock:   clock,
 	}
 
-	var tracker simulator.RideTracker = simulator.NoopTracker{} // B12:tracker
+	var tracker = simulator.NewRideFollowerFromConfig(ctx, cfg, vk, clock, log) // B12:tracker
 
 	engine := simulator.NewEngine(cfg, deps, tracker)
 	if err := engine.Start(ctx); err != nil {
