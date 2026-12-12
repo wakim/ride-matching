@@ -1,0 +1,51 @@
+# OpenTelemetry Collector (contrib), release otel-collector, namespace rm-obs.
+# Service otel-collector exposes 4317 (OTLP gRPC), 4318 (OTLP HTTP),
+# 8888 (own metrics) and 8889 (OTLP metrics as Prometheus).
+fullnameOverride: otel-collector
+mode: deployment
+replicaCount: 1
+image:
+  repository: otel/opentelemetry-collector-contrib   # required by recent chart versions
+command:
+  name: otelcol-contrib
+presets:
+  kubernetesAttributes: { enabled: true }   # adds k8s.pod.name etc.
+ports:
+  otlp:      { enabled: true, containerPort: 4317, servicePort: 4317, protocol: TCP }
+  otlp-http: { enabled: true, containerPort: 4318, servicePort: 4318, protocol: TCP }
+  prom-exporter: { enabled: true, containerPort: 8889, servicePort: 8889, protocol: TCP }
+  metrics:   { enabled: true, containerPort: 8888, servicePort: 8888, protocol: TCP }
+  jaeger-compact: { enabled: false }
+  jaeger-thrift:  { enabled: false }
+  jaeger-grpc:    { enabled: false }
+  zipkin:         { enabled: false }
+config:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:4317
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+  processors:
+    memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+    batch: {}
+  exporters:
+    otlp_grpc/tempo:
+      endpoint: tempo.rm-obs.svc:4317
+      tls: { insecure: true }
+    prometheus:
+      endpoint: ${env:MY_POD_IP}:8889
+      namespace: otel
+      # resource_to_telemetry_conversion is rejected by collector >= 0.16x
+      # (exporter.prometheus.DisableResourceToTelemetryConversion feature
+      # gate); omitted so the collector starts.
+    debug: { verbosity: basic }
+  service:
+    pipelines:
+      traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+      metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [prometheus] }
+      logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [debug] }
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits:   { memory: 512Mi }

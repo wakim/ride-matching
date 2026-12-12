@@ -1,0 +1,62 @@
+# kube-prometheus-stack (release kps, namespace rm-obs).
+# Prometheus + Grafana + operator. Alertmanager is disabled: alerts are only
+# visible in Prometheus/Grafana (no notification path in the study setup).
+fullnameOverride: kps
+alertmanager:
+  enabled: false
+kubeEtcd: { enabled: false }            # inaccessible in kind
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+prometheus:
+  prometheusSpec:
+    retention: 2d
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Discover PodMonitor/ServiceMonitor/PrometheusRule from every namespace,
+    # without requiring the "release: kps" label (I06's PodMonitor has none).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    podMonitorNamespaceSelector: {}
+    ruleNamespaceSelector: {}
+    # Tempo's metrics-generator remote-writes service graphs/span metrics here
+    # (tempo-values.yaml keeps metricsGenerator enabled), so the receiver must
+    # be on. The task allows either choice; this one keeps the generator.
+    enableRemoteWriteReceiver: true
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits:   { memory: 1536Mi }
+grafana:
+  adminUser: admin
+  adminPassword: admin
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      # The sidecar writes the dashboard under <folder>/<key> using this
+      # annotation; the provider below turns that structure into the Grafana
+      # folder "ride-matching".
+      folderAnnotation: grafana_folder
+      provider: { foldersFromFilesStructure: true }
+    datasources:
+      enabled: true
+      defaultDatasourceEnabled: true   # Prometheus as default (uid: prometheus)
+  additionalDataSources:
+    - name: Tempo
+      type: tempo
+      uid: tempo
+      url: http://tempo.rm-obs.svc:3200
+      access: proxy
+      jsonData:
+        tracesToMetrics: { datasourceUid: prometheus }
+        serviceMap: { datasourceUid: prometheus }
+        nodeGraph: { enabled: true }
+  grafana.ini:
+    auth.anonymous: { enabled: true, org_role: Viewer }
+prometheus-node-exporter:
+  hostRootFsMount: { enabled: false }   # required in kind on Docker Desktop

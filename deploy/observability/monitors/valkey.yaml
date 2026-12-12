@@ -1,0 +1,18 @@
+# redis_exporter sidecar (:9121/metrics) next to Valkey, pods in rm-infra.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: valkey
+  namespace: rm-obs
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  namespaceSelector:
+    matchNames: [rm-infra]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: valkey
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

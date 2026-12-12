@@ -1,0 +1,22 @@
+# OTel Collector: its own metrics (8888) and the OTLP metrics exported as
+# Prometheus (8889), Service otel-collector in rm-obs.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: otel-collector
+  namespace: rm-obs
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  namespaceSelector:
+    matchNames: [rm-obs]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+  endpoints:
+    - port: prom-exporter
+      path: /metrics
+      interval: 15s
+    - port: metrics
+      path: /metrics
+      interval: 15s

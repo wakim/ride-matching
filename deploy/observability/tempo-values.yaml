@@ -1,0 +1,31 @@
+# Grafana Tempo (monolithic chart), release tempo, namespace rm-obs.
+# Service tempo: 3200 HTTP (Grafana datasource) and 4317 OTLP gRPC (collector).
+fullnameOverride: tempo
+tempo:
+  retention: 24h
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: 0.0.0.0:4317 }
+        http: { endpoint: 0.0.0.0:4318 }
+  # metrics-generator feeds the Grafana service graph / span metrics.
+  # It remote-writes to kps Prometheus (enableRemoteWriteReceiver: true in
+  # kps-values.yaml).
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://kps-prometheus.rm-obs.svc:9090/api/v1/write
+    # Processors that actually produce series for Grafana's service map and
+    # span-metric panels (the generator does nothing without them).
+    processor:
+      service_graphs: {}
+      span_metrics: {}
+  # Per-tenant enablement: without this override the generator runs but does
+  # not process any tenant (Tempo 2.x defaults to no processors).
+  overrides:
+    defaults:
+      metrics_generator:
+        processors:
+          - service-graphs
+          - span-metrics
+persistence:
+  enabled: false

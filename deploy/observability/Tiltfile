@@ -1,0 +1,105 @@
+# Observability stack in rm-obs: kube-prometheus-stack (Prometheus + Grafana),
+# Tempo and the OTel Collector. Dashboards and rules written by Q03 in
+# dashboards/**/*.json and rules/*.yaml are loaded automatically.
+#
+# Included by the root Tiltfile; paths below are relative to this folder.
+load('ext://helm_resource', 'helm_resource', 'helm_repo')
+load('../kind/lib/Tiltfile', 'deps')
+
+# Pinned chart versions (helm search repo <chart> --versions).
+KPS_VERSION = '96.2.1'             # prometheus-community/kube-prometheus-stack
+TEMPO_VERSION = '3.2.2'           # grafana-community/tempo (moved from grafana/tempo)
+OTEL_COLLECTOR_VERSION = '0.184.3' # open-telemetry/opentelemetry-collector
+
+helm_repo('prometheus-community', 'https://prometheus-community.github.io/helm-charts', resource_name='repo-prometheus', labels=['obs'])
+helm_repo('grafana-community', 'https://grafana-community.github.io/helm-charts', resource_name='repo-grafana', labels=['obs'])
+helm_repo('open-telemetry', 'https://open-telemetry.github.io/opentelemetry-helm-charts', resource_name='repo-otel', labels=['obs'])
+
+helm_resource('kps', 'prometheus-community/kube-prometheus-stack', namespace='rm-obs',
+              flags=['--version', KPS_VERSION, '-f', 'kps-values.yaml', '--wait', '--timeout', '15m'],
+              resource_deps=['repo-prometheus'] + deps('namespaces'), labels=['obs'])
+helm_resource('tempo', 'grafana-community/tempo', namespace='rm-obs',
+              flags=['--version', TEMPO_VERSION, '-f', 'tempo-values.yaml', '--wait'],
+              resource_deps=['repo-grafana'] + deps('namespaces'), labels=['obs'])
+helm_resource('otel-collector', 'open-telemetry/opentelemetry-collector', namespace='rm-obs',
+              flags=['--version', OTEL_COLLECTOR_VERSION, '-f', 'otel-collector-values.yaml', '--wait'],
+              resource_deps=['repo-otel', 'tempo'], labels=['obs'])
+
+# Grafana at http://localhost:3001 (admin/admin). The kps resource groups many
+# workloads, so forward the Grafana Service explicitly instead of using
+# helm_resource(port_forwards=...).
+local_resource('grafana',
+               serve_cmd='kubectl -n rm-obs port-forward svc/kps-grafana 3001:80',
+               resource_deps=['kps'], labels=['obs'], allow_parallel=True)
+
+# --- obs-extras: infrastructure monitors + Q03 dashboards and rules ---------
+
+OBS_NAMESPACE = 'rm-obs'
+
+MONITOR_FILES = [
+    'monitors/redpanda.yaml',
+    'monitors/valkey.yaml',
+    'monitors/temporal.yaml',
+    'monitors/otel-collector.yaml',
+]
+k8s_yaml(MONITOR_FILES)
+
+def _object_id(doc):
+    meta = doc.get('metadata', {})
+    return '%s:%s:%s' % (meta['name'], doc['kind'], meta.get('namespace', 'default'))
+
+def _sanitize(s, max_len):
+    out = ''
+    for c in s.lower().elems():
+        if (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9'):
+            out += c
+        else:
+            out += '-'
+    while '--' in out:
+        out = out.replace('--', '-')
+    return out.strip('-')[:max_len].strip('-')
+
+def _files_under(path):
+    # git lists tracked and untracked files (relative to this Tiltfile) and
+    # prints nothing when the folder does not exist.
+    raw = str(local('git ls-files --cached --others --exclude-standard -- ' + path, quiet=True))
+    return [f for f in raw.splitlines() if f]
+
+def _rule_object(doc):
+    if type(doc) == 'list':
+        return [_object_id(d) for d in doc]
+    return [_object_id(doc)]
+
+extras = [_object_id(read_yaml(f)) for f in MONITOR_FILES]
+
+# Q03 dashboards: one ConfigMap per JSON, picked up by the Grafana sidecar
+# (label grafana_dashboard=1, annotation grafana_folder=ride-matching).
+for f in _files_under('dashboards'):
+    if not f.endswith('.json'):
+        continue
+    name = 'rm-dashboard-' + _sanitize(f[len('dashboards/'):-len('.json')], 50)
+    cm = {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {
+            'name': name,
+            'namespace': OBS_NAMESPACE,
+            'labels': {'grafana_dashboard': '1'},
+            'annotations': {'grafana_folder': 'ride-matching'},
+        },
+        'data': {os.path.basename(f): str(read_file(f))},
+    }
+    k8s_yaml(blob(encode_json(cm)))
+    extras.append('%s:ConfigMap:%s' % (name, OBS_NAMESPACE))
+
+# Q03 rules: only rules/*.yaml (rules/tests/** is for promtool, not applied).
+for f in _files_under('rules'):
+    if f.count('/') != 1 or not f.endswith('.yaml'):
+        continue
+    k8s_yaml(f)
+    doc = read_yaml(f)
+    if doc:
+        extras.extend(_rule_object(doc))
+
+k8s_resource(new_name='obs-extras', objects=extras,
+             resource_deps=deps('kps'), labels=['obs'])
