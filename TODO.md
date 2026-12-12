@@ -2,6 +2,8 @@
 
 Task index. **Status lives in the frontmatter of each file in `tasks/`**, not here. Read [AGENTS.md](AGENTS.md) before picking up a task.
 
+> Historical note: the I01/I06 rows below mention Tilt, which was the workflow at the time. It has been replaced by the Helm-only `make up` flow in [deploy/kind/README.md](deploy/kind/README.md).
+
 ## How to parallelize
 
 Tasks are designed to run in parallel after the foundation. What makes that possible:

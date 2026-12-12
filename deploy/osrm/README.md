@@ -1,29 +1,30 @@
-# OSRM (mapa do Rio)
+# OSRM (Rio map)
 
-Roteamento real para o simulador em `http://osrm.rm.svc:5000`, a partir do extrato
-Sudeste do Geofabrik recortado pela bounding box do Rio e processado com MLD.
+Real routing for the simulator at `http://osrm.rm.svc:5000`, from the Geofabrik
+South-East extract clipped to the Rio bounding box and processed with MLD.
 
-| Recurso | O que faz |
+| Resource | What it does |
 |---|---|
-| `osrm-data` (PVC 5Gi) | guarda `rio.osm.pbf`, `rio.osrm*` e o marcador `READY` |
-| `osrm-prep` (Job) | baixa/recorta o PBF e roda `osrm-extract/partition/customize` nos `initContainers` |
-| `osrm` (Deployment + Service) | serve `osrm-routed --algorithm mld` na porta 5000 |
+| `osrm-data` (PVC 5Gi) | keeps `rio.osm.pbf`, `rio.osrm*` and the `READY` marker |
+| `osrm-prep` (Job) | downloads/clips the PBF and runs `osrm-extract/partition/customize` in the initContainers |
+| `osrm` (Deployment + Service) | serves `osrm-routed --algorithm mld` on port 5000 |
 
-O preparo e **idempotente**: se `READY` existe no PVC, o Job termina em segundos
-(`already prepared`). Para forcar um novo preparo (ex.: novo extrato), apague o PVC:
+The preparation is **idempotent**: if `READY` exists on the PVC the Job finishes in
+seconds (`already prepared`). To force a new preparation (e.g. a new extract),
+delete the PVC:
 
 ```bash
 kubectl -n rm delete job osrm-prep --ignore-not-found
 kubectl -n rm delete pvc osrm-data --ignore-not-found
-tilt trigger osrm-prep
+kubectl apply -f deploy/osrm/prep-job.yaml
 ```
 
-Smoke test (com o port-forward 5000 ativo):
+Smoke test (with the 5000 port-forward active, `make forwards`; needs `curl` and `jq`):
 
 ```bash
-bash smoke.sh
-# ou pelo Tilt:
-tilt trigger osrm-smoke
+bash deploy/osrm/smoke.sh
+# or
+make osrm-smoke
 ```
 
-Sem OSRM (desenvolvimento rapido): `tilt up -- --no-osrm`.
+Without OSRM (fast development): `make up OSRM=0`.

@@ -1,8 +1,8 @@
 # KEDA and ScaledObjects
 
-Install resources for task I08, included by the root `Tiltfile` from `deploy/infra/keda/Tiltfile`.
+Install resources for task I08, deployed by `deploy/kind/dev.sh` (Helm-only, no Tilt).
 
-| Tilt resource | What | Namespace |
+| Release / manifest | What | Namespace |
 |---|---|---|
 | `metrics-server` | `metrics-server/metrics-server` chart 3.13.1 (app 0.8.1, supports k8s 1.31), `--kubelet-insecure-tls` | `kube-system` |
 | `keda` | `kedacore/keda` chart 2.18.3 (supports k8s 1.31) | `rm-infra` |

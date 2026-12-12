@@ -5,7 +5,6 @@
 ```
 go.mod                         module ridematching (Go 1.27)
 Makefile                       common targets (see below)
-Tiltfile                       development in kind
 cmd/
   ingest/      main.go         Location Ingest
   processor/   main.go         Location Processor
@@ -100,8 +99,9 @@ Each task lists under "Files" what it may create or change. Outside that list, o
 make lint            golangci-lint
 make test            unit tests
 make test-int        integration tests (Docker)
-make up              kind create + tilt up
-make down            tilt down + kind delete
+make up              kind create + Helm install everything (deploy/kind/README.md)
+make down            Helm uninstall + kind delete
+make forwards        port-forwards for local access
 make e2e             E2E tests against the cluster
 ```
 

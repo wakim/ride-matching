@@ -5,7 +5,7 @@ Study project: an Uber-style rideshare system, small enough to fit on a laptop, 
 - Simulated cars drive through the real streets of Rio de Janeiro (OSRM + OpenStreetMap) and send GPS every 2 s.
 - You operate a control panel (TanStack Start + MapLibre): request rides, accept offers on behalf of the driver and follow everything live.
 - Each ride is a Temporal workflow; Postgres decides who gets the driver (fencing token); Kafka carries positions and events.
-- Everything runs in a local kind cluster, with Tilt, Helm, HPA, KEDA, Prometheus, Grafana and OpenTelemetry.
+- Everything runs in a local kind cluster, with Helm, HPA, KEDA, Prometheus, Grafana and OpenTelemetry.
 
 ## Where to start
 
@@ -39,4 +39,4 @@ docs/
 
 ## Stack
 
-Go 1.27 · Kafka (Redpanda) · Valkey 8 · Temporal · Postgres 16 · TanStack Start (React) · Tailwind CSS · shadcn/ui · MapLibre GL · OSRM · kind · Tilt · Helm · HPA · KEDA · Prometheus · Grafana · OpenTelemetry · Tempo · k6
+Go 1.27 · Kafka (Redpanda) · Valkey 8 · Temporal · Postgres 16 · TanStack Start (React) · Tailwind CSS · shadcn/ui · MapLibre GL · OSRM · kind · Helm · HPA · KEDA · Prometheus · Grafana · OpenTelemetry · Tempo · k6
