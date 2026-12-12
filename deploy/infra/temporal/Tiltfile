@@ -1,0 +1,25 @@
+load('ext://helm_resource', 'helm_resource', 'helm_repo')
+load('../../kind/lib/Tiltfile', 'deps')
+
+# Temporal server + UI on the Postgres from I03. Chart 1.9.0 = server 1.32.3
+# (>= 1.25 is required by the KEDA Temporal scaler in I08; the version is pinned
+# here and in deploy/infra/temporal/values.yaml's header).
+helm_repo('temporal', 'https://go.temporal.io/helm-charts',
+          resource_name='repo-temporal', labels=['infra'])
+
+# The chart's schema Job (pre-install) needs the temporal/temporal_visibility
+# databases, hence the postgres/migrate dependency.
+helm_resource('temporal', 'temporal/temporal', namespace='rm-infra',
+              flags=['--version', '1.9.0', '-f', 'values.yaml', '--wait', '--timeout', '15m'],
+              resource_deps=['repo-temporal'] + deps('postgres', 'migrate'),
+              labels=['infra'])
+
+# UI at http://localhost:8233 (config.md). helm_resource port-forwards to one pod
+# of the release, and Tilt picks it arbitrarily among the six workloads, so the
+# forward is done against the temporal-web Service instead.
+local_resource('temporal-ui',
+               cmd='kubectl -n rm-infra get svc temporal-web',
+               serve_cmd='kubectl -n rm-infra port-forward svc/temporal-web 8233:8080',
+               resource_deps=deps('temporal'),
+               links=['http://localhost:8233'],
+               labels=['infra'])
