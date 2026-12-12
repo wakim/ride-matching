@@ -8,17 +8,17 @@ load('../kind/lib/Tiltfile', 'deps')
 
 # Pinned chart versions (helm search repo <chart> --versions).
 KPS_VERSION = '96.2.1'             # prometheus-community/kube-prometheus-stack
-TEMPO_VERSION = '1.24.4'           # grafana/tempo
+TEMPO_VERSION = '3.2.2'           # grafana-community/tempo (moved from grafana/tempo)
 OTEL_COLLECTOR_VERSION = '0.184.3' # open-telemetry/opentelemetry-collector
 
 helm_repo('prometheus-community', 'https://prometheus-community.github.io/helm-charts', resource_name='repo-prometheus', labels=['obs'])
-helm_repo('grafana', 'https://grafana.github.io/helm-charts', resource_name='repo-grafana', labels=['obs'])
+helm_repo('grafana-community', 'https://grafana-community.github.io/helm-charts', resource_name='repo-grafana', labels=['obs'])
 helm_repo('open-telemetry', 'https://open-telemetry.github.io/opentelemetry-helm-charts', resource_name='repo-otel', labels=['obs'])
 
 helm_resource('kps', 'prometheus-community/kube-prometheus-stack', namespace='rm-obs',
               flags=['--version', KPS_VERSION, '-f', 'kps-values.yaml', '--wait', '--timeout', '15m'],
               resource_deps=['repo-prometheus'] + deps('namespaces'), labels=['obs'])
-helm_resource('tempo', 'grafana/tempo', namespace='rm-obs',
+helm_resource('tempo', 'grafana-community/tempo', namespace='rm-obs',
               flags=['--version', TEMPO_VERSION, '-f', 'tempo-values.yaml', '--wait'],
               resource_deps=['repo-grafana'] + deps('namespaces'), labels=['obs'])
 helm_resource('otel-collector', 'open-telemetry/opentelemetry-collector', namespace='rm-obs',
