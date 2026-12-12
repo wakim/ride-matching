@@ -1,0 +1,20 @@
+# Temporal server metrics (:9090/metrics), pods in rm-infra.
+# Pods without a container port named "metrics" (web, admintools) are not
+# scraped: the operator keeps only targets whose port name matches.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: temporal
+  namespace: rm-obs
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  namespaceSelector:
+    matchNames: [rm-infra]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: temporal
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
