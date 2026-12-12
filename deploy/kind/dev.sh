@@ -79,6 +79,7 @@ repos() {
   helm repo add --force-update grafana https://grafana.github.io/helm-charts
   helm repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
   helm repo add --force-update temporal https://go.temporal.io/helm-charts
+  helm repo add --force-update cnpg https://cloudnative-pg.github.io/charts
   helm repo add --force-update kedacore https://kedacore.github.io/charts
   helm repo add --force-update metrics-server https://kubernetes-sigs.github.io/metrics-server/
   helm repo update
@@ -189,9 +190,12 @@ infra() {
   log "redpanda topics"
   apply_job deploy/infra/redpanda/topics-job.yaml rm-infra redpanda-topics 10m
 
-  log "postgres"
-  helm_up postgres oci://registry-1.docker.io/bitnamicharts/postgresql rm-infra --version 16.7.27 \
-    -f deploy/infra/postgres/values.yaml --wait --timeout "$HELM_TIMEOUT"
+  log "cloudnative-pg"
+  helm_up cnpg cnpg/cloudnative-pg rm-infra --version 0.30.0 --wait --timeout "$HELM_TIMEOUT"
+
+  log "postgres (CloudNativePG, PostgreSQL 19)"
+  kubectl apply -f deploy/infra/postgres/postgres.yaml
+  kubectl -n rm-infra wait --for=condition=Ready cluster/postgres --timeout="$HELM_TIMEOUT"
 
   log "migrate"
   helm_up migrate deploy/infra/postgres/migrate rm \
@@ -426,7 +430,7 @@ down() {
     for rel in panel simulator processor worker rideapi relay gateway ingest migrate temporal; do
       helm -n rm uninstall "$rel" 2>/dev/null || true
     done
-    for rel in keda redpanda postgres; do
+    for rel in keda redpanda cnpg; do
       helm -n rm-infra uninstall "$rel" 2>/dev/null || true
     done
     for rel in alloy loki otel-collector tempo kps; do
@@ -437,6 +441,7 @@ down() {
     # --wait=false: the kind cluster is deleted right after, so nothing here
     # should block waiting for pods to terminate.
     log "removing manifests"
+    kubectl delete -f deploy/infra/postgres/postgres.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/osrm --ignore-not-found --wait=false 2>/dev/null || true
     kubectl -n rm delete configmap osrm-scripts --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/infra/redpanda/topics-job.yaml --ignore-not-found --wait=false 2>/dev/null || true

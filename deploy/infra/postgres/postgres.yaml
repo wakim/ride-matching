@@ -1,0 +1,76 @@
+# PostgreSQL 19 managed by CloudNativePG (operator installed by deploy/kind/dev.sh).
+# The Service keeps the contract name postgres.rm-infra.svc:5432 used by every
+# PG_DSN (services, migrate Job, Temporal schema Job).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-app
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+type: kubernetes.io/basic-auth
+stringData:
+  username: rm
+  password: rm
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-superuser
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+type: kubernetes.io/basic-auth
+stringData:
+  username: postgres
+  password: postgres
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  instances: 1
+  # CNPG operand image for PostgreSQL 19.0 (Debian trixie, standard build).
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie
+  storage:
+    size: 5Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: "1",  memory: 1Gi }
+  bootstrap:
+    initdb:
+      database: rm
+      owner: rm
+      secret:
+        name: postgres-app
+      postInitSQL:
+        - CREATE DATABASE temporal OWNER rm
+        - CREATE DATABASE temporal_visibility OWNER rm
+  enableSuperuserAccess: true
+  superuserSecret:
+    name: postgres-superuser
+  postgresql:
+    parameters:
+      max_connections: "200"
+      shared_buffers: "256MB"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: 5432
+      protocol: TCP
+  selector:
+    cnpg.io/cluster: postgres

@@ -77,7 +77,7 @@ Each task lists under "Files" what it may create or change. Outside that list, o
 ## Tests
 
 - Unit: `go test ./...` without external dependencies.
-- Integration: build tag `integration`, using testcontainers (Redpanda `docker.redpanda.com/redpandadata/redpanda:v24.2.7`, `valkey/valkey:8.0`, `postgres:16`). Temporal: `testsuite` for workflow logic; `temporal server start-dev` via testcontainers (`temporalio/temporal`) when a real client is needed.
+- Integration: build tag `integration`, using testcontainers (Redpanda `docker.redpanda.com/redpandadata/redpanda:v24.2.7`, `valkey/valkey:8.0`, `postgres:19`). Temporal: `testsuite` for workflow logic; `temporal server start-dev` via testcontainers (`temporalio/temporal`) when a real client is needed.
 - E2E: `tests/e2e`, build tag `e2e`, against the kind cluster.
 - Every task delivers tests; the acceptance criteria say which ones.
 

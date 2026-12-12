@@ -49,7 +49,7 @@ service in `make deploy`/`make images`).
 ```
 namespaces + rm-dev secret
   redpanda (Helm 5.9.15) -> redpanda-topics Job
-  postgres (Bitnami OCI 16.7.27) -> migrate Job (Helm hook)
+  cloudnative-pg (0.30.0) -> postgres (CNPG Cluster, PostgreSQL 19) -> migrate Job (Helm hook)
   valkey (plain manifest)
   temporal (Helm 1.9.0)
   metrics-server (3.13.1), keda (2.18.3) -> ScaledObjects
@@ -70,7 +70,8 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | Release | Chart | Version | Values |
 |---|---|---|---|
 | redpanda | redpanda/redpanda | 5.9.15 | deploy/infra/redpanda/values.yaml |
-| postgres | oci://registry-1.docker.io/bitnamicharts/postgresql | 16.7.27 | deploy/infra/postgres/values.yaml |
+| cnpg | cnpg/cloudnative-pg | 0.30.0 | - |
+| postgres | CloudNativePG Cluster | 19.0 | deploy/infra/postgres/postgres.yaml |
 | migrate | deploy/infra/postgres/migrate | local | image ridematching/migrate:dev |
 | temporal | temporal/temporal | 1.9.0 | deploy/infra/temporal/values.yaml |
 | metrics-server | metrics-server/metrics-server | 3.13.1 | deploy/infra/keda/metrics-server-values.yaml |
