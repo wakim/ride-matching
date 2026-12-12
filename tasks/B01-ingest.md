@@ -2,8 +2,8 @@
 id: B01
 title: Location Ingest
 track: backend
-status: todo
-assignee: ""
+status: in_progress
+assignee: "subagent-B01"
 depends_on: [F02]
 contracts: [events.md, http-api.md, kafka.md, config.md]
 ---
