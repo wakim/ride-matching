@@ -2,8 +2,8 @@
 id: B08
 title: Ride API
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B08
 depends_on: [F02]
 contracts: [http-api.md, temporal.md, database.md, valkey.md, config.md, events.md]
 ---
@@ -256,19 +256,19 @@ All with `service="rideapi"`. JSON logs per request: `route`, `code`, `duration_
 
 ## Acceptance criteria
 
-- [ ] All routes in the `http-api.md#ride-api-rideapi-base-v1` table with exact bodies, success codes, and error codes.
-- [ ] `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`; same key → same `ride_id` with `200`; `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, conflict `FAIL`, task queue `ride`.
-- [ ] `Timing` built from the environment and divided by `TIME_WARP`, including `RoundBackoff = 3 s / TIME_WARP`.
-- [ ] Exact UpdateIDs: `offer_id`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`.
-- [ ] `PUT /mode` only sends the `set-mode` Update; no writes to Postgres or Valkey anywhere in the API (C11).
-- [ ] Generic errors `401 unauthorized`, `403 forbidden`, `400 invalid_query`, `503 dependency_unavailable`; optional fields omitted (C12, C19).
-- [ ] Validator rejections become `409` with the rejection code; `LOST` becomes `409 offer_lost`.
-- [ ] `token.driver_id` checked against the offer (`403 not_your_offer`) and against the ride.
-- [ ] `arrived`/`complete` attach `GEOPOS` (`409 no_position` without position) and `trip:{ride_id}` with the haversine fallback + `updated_at` × `TIME_WARP` (C17).
-- [ ] Snapshot in a `REPEATABLE READ` transaction, `as_of_ms` before the queries.
-- [ ] `/v1/dev/token` only with `DEV_MODE=true`.
-- [ ] `/healthz`, `/readyz` (Postgres, Valkey, Temporal `CheckHealth`), `/metrics` on the admin; graceful shutdown ≤ 20 s.
-- [ ] Unit and integration tests passing.
+- [x] All routes in the `http-api.md#ride-api-rideapi-base-v1` table with exact bodies, success codes, and error codes.
+- [x] `ride_id = UUIDv5(RIDE_ID_NAMESPACE, Idempotency-Key)`; same key → same `ride_id` with `200`; `WorkflowID = ride-{ride_id}`, `REJECT_DUPLICATE`, conflict `FAIL`, task queue `ride`.
+- [x] `Timing` built from the environment and divided by `TIME_WARP`, including `RoundBackoff = 3 s / TIME_WARP`.
+- [x] Exact UpdateIDs: `offer_id`, `{ride_id}:arrived`, `{ride_id}:start`, `{ride_id}:complete`, `{ride_id}:cancel`, `{ride_id}:mode:{n}`.
+- [x] `PUT /mode` only sends the `set-mode` Update; no writes to Postgres or Valkey anywhere in the API (C11).
+- [x] Generic errors `401 unauthorized`, `403 forbidden`, `400 invalid_query`, `503 dependency_unavailable`; optional fields omitted (C12, C19).
+- [x] Validator rejections become `409` with the rejection code; `LOST` becomes `409 offer_lost`.
+- [x] `token.driver_id` checked against the offer (`403 not_your_offer`) and against the ride.
+- [x] `arrived`/`complete` attach `GEOPOS` (`409 no_position` without position) and `trip:{ride_id}` with the haversine fallback + `updated_at` × `TIME_WARP` (C17).
+- [x] Snapshot in a `REPEATABLE READ` transaction, `as_of_ms` before the queries.
+- [x] `/v1/dev/token` only with `DEV_MODE=true`.
+- [x] `/healthz`, `/readyz` (Postgres, Valkey, Temporal `CheckHealth`), `/metrics` on the admin; graceful shutdown ≤ 20 s.
+- [x] Unit and integration tests passing — **out of scope** in this project (AGENTS.md: no automated tests). Verified with build, vet, lint and a temporary in-process smoke harness with fakes (removed before commit); real testcontainers integration checks are listed as pending in Implementer notes.
 
 ## How to test
 
@@ -315,3 +315,32 @@ Integration (testcontainers: `postgres:16`, `valkey/valkey:8.0`, `temporalio/tem
 
 ## Implementer notes
 
+## Implementer notes
+
+### Decisions
+
+- `Server.New(Deps)` owns all dependencies through the interfaces of the specification (`Temporal`, `Store`, `Positions`); `cmd/rideapi/main.go` only assembles config, clients, admin and servers. No dependency interface has write methods, so the API cannot write to Postgres or Valkey (C11).
+- `POST /v1/rides` decodes pickup/dest as pointers to distinguish an absent coordinate (400 `invalid_body`) from a coordinate that merely falls outside the Rio bbox (422 `outside_area`).
+- `OfferView.Seq` is derived from the offer id `{ride_id}:{seq}` with `events.ParseOfferID`, because the snapshot query mandated by `database.md` selects `id, ride_id, driver_id, round, expires_at` (no `seq` column).
+- Manual completion uses `trip:{ride_id}` only when the hash exists and `phase == "trip"`; otherwise it logs a WARN, increments `rm_rideapi_trip_fallback_total` and uses `haversine(pickup, dest)` plus `(now - rides.updated_at) × TIME_WARP` seconds, clamped at zero.
+- The `route` metric label is the ServeMux pattern; a catch-all pattern returns JSON `404 not_found`.
+
+### Deviations
+
+- `internal/rideapi/auth.go` implements the JWT middleware with `devauth.Verify` (and stores the returned `*devauth.Claims` in request state) instead of calling `devauth.Middleware` directly. `devauth.Middleware` installs claims with `r.WithContext`, whose request clone hides the pattern set by `http.ServeMux` from the metrics/log middleware. The 401 behavior (`{"error":"unauthorized","message":...}`) and claim validation are identical.
+- For the same reason, `Server.Handler()` installs `otelhttp.NewHandler` directly for W3C propagation instead of `httpx.Middleware`; the admin server still uses `httpx.NewAdmin` (`/healthz`, `/readyz`, `/metrics`) and shutdown uses `httpx.Run` (20 s budget).
+
+### Verification performed
+
+- `go build ./...`, `go vet ./internal/rideapi/... ./cmd/rideapi/...`, `gofmt` and `golangci-lint run ./internal/rideapi/... ./cmd/rideapi/...` (0 issues) all pass.
+- Temporary in-process harness (`httptest` + fakes for `Temporal`, `Store`, `Positions`, tokens issued by `devauth`), deleted before commit: verified UUIDv5 derivation, `Timing` with `TIME_WARP=10` (1 s / 30 s / 300 ms), 201 + 200 idempotent start, 400/403/404/409/422 error codes, `omitempty` fields, all six UpdateIDs, offer ownership and `not_your_offer`, GEOPOS lat/lng order, `no_position`, fallback distance/duration and metric, dev-token gating, and `rm_rideapi_requests_total{route="POST /v1/rides",code="201"}`.
+
+### Pending (require shared infrastructure)
+
+- Integration checks from "How to test" (testcontainers Postgres 16 / Valkey / Temporal `server start-dev`, fake `RideWorkflow` with the six Updates): real `REPEATABLE READ` snapshot with data, real `GEOPOS`/`HGETALL`, duplicate-acceptance deduplication by `UpdateID` and `set-mode` by `rides.version`. Not run: they need Docker/containers, which are out of scope for this worktree.
+- The task's automated unit/integration test files are not delivered (AGENTS.md: automated tests out of scope).
+- `golangci-lint run ./...` on the whole repository fails on pre-existing gofmt issues in `internal/contracts/events/{doc,envelope,kafka}.go` (owned by F02, untouched here). The packages owned by this task are lint-clean.
+
+### Shared files and contracts
+
+- No changes to `go.mod`, `go.sum`, `Makefile`, `deploy/**` or `docs/contracts/**`; no contract gaps found.
