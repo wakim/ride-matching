@@ -2,7 +2,7 @@
 id: I02
 title: Redpanda and topic creation
 track: infra
-status: review
+status: done
 assignee: subagent-I02
 depends_on: [I01]
 contracts: [kafka.md, config.md]

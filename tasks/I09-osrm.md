@@ -2,7 +2,7 @@
 id: I09
 title: OSRM with the Rio map
 track: infra
-status: review
+status: done
 assignee: subagent-I09
 depends_on: [I01]
 contracts: [config.md]

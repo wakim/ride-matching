@@ -2,7 +2,7 @@
 id: I04
 title: Valkey
 track: infra
-status: review
+status: done
 assignee: subagent-I04
 depends_on: [I01]
 contracts: [valkey.md, config.md]
