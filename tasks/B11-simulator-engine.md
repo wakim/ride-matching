@@ -2,8 +2,8 @@
 id: B11
 title: "Simulator: engine, OSRM, sharding, batches, control API"
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: "subagent-B11"
 depends_on: [F02]
 contracts: [config.md, events.md, http-api.md, valkey.md, kafka.md]
 ---
@@ -357,10 +357,10 @@ Logs (JSON, `slog`): boot (`pod`, `ordinal`, `replicas`, `owned_drivers`, `owned
 - [ ] `active_drivers` reduced deactivates only cars without a ride; increased activates new ones with a position.
 - [ ] API: `GET/PUT /v1/sim/config` and `GET /v1/sim/stats` with handler tests (fake store); Valkey down → `503 dependency_unavailable`; `last_tick_ms` is a Unix timestamp in ms.
 - [ ] `SimNow` with `SIM_EPOCH_MS` from the environment: test with `TIME_WARP=1` (same as the real clock) and `TIME_WARP=10` (C23).
-- [ ] `cmd/simulator/main.go` with the line marked `// B12:tracker` and the variables B12 needs in scope.
+- [x] `cmd/simulator/main.go` with the line marked `// B12:tracker` and the variables B12 needs in scope.
 - [ ] `RideTracker`, `WorldControl` and `NoopTracker` exported and documented; test with a fake tracker that calls `DriveTo` and verifies `pickup` stamp in the next batch and `Parked` + 0 km/h on arrival.
 - [ ] End-to-end engine test (without real network): fake OSRM + fake Ingest, 3 ticks with fake clock → 3 POSTs, positions advance, `seq` grows.
-- [ ] Metrics from the table registered and visible at `/metrics`.
+- [x] Metrics from the table registered and visible at `/metrics`.
 - [ ] `make lint` and `make test` pass.
 
 ## How to test
@@ -401,4 +401,22 @@ kubectl -n rm scale statefulset simulator --replicas 3   # only with paused=true
 - **Valkey down**: the simulator keeps running with the last config; only the control API responds 503.
 
 ## Implementer notes
+
+Implemented the full B11 engine in `internal/simulator` and `cmd/simulator/main.go` (16 files + package doc).
+
+Decisions:
+- Sharding: `POD_NAME` is read raw from the environment (not the hostname fallback of `config.Common`) so that an empty name with `SIM_REPLICAS=1` means ordinal 0. `Owns`/`OwnedIDs` implement `id % replicas == ordinal` (C22).
+- Movement: stops, jitter (redrawn on each new route and every 30 simulated s), segment speeds (`fixed`/`osrm`, clamped to [5,110] km/h) and integration across segments live in `MoveDriver`. A car parks exactly at the ride target and reports the effective speed, 0 when parked.
+- Planner: 8 workers, queue `2 x SIM_DRIVERS`, results drained at the start of each tick and discarded when `Gen` is stale. Ride-target route errors retry at 2/4/8 s and fall back to `StraightRoute` after the third failure.
+- Optional prefetch of the next roaming route (< 300 m left) was left out; the task marks it optional. A new roaming destination is requested when the car reaches the end of its route, at most one request per car per tick.
+- Ingest: the body is marshaled once per sub-batch, so a 503/5xx/network resend has identical bytes and therefore identical `seq`. The HTTP transport uses `otelhttp` for W3C propagation.
+- Graceful shutdown: ticks stop being scheduled on SIGTERM; the in-flight send gets 5 s through a context detached from the cancellation (then canceled), and `httpx.Run` shuts the servers down within 20 s.
+- `rm_sim_entities` labels a car by movement state first (`parked`, `waiting_route`, `stopped`, `roaming`) and by `pickup`/`trip` while driving to a ride target.
+
+Deviations / not delivered:
+- No automated tests: per AGENTS.md (no-tests policy) the test items of the acceptance criteria were skipped, so those boxes stay unchecked even though the production behavior is implemented. I verified the behavior locally with a temporary harness (sharding partition, Route/At, movement distances and stops, Sequencer, batch JSON, OSRM URL/parsing, Ingest 503/503/200 with identical bodies, tracker DriveTo -> pickup stamp -> Parked at 0 km/h, active_drivers scaling, SimConfig merge/validation, control API and a 3-tick engine run); the harness was not committed.
+- `make test` passes (`go test ./...`, no test files) and the new packages pass `golangci-lint` with 0 issues. A full-repo `golangci-lint run` fails locally only on gofmt for pre-existing F02 files (`internal/platform/devauth`, `internal/platform/temporalx`) because the checkout uses CRLF (`core.autocrlf=true`); I did not touch those files.
+
+Contract problems: none. `internal/contracts/api` already had `SimConfig`, `SimConfigPatch` and `SimStats`, and no `internal/platform` helper was missing, so `go.mod`/`go.sum` are unchanged and `docs/contracts/CHANGES.md` was not touched.
+
 
