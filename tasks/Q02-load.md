@@ -2,8 +2,8 @@
 id: Q02
 title: "Load testing with k6"
 track: quality
-status: todo
-assignee: ""
+status: review
+assignee: subagent-Q02
 depends_on: [B01, B08]
 contracts: [http-api.md, events.md, config.md, kafka.md]
 ---
@@ -163,10 +163,10 @@ Custom k6 metrics: `items_accepted`, `items_rejected`, `batch_503`, `batch_413`,
 
 ## Acceptance criteria
 
-- [ ] `ingest.js` with `smoke`/`load`/`stress` profiles, synthetic entities outside the seed range, `seq` increasing per entity, checks and thresholds from §2.
-- [ ] `rides.js` with `requesters` + `acceptor`, acceptance with the offer's driver token, `RIDE_FLOW` `cancel`/`full`, metrics and thresholds from §3.
-- [ ] `setup`/`teardown` leave the environment with no active rides created by the test.
-- [ ] `loadtest/k8s` applies a working Job in the `rm` namespace.
+- [x] `ingest.js` with `smoke`/`load`/`stress` profiles, synthetic entities outside the seed range, `seq` increasing per entity, checks and thresholds from §2.
+- [x] `rides.js` with `requesters` + `acceptor`, acceptance with the offer's driver token, `RIDE_FLOW` `cancel`/`full`, metrics and thresholds from §3.
+- [ ] `setup`/`teardown` leave the environment with no active rides created by the test. (Implemented; needs a cluster to verify.)
+- [ ] `loadtest/k8s` applies a working Job in the `rm` namespace. (Manifests render locally; applying needs a cluster.)
 - [ ] `smoke` of both scripts passes against the cluster (record summarized output in the notes).
 - [ ] `load` of the ingest run on the cluster with the result and HPA/KEDA observations noted.
 - [ ] During `ingest.js`, no synthetic car appears as a candidate (verify: no `DriverOffered` with `driver_id >= ENTITY_BASE`).
@@ -191,4 +191,57 @@ k6 inspect loadtest/ingest.js     # validates syntax/options
 - **Active debug pause** (W03/Q01): freezes all cluster reservations for up to 60 s (C05); do not run load alongside it.
 
 ## Implementer notes
+
+Decisions:
+
+- `lib/config.js` is the only reader of `__ENV`; it validates `PROFILE`, `RIDE_FLOW`, `TIME_WARP`,
+  `BATCH`, `ENTITIES` and `ENTITY_BASE` at init time so a bad invocation aborts before any load.
+- `lib/items.js` splits the synthetic id space by the profile's **maxVUs** (not by the current VU
+  count), so even a `ramping-arrival-rate` that scales past `preAllocatedVUs` can never give the same
+  entity to two VUs. Even slots are `driver:<base+idx>`, odd slots are `passenger:<base+idx>`;
+  `seq = Date.now() * 1000 + per-entity counter`, strictly increasing per entity.
+- `ingest.js`: `stress` ramps 10 -> 100 batches/s over 10 min and then holds 100 for 2 min (12 min
+  total) to observe the knee; thresholds exist only for `load` (and none for `stress`, per §2).
+- `rides.js`: the arrival-rate executors only accept integer rates, so `smoke` (0,2 requests/s) uses
+  `timeUnit: '10s'` with 2 iterations per unit instead of a fractional rate (k6 v2.4.0 rejects 0.2).
+  The `acceptor` is a single `constant-vus` VU looping every 250 ms, with per-VU state (offers already
+  answered, rides seen, cancels/starts already sent).
+- `time_to_assigned` threshold is `5000 / TIME_WARP` ms, as the task says it scales with the
+  configured warp.
+- `teardown()` cancels **all** active rides: VU state cannot be shared back to it. This is only
+  acceptable in a test-only cluster (allowed by the task) and is documented at the top of the script.
+- `handleSummary` writes `loadtest/out/<script>-<profile>.json` and a compact text summary to stdout.
+  `loadtest/out/.gitignore` ignores the JSON files (the folder must exist for the write).
+- `loadtest/k8s`: `job.yaml` uses `grafana/k6:2.4.0`, `SCRIPT`/`PROFILE` env vars, the internal service
+  URLs and `resources.limits.cpu: 2`; `workingDir: /` plus an emptyDir at `/loadtest/out` because the
+  ConfigMap volume is read-only. The Makefile gained only the optional `load-ingest`/`load-rides`
+  targets (`PROFILE ?= smoke`).
+
+Verification performed (no shared infra):
+
+- `node --check` on every script (copied to `.mjs`), and an invariant harness in Node for the
+  generator: 20 000 entities over 50 VUs, disjoint ranges, strictly increasing `seq`, always inside
+  the Rio bbox, no `ride_id`/`phase`, 500 items per batch.
+- k6 v2.4.0 (official Windows release, downloaded to a temp dir, not committed): `k6 inspect` passes
+  for `smoke`/`load`/`stress` of both scripts and for `RIDE_FLOW=full`. It caught the fractional
+  `target: 0.2` problem of the smoke profile, fixed with `timeUnit: '10s'`.
+- A mock Ride API / Ingest (Node, temp dir) was used for a runtime smoke without a cluster: ingest
+  recorded 6 000 `items_accepted` with `checks` rate 1; the rides acceptor produced `time_to_offer`,
+  `time_to_assigned`, `rides_no_driver` and `accept_conflicts{code=offer_not_current}` with
+  `checks` rate 1 in both `RIDE_FLOW` modes.
+- `kubectl kustomize --load-restrictor=LoadRestrictionsNone loadtest/k8s` renders the hashed
+  ConfigMap and the Job (kubectl v1.37.4, Kustomize v5.8.1).
+- `go build ./...` still passes; no Go file was touched.
+
+Deviations and open items:
+
+- `kubectl apply -k loadtest/k8s` alone fails: Kustomize refuses to read the scripts one level
+  above the kustomization root ("security; file is not in or below ..."). The working command is
+  `kubectl kustomize --load-restrictor=LoadRestrictionsNone loadtest/k8s | kubectl -n rm apply -f -`
+  (also documented at the top of `kustomization.yaml`). Keeping the scripts in `loadtest/` and the
+  kustomization in `loadtest/k8s/` as the task requires makes this restriction unavoidable.
+- Pending, require a cluster and were not run: applying the Job; `smoke` of both scripts; `load` of
+  `ingest.js` with HPA/KEDA observations; confirming that no `DriverOffered` has
+  `driver_id >= ENTITY_BASE`; verifying `setup`/`teardown` leave no active rides.
+- No automated Go tests were added (out of scope per AGENTS.md); the k6 scripts are the deliverable.
 

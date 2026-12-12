@@ -1,0 +1,22 @@
+# Kustomize root for the k6 Job.
+#
+# The scripts live one level above this directory (loadtest/), so plain
+#   kubectl apply -k loadtest/k8s
+# hits kustomize's load restrictor ("file is not in or below ..."). Apply with:
+#   kubectl kustomize --load-restrictor=LoadRestrictionsNone loadtest/k8s | kubectl -n rm apply -f -
+# and remove the Job with:
+#   kubectl -n rm delete job k6
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rm
+resources:
+  - job.yaml
+configMapGenerator:
+  - name: k6-scripts
+    files:
+      - ingest.js=../ingest.js
+      - rides.js=../rides.js
+      - config.js=../lib/config.js
+      - geo.js=../lib/geo.js
+      - auth.js=../lib/auth.js
+      - items.js=../lib/items.js
