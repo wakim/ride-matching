@@ -144,9 +144,6 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is forwarde
   `kubectl -n <ns> describe pod <pod>`.
 - kind on Windows uses the Podman machine. Make sure it is running
   (`podman machine start`) and has enough memory.
-- `web/panel/Dockerfile` uses `node:26-alpine`, which no longer ships
-  `corepack`; its build fails until the panel Dockerfile is fixed. Use
-  `make up PANEL=0` to bring up everything else meanwhile.
 - The generic service chart sets `runAsNonRoot: true`, but the distroless Go
   image declares `USER nonroot:nonroot` (a name, not a UID). kubelet rejects it
   with `CreateContainerConfigError`, so the Go services do not become ready

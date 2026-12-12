@@ -349,7 +349,7 @@ services() {
 # kind load replaces the image behind the same tag, but Helm restarts nothing
 # when only the image content changed: force a rollout and wait for it.
 rollout() {
-  local svc kind
+  local svc kind dep missing
   for svc in ingest gateway relay rideapi worker processor simulator panel; do
     selected "$svc" || continue
     if [ "$svc" = panel ] && [ "$PANEL" != 1 ]; then continue; fi
@@ -363,6 +363,16 @@ rollout() {
     fi
     log "rollout $svc ($kind)"
     kubectl -n rm rollout restart "$kind/$svc"
+    # Same rule as services(): without its dependencies the pod cannot become
+    # ready, so restart it but do not fail waiting (e.g. simulator with OSRM=0).
+    missing=""
+    for dep in $(service_deps "$svc"); do
+      dep_available "$dep" || missing="$missing $dep"
+    done
+    if [ -n "$missing" ]; then
+      warn "$svc: dependency not deployed:$missing - not waiting for the rollout"
+      continue
+    fi
     kubectl -n rm rollout status "$kind/$svc" --timeout="$SERVICE_WAIT_TIMEOUT"
   done
 }
