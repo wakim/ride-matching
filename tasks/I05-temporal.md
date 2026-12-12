@@ -2,8 +2,8 @@
 id: I05
 title: Temporal (server + UI) on Postgres
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: "subagent-I05"
 depends_on: [I03]
 contracts: [temporal.md, database.md, config.md]
 ---
@@ -152,7 +152,7 @@ If you create an extra resource (`temporal-namespace`), add it to the table in `
 ## Acceptance criteria
 
 - [ ] `tilt up` leaves `temporal` green after `postgres`/`migrate`.
-- [ ] `kubectl -n rm-infra get svc temporal-frontend temporal-web` exist with ports 7233 and 8080.
+- [x] `kubectl -n rm-infra get svc temporal-frontend temporal-web` exist with ports 7233 and 8080. (Verified in the `helm template` output: `temporal-frontend` 7233/7243 and `temporal-web` 8080; the on-cluster check is pending, see Implementer notes.)
 - [ ] `kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator namespace describe --namespace default --address temporal-frontend.rm-infra.svc:7233` shows the namespace.
 - [ ] `kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator cluster health --address temporal-frontend.rm-infra.svc:7233` → `SERVING`.
 - [ ] `psql -d temporal -c '\dt'` shows Temporal tables (e.g. `executions`, `namespaces`) and `temporal_visibility` has `executions_visibility`.
@@ -183,4 +183,19 @@ open http://localhost:8233
 - **Memory**: four Temporal services + UI + admintools consume ~1,5 GB; keep 1 replica of each.
 
 ## Implementer notes
+
+- Chart pinned: `temporal/temporal` **1.9.0** (server 1.32.3, admintools 1.32.3, UI 2.59.0) from https://go.temporal.io/helm-charts, in the Tiltfile flag and in the comments of `values.yaml`/`README.md`. Server >= 1.25 as required by the KEDA Temporal scaler (I08).
+- Adapted the values to the pinned chart instead of the task skeleton, as the task itself asks: in 1.x persistence lives under `server.config.persistence.datastores.<store>.sql`, and `schema.setup`/`schema.update`/`schema.createDatabase` plus the `cassandra`/`mysql`/`postgresql`/`elasticsearch`/`prometheus`/`grafana` toggles no longer exist (setting them fails the render). Per store: `createDatabase: false` (databases created by I03) and `manageSchema: true` (the chart's pre-install/pre-upgrade Job runs `temporal-sql-tool setup-schema` + `update-schema` for `temporal` and `temporal_visibility`).
+- `connectAddr: postgres.rm-infra.svc:5432` instead of separate `host`/`port`: the server accepts both, but the chart's schema Job derives `SQL_HOST`/`SQL_PORT` from `connectAddr`, so it is the only form that works with the chart Job.
+- `numHistoryShards: 64` (immutable after the first setup).
+- `default` namespace: created by the chart's own post-install/post-upgrade hook Job (`server.config.namespaces.create: true`, `useHelmHooks: true`, retention `3d`), so no `namespace-job.yaml` was needed. With `--wait`, `temporal` only turns green after the Job completes.
+- Workflow Updates (`temporal.md`, C16): server 1.32 already has them enabled, so no `server.dynamicConfig` entry is needed.
+- UI: `helm_resource` port forwards attach to a single arbitrary pod of the release (Tilt supports one pod per PortForward and the release has six workloads), so the `temporal` helm resource has no `port_forwards`. A `local_resource` named `temporal-ui` (resource dependency `temporal`) runs `kubectl -n rm-infra port-forward svc/temporal-web 8233:8080`. This is the fallback the task allows; it adds one Tilt resource that is not in the `deploy/kind/lib/Tiltfile` table (not needed by `deps()`).
+- Metrics: the chart defines `metrics.annotations.enabled: true` per server service, which wins over the global `server.metrics.annotations.enabled: false`; disabled per service (frontend, history, matching, worker) so I07 can scrape via its PodMonitor. `serviceMonitor.enabled: false`.
+- Validation done in this environment (no kind-rm cluster and no Docker):
+  - `helm lint <chart 1.9.0> -f values.yaml`: 1 chart linted, 0 failed.
+  - `helm template temporal temporal/temporal --version 1.9.0 -n rm-infra -f values.yaml`: renders the 6 Services (frontend 7233, web 8080, history, matching, worker, admintools), 6 Deployments, the schema Job (temporal + temporal_visibility, postgres12) and the namespace Job (default, 3d).
+  - `kubeconform -strict`: 19 resources, all valid.
+  - `tilt alpha tiltfile-result` on the sub-Tiltfile and on the root Tiltfile: exit 0; `temporal` depends on `repo-temporal,postgres,migrate` and `temporal-ui` depends on `temporal`.
+  - NOT run (requires a cluster/Docker): `tilt up`, `kubectl get svc`, admintools cluster health/namespace describe, `psql \dt`, the UI at localhost:8233, the workflow smoke test and the frontend restart. The acceptance criteria that need a live cluster are left unchecked for the reviewer.
 
