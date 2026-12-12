@@ -48,3 +48,9 @@ Record of the decisions made after the first version of the contracts. Each item
 | # | Decision | Contracts |
 |---|---|---|
 | C32 | Valkey runtime moves from 8 to **9.2** (`valkey/valkey:9.2.2`), and the Prometheus sidecar to `redis_exporter v1.99.0`. Keys, types, TTLs and Lua scripts are unchanged; integration-test images should use the same 9.2 line. | valkey |
+
+## Round 5 (panel ride-request UX)
+
+| # | Decision | Contracts |
+|---|---|---|
+| C33 | The panel gains `OSRM_URL` (default `http://osrm.rm.svc:5000`) to preview the route of a ride request. It only calls OSRM's read-only `GET /route/v1/driving`; no new OSRM contract. | config |

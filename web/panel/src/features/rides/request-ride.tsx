@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { MapPin, X } from 'lucide-react'
+import { MapPin, Route as RouteIcon, User, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -7,8 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
 import type { LatLng } from '~/lib/contracts'
 import { haversine, RIO_BBOX } from '~/lib/geo'
 import { hydrateRide } from '~/lib/reconcile'
+import { formatDistance, formatDuration } from '~/lib/route'
 import { usePanelStore } from '~/lib/store'
-import { getRide } from '~/server/functions'
+import { getRide, getRoute } from '~/server/functions'
 import { useEntityClick, useMapClick, type EntityClickEvent } from '~/map/map-context'
 import { notifyError, notifyNetworkRetry } from './feedback'
 import { requestRide, setRideMode } from './server'
@@ -25,7 +26,10 @@ export function insideRioBBox(point: LatLng): boolean {
   )
 }
 
-/** Selection banner, confirmation panel and map click handlers. */
+/**
+ * Ride-request flow inside the Rides tab: pick a passenger on the map, then a
+ * destination, confirm. The map overlay draws the selection and its route.
+ */
 export function RequestRide() {
   const requesting = useRidesFeatureStore((state) => state.requesting)
   const selection = useRidesFeatureStore((state) => state.selection)
@@ -38,6 +42,14 @@ export function RequestRide() {
   const addPending = useRidesFeatureStore((state) => state.addPending)
   const removePending = useRidesFeatureStore((state) => state.removePending)
   const highlightRide = useRidesFeatureStore((state) => state.highlightRide)
+  const passengerPosition = usePanelStore((state) =>
+    selection ? state.positions[`passenger:${selection.passengerId}`] : undefined,
+  )
+  const activeRide = usePanelStore((state) =>
+    selection
+      ? Object.values(state.rides).find((ride) => ride.passenger_id === selection.passengerId)
+      : undefined,
+  )
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
@@ -51,8 +63,15 @@ export function RequestRide() {
 
   const onEntityClick = useCallback(
     (event: EntityClickEvent) => {
+      if (event.kind !== 'passenger') return
       const feature = useRidesFeatureStore.getState()
-      if (!feature.requesting || feature.selection || event.kind !== 'passenger') return
+      // Pick the passenger while waiting for one, or replace it while choosing
+      // the destination. Once the destination is set the selection is kept.
+      const picking =
+        feature.requesting ||
+        (feature.selection !== null && feature.selection.phase === 'dest')
+      if (!picking) return
+      if (feature.selection?.passengerId === event.num) return
       const panel = usePanelStore.getState()
       if (Object.values(panel.rides).some((ride) => ride.passenger_id === event.num)) {
         toast.error('Passenger already has an active ride')
@@ -71,7 +90,8 @@ export function RequestRide() {
   const onMapClick = useCallback(
     (point: LatLng) => {
       const current = useRidesFeatureStore.getState().selection
-      if (!current || current.phase !== 'dest') return
+      // A click can also retarget the destination while it is being confirmed.
+      if (!current || (current.phase !== 'dest' && current.phase !== 'confirm')) return
       if (!insideRioBBox(point)) {
         toast.error('Destination is outside the Rio area')
         return
@@ -81,6 +101,16 @@ export function RequestRide() {
         return
       }
       setDestination(point)
+      const from = current.pickup
+      void getRoute({ data: { from, to: point } }).then((result) => {
+        const latest = useRidesFeatureStore.getState().selection
+        if (!latest?.dest || latest.dest.lat !== point.lat || latest.dest.lng !== point.lng) {
+          return // The selection moved on while OSRM was answering.
+        }
+        const store = useRidesFeatureStore.getState()
+        if (result.ok) store.setRoute(result.data)
+        else store.setRouteError()
+      })
     },
     [setDestination],
   )
@@ -160,68 +190,113 @@ export function RequestRide() {
     submittingRef.current = false
   }
 
-  return (
-    <>
-      {(requesting || selection) && (
-        <div className="pointer-events-none fixed top-3 right-[432px] left-3 z-50">
-          <div className="pointer-events-auto inline-flex items-center gap-2 rounded-md border bg-background/95 px-3 py-2 text-xs shadow-sm">
-            <MapPin className="size-3.5" />
-            {selection ? (
-              <span>
-                Passenger {selection.passengerId} selected — click the destination (Esc cancels)
-              </span>
-            ) : (
-              <span>Click a passenger on the map (Esc cancels)</span>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              title="Cancel selection"
-              onClick={() => {
-                stopRequesting()
-                clearSelection()
-              }}
-            >
-              <X />
-            </Button>
-          </div>
-        </div>
-      )}
+  if (!requesting && !selection) return null
 
-      {selection?.phase === 'confirm' && selection.dest && (
-        <Card className="border-primary gap-3 py-4">
-          <CardHeader className="px-4">
-            <CardTitle className="text-sm">Confirm ride</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 px-4 text-xs">
-            <span>Passenger {selection.passengerId}</span>
-            <span>Straight-line distance: {Math.round(selection.distanceM ?? 0)} m</span>
-            {defaultMode === 'manual' && (
+  const passengerStatus = activeRide
+    ? activeRide.status
+    : passengerPosition?.phase === 'trip'
+      ? 'on board'
+      : 'available'
+  const position = passengerPosition ?? selection?.pickup
+  const routeLabel =
+    selection?.routeStatus === 'loading'
+      ? 'calculating…'
+      : selection?.route
+        ? `${formatDistance(selection.route.distanceM)} · ${formatDuration(selection.route.durationS)}`
+        : selection?.routeStatus === 'error'
+          ? 'unavailable (straight line)'
+          : '—'
+
+  return (
+    <Card className="border-primary gap-3 py-4">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          {selection ? <User className="size-4" /> : <MapPin className="size-4" />}
+          {selection ? `Passenger ${selection.passengerId}` : 'Request ride'}
+        </CardTitle>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title="Cancel selection"
+          onClick={() => {
+            stopRequesting()
+            clearSelection()
+          }}
+        >
+          <X />
+        </Button>
+      </CardHeader>
+
+      <CardContent className="flex flex-col gap-2 px-4 text-xs">
+        {!selection ? (
+          <p className="flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1.5">
+            <MapPin className="size-3.5 shrink-0" />
+            Click a passenger on the map.
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary" className="font-mono">
+                passenger:{selection.passengerId}
+              </Badge>
+              <Badge variant="outline">{passengerStatus}</Badge>
+            </div>
+
+            {position && (
               <span className="text-muted-foreground">
-                Manual mode is applied right after creation (new rides start in auto).
+                Position {position.lat.toFixed(5)}, {position.lng.toFixed(5)}
+                {passengerPosition ? ` · ${Math.round(passengerPosition.speed_kmh)} km/h` : ''}
               </span>
             )}
-            <div className="flex items-center gap-2 pt-1">
-              <Button size="sm" disabled={submitting} onClick={() => void submit()}>
-                {submitting ? 'Sending…' : 'Confirm'}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  stopRequesting()
-                  clearSelection()
-                }}
-              >
-                Cancel
-              </Button>
-              <Badge variant="outline" className="ml-auto font-mono text-[10px]">
-                key {selection.idempotencyKey.slice(0, 8)}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-    </>
+
+            {selection.phase === 'dest' ? (
+              <p className="flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1.5">
+                <MapPin className="size-3.5 shrink-0" />
+                Now click the destination on the map.
+              </p>
+            ) : (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Straight line</span>
+                  <span className="tabular-nums">{Math.round(selection.distanceM ?? 0)} m</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1">
+                    <RouteIcon className="size-3.5" /> Route
+                  </span>
+                  <span className="tabular-nums">{routeLabel}</span>
+                </div>
+                <span className="text-muted-foreground">
+                  Click the map again to change the destination.
+                </span>
+                {defaultMode === 'manual' && (
+                  <span className="text-muted-foreground">
+                    Manual mode is applied right after creation (new rides start in auto).
+                  </span>
+                )}
+                <div className="flex items-center gap-2 pt-1">
+                  <Button size="sm" disabled={submitting} onClick={() => void submit()}>
+                    {submitting ? 'Sending…' : 'Confirm'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      stopRequesting()
+                      clearSelection()
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Badge variant="outline" className="ml-auto font-mono text-[10px]">
+                    key {selection.idempotencyKey.slice(0, 8)}
+                  </Badge>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }

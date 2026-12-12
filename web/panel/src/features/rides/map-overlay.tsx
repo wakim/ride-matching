@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import type { LatLng } from '~/lib/contracts'
 import { toLngLat } from '~/lib/geo'
@@ -8,16 +8,25 @@ import { useRidesFeatureStore } from './store'
 
 const SOURCE_ID = 'ride-overlay'
 const LINE_LAYER_ID = 'ride-overlay-line'
+const ROUTE_LAYER_ID = 'ride-overlay-route'
 const PICKUP_LAYER_ID = 'ride-overlay-pickup'
 const DEST_LAYER_ID = 'ride-overlay-dest'
 const LABEL_LAYER_ID = 'ride-overlay-labels'
+
+/** What the overlay draws: a request selection (dest optional) or a highlighted ride. */
+export interface OverlayTarget {
+  pickup: LatLng
+  dest?: LatLng
+  /** OSRM geometry in [lng, lat]; when absent a straight dashed line is drawn. */
+  route?: [number, number][]
+}
 
 interface OverlayFeature {
   type: 'Feature'
   geometry:
     | { type: 'Point'; coordinates: [number, number] }
     | { type: 'LineString'; coordinates: [number, number][] }
-  properties: { kind: 'pickup' | 'dest' | 'line'; label: string }
+  properties: { kind: 'pickup' | 'dest' | 'line' | 'route'; label: string }
 }
 
 interface OverlayCollection {
@@ -25,32 +34,34 @@ interface OverlayCollection {
   features: OverlayFeature[]
 }
 
-/** Pure: pickup (P), destination (D) and the dashed straight line between them. */
-export function buildOverlay(ride: { pickup: LatLng; dest: LatLng } | null): OverlayCollection {
-  if (!ride) return { type: 'FeatureCollection', features: [] }
-  return {
-    type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: [toLngLat(ride.pickup), toLngLat(ride.dest)],
-        },
-        properties: { kind: 'line', label: '' },
+/** Pure: pickup (P), destination (D) and the road route (or a dashed straight line). */
+export function buildOverlay(target: OverlayTarget | null): OverlayCollection {
+  if (!target) return { type: 'FeatureCollection', features: [] }
+  const features: OverlayFeature[] = []
+  if (target.dest) {
+    const route = target.route && target.route.length > 1 ? target.route : null
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: route ?? [toLngLat(target.pickup), toLngLat(target.dest)],
       },
-      {
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: toLngLat(ride.pickup) },
-        properties: { kind: 'pickup', label: 'P' },
-      },
-      {
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: toLngLat(ride.dest) },
-        properties: { kind: 'dest', label: 'D' },
-      },
-    ],
+      properties: { kind: route ? 'route' : 'line', label: '' },
+    })
   }
+  features.push({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: toLngLat(target.pickup) },
+    properties: { kind: 'pickup', label: 'P' },
+  })
+  if (target.dest) {
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: toLngLat(target.dest) },
+      properties: { kind: 'dest', label: 'D' },
+    })
+  }
+  return { type: 'FeatureCollection', features }
 }
 
 const lineLayer: LayerSpecification = {
@@ -59,6 +70,15 @@ const lineLayer: LayerSpecification = {
   source: SOURCE_ID,
   filter: ['==', ['get', 'kind'], 'line'] as never,
   paint: { 'line-color': '#6b7280', 'line-width': 2, 'line-dasharray': [2, 2] },
+}
+
+const routeLayer: LayerSpecification = {
+  id: ROUTE_LAYER_ID,
+  type: 'line',
+  source: SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'route'] as never,
+  layout: { 'line-cap': 'round', 'line-join': 'round' },
+  paint: { 'line-color': '#2563eb', 'line-width': 4, 'line-opacity': 0.85 },
 }
 
 const pickupLayer: LayerSpecification = {
@@ -91,7 +111,7 @@ const labelLayer: LayerSpecification = {
   id: LABEL_LAYER_ID,
   type: 'symbol',
   source: SOURCE_ID,
-  filter: ['!=', ['get', 'kind'], 'line'] as never,
+  filter: ['in', ['get', 'kind'], ['literal', ['pickup', 'dest']]] as never,
   layout: {
     'text-field': ['get', 'label'] as never,
     'text-size': 13,
@@ -108,21 +128,32 @@ function installLayers(map: MapLibreMap): boolean {
       data: buildOverlay(null) as never,
     })
   }
-  for (const layer of [lineLayer, pickupLayer, destLayer, labelLayer]) {
+  for (const layer of [lineLayer, routeLayer, pickupLayer, destLayer, labelLayer]) {
     if (!map.getLayer(layer.id)) map.addLayer(layer)
   }
   return true
 }
 
-/** Draws the highlighted ride's pickup/destination and fits the map to them. */
+/** Draws the active selection (or highlighted ride) and fits the map to it. */
 export function MapOverlay() {
   const map = useMapInstance()
+  const selection = useRidesFeatureStore((state) => state.selection)
   const rideId = useRidesFeatureStore((state) => state.highlightedRideId)
   const ride = usePanelStore((state) =>
     rideId ? (state.rides[rideId] ?? state.finished.find((r) => r.id === rideId)) : undefined,
   )
-  const pickup = ride?.pickup
-  const dest = ride?.dest
+
+  const target = useMemo<OverlayTarget | null>(() => {
+    if (selection) {
+      return {
+        pickup: selection.pickup,
+        dest: selection.dest,
+        route: selection.route?.coordinates,
+      }
+    }
+    if (ride) return { pickup: ride.pickup, dest: ride.dest }
+    return null
+  }, [selection, ride])
 
   useEffect(() => {
     if (!map) return
@@ -131,7 +162,7 @@ export function MapOverlay() {
       if (cancelled || !installLayers(map)) return
       const source = map.getSource(SOURCE_ID)
       if (source && 'setData' in source) {
-        ;(source as { setData: (data: unknown) => void }).setData(buildOverlay(ride ?? null))
+        ;(source as { setData: (data: unknown) => void }).setData(buildOverlay(target))
       }
     }
     if (map.isStyleLoaded()) update()
@@ -140,10 +171,29 @@ export function MapOverlay() {
       cancelled = true
       map.off('load', update)
     }
-  }, [map, ride, pickup?.lat, pickup?.lng, dest?.lat, dest?.lng])
+  }, [map, target])
 
+  // Refit only when the selection target changes, not on every event.
+  const selectionKey = selection
+    ? `${selection.passengerId}:${selection.dest ? `${selection.dest.lat},${selection.dest.lng}` : 'pickup'}`
+    : null
   useEffect(() => {
-    if (!map || !ride) return
+    if (!map) return
+    if (selectionKey && selection) {
+      const a = toLngLat(selection.pickup)
+      if (!selection.dest) {
+        map.easeTo({ center: a, zoom: Math.max(map.getZoom(), 14), duration: 400 })
+        return
+      }
+      const b = toLngLat(selection.dest)
+      const bounds: [[number, number], [number, number]] = [
+        [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
+        [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
+      ]
+      map.fitBounds(bounds, { padding: 90, maxZoom: 14, duration: 500 })
+      return
+    }
+    if (!ride) return
     const a = toLngLat(ride.pickup)
     const b = toLngLat(ride.dest)
     const bounds: [[number, number], [number, number]] = [
@@ -151,8 +201,7 @@ export function MapOverlay() {
       [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
     ]
     map.fitBounds(bounds, { padding: 90, maxZoom: 14, duration: 500 })
-    // Re-center only when the highlighted ride changes, not on every event.
-  }, [map, rideId]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [map, selectionKey, rideId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return null
 }

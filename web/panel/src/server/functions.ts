@@ -1,7 +1,9 @@
 import { createServerFn } from '@tanstack/react-start'
-import type { RideView, Snapshot } from '~/lib/contracts'
+import type { LatLng, RideView, Snapshot } from '~/lib/contracts'
 import type { ApiResult } from '~/lib/result'
+import type { RoutePreview } from '~/lib/route'
 import { readEnv } from './env'
+import { osrmRoute } from './osrm'
 import { rideApi } from './rideapi'
 
 /** Public configuration for the browser: only the gateway WebSocket URL. */
@@ -21,3 +23,8 @@ export const getRide = createServerFn({ method: 'GET' })
   .handler(async ({ data }): Promise<ApiResult<RideView>> =>
     rideApi<RideView>(`/v1/rides/${encodeURIComponent(data.id)}`, { as: { role: 'ops' } }),
   )
+
+/** Road route preview for the ride-request selection; best effort, the map falls back to a straight line. */
+export const getRoute = createServerFn({ method: 'GET' })
+  .validator((data: { from: LatLng; to: LatLng }) => data)
+  .handler(async ({ data }): Promise<ApiResult<RoutePreview>> => osrmRoute(data.from, data.to))
