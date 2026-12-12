@@ -2,7 +2,7 @@
 id: B02
 title: "Location Processor: consumption, GEO, last_seen"
 track: backend
-status: review
+status: done
 assignee: "subagent-B02"
 depends_on: [F02]
 contracts: [events.md, kafka.md, valkey.md, config.md]
