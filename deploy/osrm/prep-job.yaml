@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: osrm-prep
+  namespace: rm
+  labels:
+    app.kubernetes.io/name: osrm-prep
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: osrm-data
+        - name: scripts
+          configMap:
+            name: osrm-scripts
+            defaultMode: 0755
+      initContainers:
+        - name: download-and-clip
+          image: debian:bookworm-slim
+          command: ["/scripts/prep.sh", "clip"]
+          env:
+            - name: OSRM_PBF_URL
+              value: "https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf"
+            - name: OSRM_BBOX
+              value: "-43.80,-23.08,-43.09,-22.74"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: scripts
+              mountPath: /scripts
+        - name: osrm-process
+          image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+          command: ["/scripts/prep.sh", "osrm"]
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 4Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: scripts
+              mountPath: /scripts
+      containers:
+        - name: done
+          image: debian:bookworm-slim
+          command: ["sh", "-c", "cat /data/READY && ls -lh /data"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
