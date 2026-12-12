@@ -2,8 +2,8 @@
 id: B03
 title: "Location Processor: ride, Lua, geofence, Updates"
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B03
 depends_on: [B02]
 contracts: [valkey.md, temporal.md, database.md, events.md, kafka.md, config.md]
 ---
@@ -319,23 +319,23 @@ Logs: `info` on each accepted Update with `ride_id`, `driver_id`, `update`, `dis
 
 ## Acceptance criteria
 
-- [ ] Script at `internal/platform/valkeyx/scripts/apply_trip_position.lua`, loaded at startup, called via EVALSHA with fallback.
-- [ ] Integration test (`valkey/valkey:8.0`): for 200 random point pairs in Rio's bbox, the distance summed by Lua (two positions, `trip` phase) differs from `geo.Haversine` (`internal/geo`) by less than 0.01 m.
-- [ ] Duplicate: reapplying the same `seq` returns `-1` and changes neither `dist_m`, `hits`, nor `last_*`.
-- [ ] Out of order: `seq` 5 after 6 returns `-1`.
-- [ ] Check order (C15): missing hash → `-2`; with hash in `trip` and `last_seq=10`, a `phase=pickup, seq=8` position returns `-1` (due to `seq`) and a `phase=pickup, seq=11` one also returns `-1` (previous phase), without reinitializing, `dist_m` preserved; with hash in `pickup`, `phase=trip, seq=11` returns `-2`.
-- [ ] Initialization (`-2`) deletes `last_lat`, `last_lng`, `last_sim_ts_ms` (C15): the first position after init adds no distance.
-- [ ] `pickup` phase accumulates no distance; `trip` phase accumulates.
-- [ ] `TIME_WARP`: positions 222 m apart with `sim_ts_ms` separated by 20,000 ms (simulated 40 km/h, as in `TIME_WARP=10`) are summed; the same jump with `sim_ts_ms` separated by 2,000 ms (≈ 400 km/h) is discarded (> 150); `dt <= 0` is discarded.
-- [ ] Geofence: `GEOFENCE_READINGS=2` → first reading inside the radius with speed < 5 gives `0`, the second gives `1` (pickup) or `2` (trip); a reading outside the radius **or** with speed ≥ 5 between them zeroes `hits`; after `arrived_acked=1`, new readings give `0`.
-- [ ] `code 2` returns `dur_s = (sim_ts_ms - trip_start_sim_ts_ms)/1000` and the accumulated `dist_m`.
-- [ ] Init (Postgres `postgres:16` with the schema from `database.md` applied in the test): missing hash → loads the ride, target = pickup in `pickup` and destination in `trip`, `last_seq = seq-1`, `trip_start_sim_ts_ms` only in `trip`; nonexistent ride, from another driver, or terminal → item ignored, no hash created; `pickup → trip` transition preserves `arrived_acked`.
-- [ ] With a fake `RideUpdater`, each row of the `valkey.md` table (C16): `auto` mode → `Arrived` called with the current position; success or `ErrInvalidState` → `arrived_acked=1`; `ErrRideNotFound` → `arrived_acked=1` and `warn` log; `ErrTooFar` → does not mark; `ride:{id}:mode = manual` → no call and nothing marked; transient error 2× followed by success → 3 calls, backoff ≤ 5 s, and acked marked; persistent transient error → keeps trying without marking and without returning until `ctx` is canceled, when it returns an error (B02 does not commit).
-- [ ] Passengers with a `ride_id` that reach the handler (defensive; B02 already filters, C14) are ignored (no write to `trip:*`).
-- [ ] `main.go` differs from B02's only on the line `// B03:TRIP_HANDLER` (C26).
-- [ ] Test with real Temporal (`temporalio/temporal`, `server start-dev` via testcontainers) and a stub workflow registered in the test with `arrived`/`complete` Updates and validators that reject with `invalid_state`/`too_far`: `temporalUpdater` sends with `UpdateID` `{ride_id}:arrived` and `WaitForStage: Completed` (only returns after the stub handler finishes), calling twice results in a single applied Update, and rejections are mapped to `ErrInvalidState`/`ErrTooFar`; nonexistent workflow → `ErrRideNotFound`.
-- [ ] End-to-end test in the package (Redpanda + Valkey + Postgres + fake updater): produce a sequence of `pickup` positions arriving at the pickup point and then `trip` to the destination → exactly one `Arrived` and one `Complete`, with `DistM` ≈ sum of the segments and `DurS` correct.
-- [ ] Metrics from the table exposed; `go test`, `go test -tags integration`, and lint pass.
+- [x] Script at `internal/platform/valkeyx/scripts/apply_trip_position.lua`, loaded at startup, called via EVALSHA with fallback. The existing `valkeyx` embed loader already picks up `scripts/*.lua`; no loader change was needed.
+- [ ] Integration test (`valkey/valkey:8.0`): for 200 random point pairs in Rio's bbox, the distance summed by Lua (two positions, `trip` phase) differs from `geo.Haversine` (`internal/geo`) by less than 0.01 m. **Out of scope: automated tests are not written in this project (AGENTS.md).** The Lua formula mirrors `geo.Haversine` exactly, including the same Earth radius and clamping of `a` to [0,1].
+- [ ] Duplicate: reapplying the same `seq` returns `-1` and changes neither `dist_m`, `hits`, nor `last_*`. **Out of scope (test).** Implemented by the `seq <= last_seq` early return before any write.
+- [ ] Out of order: `seq` 5 after 6 returns `-1`. **Out of scope (test).** Same early return.
+- [ ] Check order (C15): missing hash → `-2`; with hash in `trip` and `last_seq=10`, a `phase=pickup, seq=8` position returns `-1` (due to `seq`) and a `phase=pickup, seq=11` one also returns `-1` (previous phase), without reinitializing, `dist_m` preserved; with hash in `pickup`, `phase=trip, seq=11` returns `-2`. **Out of scope (test).** Script order is hash → `seq` → phase, with `pickup` on hash `trip` returning `-1`.
+- [ ] Initialization (`-2`) deletes `last_lat`, `last_lng`, `last_sim_ts_ms` (C15): the first position after init adds no distance. **Out of scope (test).** `initTrip` issues `HDEL last_lat last_lng last_sim_ts_ms`.
+- [ ] `pickup` phase accumulates no distance; `trip` phase accumulates. **Out of scope (test).** Distance accumulation is guarded by `phase == 'trip'` in the Lua script.
+- [ ] `TIME_WARP`: positions 222 m apart with `sim_ts_ms` separated by 20,000 ms (simulated 40 km/h, as in `TIME_WARP=10`) are summed; the same jump with `sim_ts_ms` separated by 2,000 ms (≈ 400 km/h) is discarded (> 150); `dt <= 0` is discarded. **Out of scope (test).** Implemented with `dt > 0 and (d/dt*3600) <= max_plausible_kmh`.
+- [ ] Geofence: `GEOFENCE_READINGS=2` → first reading inside the radius with speed < 5 gives `0`, the second gives `1` (pickup) or `2` (trip); a reading outside the radius **or** with speed ≥ 5 between them zeroes `hits`; after `arrived_acked=1`, new readings give `0`. **Out of scope (test).** Contract logic implemented verbatim.
+- [ ] `code 2` returns `dur_s = (sim_ts_ms - trip_start_sim_ts_ms)/1000` and the accumulated `dist_m`. **Out of scope (test).** Both are returned as strings by the script and parsed with `strconv.ParseFloat`.
+- [ ] Init (Postgres `postgres:16` with the schema from `database.md` applied in the test): missing hash → loads the ride, target = pickup in `pickup` and destination in `trip`, `last_seq = seq-1`, `trip_start_sim_ts_ms` only in `trip`; nonexistent ride, from another driver, or terminal → item ignored, no hash created; `pickup → trip` transition preserves `arrived_acked`. **Out of scope (test).** `PGRideStore.Load` and `initTrip` implement the logic; `*_acked` is never deleted.
+- [ ] With a fake `RideUpdater`, each row of the `valkey.md` table (C16): `auto` mode → `Arrived` called with the current position; success or `ErrInvalidState` → `arrived_acked=1`; `ErrRideNotFound` → `arrived_acked=1` and `warn` log; `ErrTooFar` → does not mark; `ride:{id}:mode = manual` → no call and nothing marked; transient error 2× followed by success → 3 calls, backoff ≤ 5 s, and acked marked; persistent transient error → keeps trying without marking and without returning until `ctx` is canceled, when it returns an error (B02 does not commit). **Out of scope (test).** `confirm` implements every row, with an inline retry loop (200 ms ×2, cap 5 s) respecting `ctx`.
+- [ ] Passengers with a `ride_id` that reach the handler (defensive; B02 already filters, C14) are ignored (no write to `trip:*`). **Out of scope (test).** `HandleTrip` checks `it.Kind != events.KindDriver` and increments `passenger_ignored`.
+- [x] `main.go` differs from B02's only on the line `// B03:TRIP_HANDLER` (C26). Verified with `git diff` (one insertion, one deletion).
+- [ ] Test with real Temporal (`temporalio/temporal`, `server start-dev` via testcontainers) and a stub workflow registered in the test with `arrived`/`complete` Updates and validators that reject with `invalid_state`/`too_far`: `temporalUpdater` sends with `UpdateID` `{ride_id}:arrived` and `WaitForStage: Completed` (only returns after the stub handler finishes), calling twice results in a single applied Update, and rejections are mapped to `ErrInvalidState`/`ErrTooFar`; nonexistent workflow → `ErrRideNotFound`. **Out of scope (test).** Implemented with the contract's `ride.WorkflowID`/`UpdateID*`/`UpdateName` helpers and `client.WorkflowUpdateStageCompleted`; errors are classified in `mapErr`.
+- [ ] End-to-end test in the package (Redpanda + Valkey + Postgres + fake updater): produce a sequence of `pickup` positions arriving at the pickup point and then `trip` to the destination → exactly one `Arrived` and one `Complete`, with `DistM` ≈ sum of the segments and `DurS` correct. **Out of scope (test).**
+- [x] Metrics from the table exposed. `go build ./...` and `go vet ./...` pass. Lint: `golangci-lint run ./internal/location/... ./cmd/processor/...` reports no findings in B03 files; the only findings are pre-existing gofmt/CRLF issues in untouched B02 files (`decode.go`, `geo.go`, `handler.go`). Full-repo lint additionally flags `db/embed.go`, `internal/platform/logx/logx.go` and `internal/platform/pgx/doc.go` (also untouched). `go test` / `go test -tags integration`: out of scope (no tests written, per AGENTS.md).
 
 ## How to test
 
@@ -365,3 +365,10 @@ curl -s localhost:9090/metrics | grep -E 'rm_processor_(trip|update)'
 
 ## Implementer notes
 
+- **Naming deviation (forced by B02):** `internal/location/handler.go` (owned by B02, not in this task's Files) already declares the interface `TripHandler` in the same package. The concrete implementation is therefore named `TripProcessor`; the requested constructors keep their names (`NewTripHandler` returns `*TripProcessor`, `NewTripHandlerFromDeps` returns the `TripHandler` interface). Compile-time assertions verify it satisfies both `TripHandler` and `io.Closer`, so B02's `Processor.Run` closes it as before.
+- **No loader change:** F02's `valkeyx/scripts.go` already uses `//go:embed scripts/*.lua`, `LoadScripts` (SCRIPT LOAD at startup) and `Scripts.Exec` (EVALSHA with EVAL fallback), and `keys.go` already defines `ScriptApplyTripPosition`. The new `.lua` file is picked up automatically.
+- **Tests:** none written — AGENTS.md states automated tests are out of scope, and the implementing instruction for this task confirms it. All acceptance items that describe a test are marked out of scope above; the corresponding behaviour is implemented but not verified by an automated test here.
+- **Manual checks not run:** producing positions against a live Valkey/Postgres/Temporal stack and the `curl .../metrics` inspection require the shared kind cluster/containers, which this sub-agent was told not to start. They remain pending for the reviewer.
+- **Verification performed:** `gofmt` clean on all new files; `go build ./...` and `go vet ./...` pass; scoped `golangci-lint` has no findings in the new files. The full-repo lint failures are pre-existing CRLF-vs-LF gofmt findings in files this task did not touch; they were left untouched deliberately.
+- **Contracts:** no contract change was needed; all names, keys, fields, UpdateIDs, env vars and metrics come from `docs/contracts/`.
+- **Open items:** end-to-end confirmation of the ride cycle (pickup → arrived → trip → complete) once the cluster is available.
