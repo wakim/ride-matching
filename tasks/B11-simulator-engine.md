@@ -2,7 +2,7 @@
 id: B11
 title: "Simulator: engine, OSRM, sharding, batches, control API"
 track: backend
-status: review
+status: done
 assignee: "subagent-B11"
 depends_on: [F02]
 contracts: [config.md, events.md, http-api.md, valkey.md, kafka.md]

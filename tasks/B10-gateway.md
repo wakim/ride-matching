@@ -2,7 +2,7 @@
 id: B10
 title: Realtime Gateway (WebSocket)
 track: backend
-status: review
+status: done
 assignee: "subagent-B10"
 depends_on: [F02]
 contracts: [http-api.md, events.md, kafka.md, config.md]
