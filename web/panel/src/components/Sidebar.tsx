@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ScrollArea } from '~/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
+import { ThemeToggle } from '~/components/theme-toggle'
 import { OffersTab, RidesTab } from '~/features/rides'
 import { SimTab, TestsTab } from '~/features/sim'
 
@@ -21,8 +22,8 @@ export function Sidebar() {
       onValueChange={setActive}
       className="flex min-h-0 flex-1 flex-col gap-0"
     >
-      <nav aria-label="Painel" className="shrink-0 border-b px-2">
-        <TabsList className="h-10 w-full justify-start gap-1 rounded-none bg-transparent p-0">
+      <nav aria-label="Painel" className="flex shrink-0 items-center gap-1 border-b pr-1.5 pl-2">
+        <TabsList className="h-10 min-w-0 flex-1 justify-start gap-1 rounded-none bg-transparent p-0">
           {TABS.map((tab) => (
             <TabsTrigger
               key={tab.id}
@@ -33,6 +34,7 @@ export function Sidebar() {
             </TabsTrigger>
           ))}
         </TabsList>
+        <ThemeToggle />
       </nav>
       {TABS.map((tab) => (
         <TabsContent

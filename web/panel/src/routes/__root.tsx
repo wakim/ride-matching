@@ -8,6 +8,7 @@ import {
 import { Toaster } from '~/components/ui/sonner'
 import { GatewayProvider } from '~/lib/gateway-provider'
 import { PublicConfigProvider } from '~/lib/public-config'
+import { themeInitScript } from '~/lib/theme'
 import { getPublicConfig } from '~/server/functions'
 import '~/styles.css'
 
@@ -19,6 +20,7 @@ export const Route = createRootRoute({
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'ride-matching · painel' },
     ],
+    scripts: [{ children: themeInitScript }],
   }),
   component: RootComponent,
 })
