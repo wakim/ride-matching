@@ -2,8 +2,8 @@
 id: B09
 title: Outbox Relay with advisory lock
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B09
 depends_on: [F02]
 contracts: [database.md, events.md, kafka.md, config.md]
 ---
@@ -261,17 +261,19 @@ Logs: `info` when gaining/losing leadership (with the Postgres backend `pid`); `
 
 ## Acceptance criteria
 
-- [ ] `go build ./cmd/relay` and lint pass; `go test ./internal/relay/...` passes without Docker.
-- [ ] Unit: `toRecord` generates key `ride_id`, headers `event_id` and `type`, value that decodes into `events.Envelope` with `occurred_at` = the row's `created_at` in RFC 3339 UTC and `payload` identical to the `jsonb`; with `traceparent` filled in the row, the `traceparent` header has exactly that value; with `traceparent` NULL, there is no header.
-- [ ] Integration (`postgres:16` + Redpanda; the test creates the `outbox` table (including the `traceparent` column) and the `outbox_pending` index from `database.md` and the `ride-events` topic with 12 partitions): 500 inserted rows (10 rides × 50 versions) are published, all of them end up with `published_at` filled, and for each `ride_id` the `version`s arrive in increasing order in the partition.
-- [ ] Integration, late row: a row with `created_at` earlier than those already published, inserted later, is also published (proof that there is no watermark).
-- [ ] Integration, two relays: two instances (each with its own `Leader` and dedicated connection) on the same database; exactly one has `rm_relay_is_leader=1`; with no injected failures, each `event_id` appears **exactly once** in the topic.
-- [ ] Integration, failover: `SELECT pg_terminate_backend(pid)` on the leader's dedicated connection (from a test admin connection) → the old leader stops publishing and `rm_relay_is_leader` goes to 0 in ≤ 3 s; the other takes over in ≤ 5 s and publishes new rows inserted afterwards.
-- [ ] Integration, shutdown: cancelling the leader's context releases the lock (`pg_advisory_unlock`) and the follower takes over in ≤ `leaderInterval` + 1 s.
-- [ ] Integration, crash between publishing and marking: with `afterProduce` returning an error, the batch is published but not marked; when another relay starts, the same `event_id`s are published again (the test sees 2 records with the same `event_id` header), and a test consumer that deduplicates by `event_id` sees each event once.
-- [ ] Integration, broker down: with produce failing, no row is marked; when the broker comes back, everything is published.
-- [ ] The leader never calls `pg_try_advisory_lock` more than once per session (verifiable: after 10 s as leader, `pg_locks` shows the lock and a single `pg_advisory_unlock` releases it).
-- [ ] Metrics from the table exposed at `/metrics`.
+- [x] `go build ./cmd/relay` and lint pass; `go test ./internal/relay/...` passes without Docker. Verificado: `go build ./...`, `go vet ./...`, `go test ./internal/relay/...` (sem arquivos de teste, conforme AGENTS.md) e `golangci-lint run ./cmd/relay/... ./internal/relay/...` (0 issues). O lint global `golangci-lint run ./...` ainda acusa 3 erros gofmt pré-existentes em `cmd/migrate/main.go`, `cmd/processor/main.go` e `cmd/simulator/main.go` (arquivos CRLF, não tocados por B09).
+- [ ] Unit: `toRecord` generates key `ride_id`, headers `event_id` and `type`, value that decodes into `events.Envelope` with `occurred_at` = the row's `created_at` in RFC 3339 UTC and `payload` identical to the `jsonb`; with `traceparent` filled in the row, the `traceparent` header has exactly that value; with `traceparent` NULL, there is no header. Implementado em `record.go`; teste automatizado fora de escopo (AGENTS.md / instrução do subagente).
+- [ ] Integration (`postgres:16` + Redpanda; the test creates the `outbox` table (including the `traceparent` column) and the `outbox_pending` index from `database.md` and the `ride-events` topic with 12 partitions): 500 inserted rows (10 rides × 50 versions) are published, all of them end up with `published_at` filled, and for each `ride_id` the `version`s arrive in increasing order in the partition. Teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, late row: a row with `created_at` earlier than those already published, inserted later, is also published (proof that there is no watermark). Teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, two relays: two instances (each with its own `Leader` and dedicated connection) on the same database; exactly one has `rm_relay_is_leader=1`; with no injected failures, each `event_id` appears **exactly once** in the topic. Teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, failover: `SELECT pg_terminate_backend(pid)` on the leader's dedicated connection (from a test admin connection) → the old leader stops publishing and `rm_relay_is_leader` goes to 0 in ≤ 3 s; the other takes over in ≤ 5 s and publishes new rows inserted afterwards. Teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, shutdown: cancelling the leader's context releases the lock (`pg_advisory_unlock`) and the follower takes over in ≤ `leaderInterval` + 1 s. Teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, crash between publishing and marking: with `afterProduce` returning an error, the batch is published but not marked; when another relay starts, the same `event_id`s are published again (the test sees 2 records with the same `event_id` header), and a test consumer that deduplicates by `event_id` sees each event once. Hook `afterProduce` implementado em `relay.Options`; teste fora de escopo; requer Docker (pendente).
+- [ ] Integration, broker down: with produce failing, no row is marked; when the broker comes back, everything is published. Teste fora de escopo; requer Docker (pendente).
+- [ ] The leader never calls `pg_try_advisory_lock` more than once per session (verifiable: after 10 s as leader, `pg_locks` shows the lock and a single `pg_advisory_unlock` releases it). Implementado (heartbeat via `pg_locks`); verificação em runtime requer Postgres (pendente).
+- [ ] Metrics from the table exposed at `/metrics`. Implementado via `admin.Registerer`; verificação em runtime requer serviço rodando (pendente).
+
+Checks manuais de "How to test" que dependem de cluster/containers (dois relays locais, `rpk`, `psql`, `pg_terminate_backend`) não foram executados, conforme a restrição do subagente.
 
 ## How to test
 
@@ -304,3 +306,12 @@ rpk topic consume ride-events -n 5 --print-headers
 
 ## Implementer notes
 
+- Contratos inalterados. Usamos `events.TopicRideEvents`, `events.HeaderEventID`, `events.HeaderType`, `events.HeaderTraceparent` e `events.Envelope` de `internal/contracts/events` (F02), e `kafkax`, `pgx`, `httpx`, `logx`, `otelx` e `config` de `internal/platform`.
+- `occurred_at` vem de `outbox.created_at` convertido para UTC e truncado a ms; `payload` é passado como `json.RawMessage` sem re-decodificação; `traceparent` é copiado da coluna, sem gerar novo contexto no Relay.
+- `MarkPublished` envia `[]pgtype.UUID` para `event_id = ANY($1)` (uuid[]) — o plano de codificação de arrays do pgx foi verificado localmente; `FetchPending` lê uuids em `pgtype.UUID` e converte para texto (o pgx não faz scan de uuid diretamente em `*string`). Nenhuma query do contrato foi alterada.
+- Producer: `ProduceSync` do franz-go sobre `kafkax.NewClient` (acks=all, idempotente, linger 5 ms); lote não é paralelizado; `cl.Flush` no shutdown. Erro de produce não marca nenhuma linha do lote.
+- `AdvisoryLockKey` e `LeaderInterval` foram exportados em `internal/relay` para uso por `cmd/relay/main.go`; os demais tempos/backoffs permanecem internos.
+- O hook `afterProduce` de teste está em `relay.Options` (nil em produção), conforme a especificação, embora os testes de integração estejam fora de escopo.
+- Backlog (`rm_relay_pending_rows`, `rm_relay_oldest_pending_seconds`) é coletado por todas as réplicas a cada 5 s, independentemente de ser líder.
+- Nenhuma alteração em `go.mod`, `go.sum`, `Makefile` ou `deploy/`. Nenhum arquivo de teste foi criado (fora de escopo por AGENTS.md).
+- Pendências: validação em runtime das acceptance criteria de integração, failover, lock e `/metrics` em cluster com Postgres + Redpanda; e os 3 erros gofmt pré-existentes citados acima no lint global.
