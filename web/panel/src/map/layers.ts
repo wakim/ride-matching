@@ -117,15 +117,13 @@ const driverHighlightLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'driver'] as never,
   paint: {
     'circle-color': 'rgba(255, 255, 255, 0.5)',
-    'circle-radius': [
-      'case',
-      isHighlighted,
-      ['interpolate', ['linear'], ['zoom'], 10, 15, 14, 21, 16, 27],
-      0,
-    ] as never,
+    // "zoom" must be the input of a top-level interpolate/step: keep it at the
+    // top and hide the halo with the opacities when the driver is not highlighted.
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 15, 14, 21, 16, 27] as never,
+    'circle-opacity': ['case', isHighlighted, 1, 0] as never,
     'circle-stroke-color': '#0f172a',
-    'circle-stroke-width': ['case', isHighlighted, 2.5, 0] as never,
-    'circle-stroke-opacity': 0.9,
+    'circle-stroke-width': 2.5,
+    'circle-stroke-opacity': ['case', isHighlighted, 0.9, 0] as never,
   },
 }
 
