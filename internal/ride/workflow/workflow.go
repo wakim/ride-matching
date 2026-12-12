@@ -77,12 +77,21 @@ func (s *wfState) register(ctx workflow.Context) error {
 		handler   any
 		validator any
 	}{
-		{ride.UpdateAnswerOffer, s.answerOffer, validateAnswerOffer},
-		{ride.UpdateArrived, s.arrived, validateArrived},
-		{ride.UpdateStart, s.start, validateStart},
-		{ride.UpdateComplete, s.complete, validateComplete},
-		{ride.UpdateCancel, s.cancel, validateCancel},
-		{ride.UpdateSetMode, s.setMode, validateSetMode},
+		// The validator must take the same parameters as the handler without
+		// the leading workflow.Context (SDK v1.53 validateEquivalentParams),
+		// so bind the state here instead of passing it as a parameter.
+		{ride.UpdateAnswerOffer, s.answerOffer,
+			func(in ride.AnswerOfferInput) error { return validateAnswerOffer(s, in) }},
+		{ride.UpdateArrived, s.arrived,
+			func(in ride.ArrivedInput) error { return validateArrived(s, in) }},
+		{ride.UpdateStart, s.start,
+			func(in ride.StartInput) error { return validateStart(s, in) }},
+		{ride.UpdateComplete, s.complete,
+			func(in ride.CompleteInput) error { return validateComplete(s, in) }},
+		{ride.UpdateCancel, s.cancel,
+			func(in ride.CancelInput) error { return validateCancel(s, in) }},
+		{ride.UpdateSetMode, s.setMode,
+			func(in ride.SetModeInput) error { return validateSetMode(s, in) }},
 	}
 	for _, u := range updates {
 		if err := workflow.SetUpdateHandlerWithOptions(ctx, u.name, u.handler,
