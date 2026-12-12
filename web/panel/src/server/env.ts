@@ -4,6 +4,7 @@ export interface PanelEnv {
   gatewayWsUrl: string
   simulatorUrl: string
   workerAdminUrl: string
+  osrmUrl: string
   port: number
 }
 
@@ -12,6 +13,7 @@ const DEFAULTS: PanelEnv = {
   gatewayWsUrl: 'ws://localhost:18083/ws',
   simulatorUrl: 'http://simulator.rm.svc:8080',
   workerAdminUrl: 'http://worker.rm.svc:9090',
+  osrmUrl: 'http://osrm.rm.svc:5000',
   port: 3000,
 }
 
@@ -39,6 +41,7 @@ export function readEnv(): PanelEnv {
     gatewayWsUrl: readUrl('GATEWAY_WS_URL', DEFAULTS.gatewayWsUrl),
     simulatorUrl: readUrl('SIMULATOR_URL', DEFAULTS.simulatorUrl),
     workerAdminUrl: readUrl('WORKER_ADMIN_URL', DEFAULTS.workerAdminUrl),
+    osrmUrl: readUrl('OSRM_URL', DEFAULTS.osrmUrl),
     port,
   }
 }

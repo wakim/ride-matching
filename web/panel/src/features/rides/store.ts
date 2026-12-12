@@ -1,14 +1,19 @@
 import { create } from 'zustand'
 import type { LatLng, RideMode } from '~/lib/contracts'
 import { haversine } from '~/lib/geo'
+import type { RoutePreview } from '~/lib/route'
 
 export type SelectionPhase = 'passenger' | 'dest' | 'confirm'
+export type RouteStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 export interface RideSelection {
   passengerId: number
   pickup: LatLng
   dest?: LatLng
   distanceM?: number
+  /** OSRM preview for pickup→dest; absent while loading or when OSRM fails. */
+  route?: RoutePreview
+  routeStatus: RouteStatus
   /** Created once per selection and reused on every retry of that request. */
   idempotencyKey: string
   phase: SelectionPhase
@@ -26,6 +31,8 @@ export interface RidesFeatureState {
   stopRequesting: () => void
   selectPassenger: (passengerId: number, pickup: LatLng, key?: string) => void
   setDestination: (dest: LatLng) => void
+  setRoute: (route: RoutePreview) => void
+  setRouteError: () => void
   clearSelection: () => void
   markRequested: (rideId: string) => void
   addPending: (rideId: string, since: number) => void
@@ -59,7 +66,7 @@ export function newSelection(
   pickup: LatLng,
   idempotencyKey: string,
 ): RideSelection {
-  return { passengerId, pickup, idempotencyKey, phase: 'dest' }
+  return { passengerId, pickup, idempotencyKey, phase: 'dest', routeStatus: 'idle' }
 }
 
 export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
@@ -82,16 +89,32 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   setDestination: (dest) =>
     set((state) => {
       const selection = state.selection
-      if (!selection || selection.phase !== 'dest') return state
+      if (!selection || (selection.phase !== 'dest' && selection.phase !== 'confirm')) return state
       return {
         selection: {
           ...selection,
           dest,
           distanceM: haversine(selection.pickup, dest),
+          route: undefined,
+          routeStatus: 'loading',
           phase: 'confirm',
         },
       }
     }),
+
+  setRoute: (route) =>
+    set((state) =>
+      state.selection
+        ? { selection: { ...state.selection, route, routeStatus: 'ready' } }
+        : state,
+    ),
+
+  setRouteError: () =>
+    set((state) =>
+      state.selection
+        ? { selection: { ...state.selection, route: undefined, routeStatus: 'error' } }
+        : state,
+    ),
 
   clearSelection: () => set({ selection: null }),
 
