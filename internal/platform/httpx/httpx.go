@@ -35,9 +35,10 @@ type Admin struct {
 	Registerer prometheus.Registerer
 	Mux        *http.ServeMux
 
-	addr   string
-	checks []Check
-	server *http.Server
+	addr         string
+	checks       []Check
+	server       *http.Server
+	readyHandler http.HandlerFunc
 }
 
 // NewAdmin creates an admin server with /healthz, /readyz and /metrics.
@@ -57,7 +58,10 @@ func NewAdmin(service, addr string, checks ...Check) *Admin {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("GET /readyz", a.readyz)
+	a.readyHandler = a.readyz
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		a.readyHandler(w, r)
+	})
 	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
 	a.server = &http.Server{Addr: addr, Handler: mux}
 	return a
@@ -66,6 +70,15 @@ func NewAdmin(service, addr string, checks ...Check) *Admin {
 // AddCheck registers an extra readiness check.
 func (a *Admin) AddCheck(c Check) {
 	a.checks = append(a.checks, c)
+}
+
+// SetReadyHandler replaces the /readyz handler. It must be called before the
+// admin server starts. A nil handler restores the default implementation.
+func (a *Admin) SetReadyHandler(h http.HandlerFunc) {
+	if h == nil {
+		h = a.readyz
+	}
+	a.readyHandler = h
 }
 
 // Server returns the underlying HTTP server so a main can pass it to Run.
