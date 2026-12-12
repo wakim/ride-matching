@@ -25,6 +25,13 @@ var nonRetryable = []string{
 	ride.ErrTypeInvalidState,
 }
 
+// handlerAO returns ctx with the default activity options. Update handlers
+// run in their own coroutine from the workflow root context, so they do not
+// inherit the options set on the main body's context in RideWorkflow.
+func handlerAO(ctx workflow.Context) workflow.Context {
+	return workflow.WithActivityOptions(ctx, defaultAO())
+}
+
 func defaultAO() workflow.ActivityOptions {
 	return workflow.ActivityOptions{
 		TaskQueue:              ride.TaskQueue,
