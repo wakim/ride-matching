@@ -1,0 +1,34 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: processor
+  namespace: rm
+  labels: { app.kubernetes.io/part-of: ride-matching, service: processor }
+spec:
+  scaleTargetRef:
+    name: processor                   # I06 Deployment
+  minReplicaCount: 1
+  maxReplicaCount: 12                 # = locations partitions (kafka.md)
+  pollingInterval: 10
+  cooldownPeriod: 60
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
+          policies: [{ type: Pods, value: 2, periodSeconds: 30 }]
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{ type: Pods, value: 4, periodSeconds: 15 }]
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: redpanda.rm-infra.svc:9092
+        consumerGroup: processor
+        topic: locations
+        lagThreshold: "1000"          # target lag per replica (config.md, C25)
+        activationLagThreshold: "0"
+        offsetResetPolicy: latest     # same as the consumer (kafka.md: latest the first time)
+        allowIdleConsumers: "false"   # never more replicas than partitions
+        scaleToZeroOnInvalidOffset: "false"
+        limitToPartitionsWithLag: "false"

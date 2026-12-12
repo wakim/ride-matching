@@ -1,0 +1,22 @@
+# KEDA (kedacore/keda) values - see tasks/I08-keda.md.
+# watchNamespace empty = watch all namespaces (ScaledObjects live in rm).
+watchNamespace: ""
+
+resources:
+  operator:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  metricServer:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+  webhooks:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+# keda_* metrics (operator and metrics server) on port 8080; scrape with a
+# PodMonitor only when kube-prometheus-stack is present.
+prometheus:
+  operator:
+    enabled: true
+  metricServer:
+    enabled: true
