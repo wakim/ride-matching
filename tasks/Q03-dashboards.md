@@ -2,8 +2,8 @@
 id: Q03
 title: "Grafana dashboards and alerts"
 track: quality
-status: todo
-assignee: ""
+status: review
+assignee: subagent-Q03
 depends_on: [I07]
 contracts: [config.md, kafka.md, temporal.md, valkey.md]
 ---
@@ -244,3 +244,35 @@ kubectl -n rm-obs port-forward svc/kps-prometheus 9091:9090   # Service name acc
 
 ## Implementer notes
 
+Implementado no worktree `rm-Q03`, branch `task/Q03-dashboards` (assignee `subagent-Q03`). Apenas `deploy/observability/dashboards/**`, `deploy/observability/rules/**` e este arquivo foram alterados; nenhum contrato mudou.
+
+Os itens de "Acceptance criteria" ficaram desmarcados de propósito: todos dependem do cluster/Grafana (ou de ferramentas que não existem nesta máquina). O que foi verificado localmente está abaixo.
+
+### Arquivos
+- `dashboards/{overview,kafka-lag,matching,locks-fence,gateway,simulator}.json` - Grafana 11 (schemaVersion 39), `uid` `rm-<nome>`, título `RM · <Nome>`, tag `ride-matching`, `refresh: 5s`, janela `now-15m`, datasource fixo `{"type":"prometheus","uid":"prometheus"}`.
+- `dashboards/check.sh` - valida JSON, `uid rm-*` único, `id` null, datasources permitidos e compara os `rm_*` usados nas expressões com `metrics.txt`.
+- `dashboards/metrics.txt` - 81 nomes extraídos das expressões (sufixos `_bucket`/`_sum`/`_count` incluídos, como o regex do `check.sh`).
+- `rules/ride-matching.yaml` - PrometheusRule (namespace `rm-obs`), 4 grupos e 10 alertas.
+- `rules/tests/ride-matching.test.yaml` - 7 casos / 12 checagens de alerta: sem líder, um líder, dois líderes, lag 6000 por 3 min (dispara) vs 1 min (não), 10 vs 3 fence perdidos em 5 min.
+- `rules/check.sh` - extrai `.spec` com yq, roda `promtool check rules` e `promtool test rules`.
+
+### Decisões e ajustes
+- A query `label_values(up{namespace="rm"}, service)` do §1 não funciona: `up` não tem label `service` (o PodMonitor de `deploy/helm/service/templates/podmonitor.yaml` não faz relabeling). As variáveis usam `label_values({__name__=~"rm_.*", namespace="rm"}, service)` e o painel "Serviços up" agrega `up` por `job` (`rm/<serviço>`), o rótulo que existe. O resto segue o §3.
+- `dashboards/check.sh` ignora o datasource embutido `-- Grafana --` das annotations; qualquer outro datasource fora de `prometheus`/`${datasource}`/`tempo` é erro.
+- Sem data link para o Tempo: os histogramas `rm_*` são do client Go padrão e não gravam exemplars; `"exemplar": true` foi setado nos alvos de latência, mas linkar o valor de latência ao Tempo seria enganoso. O uid `tempo` continua sendo o único não-Prometheus permitido.
+- Stats de contadores raros usam `or vector(0)` para mostrar 0 antes do primeiro evento. Painéis com múltiplas séries (CounterVec/GaugeVec sem filhos) ainda mostram "No data" até o primeiro evento com label - não dá para verificar sem cluster.
+- `redpanda_kafka_consumer_group_lag_sum{redpanda_group=...}` foi mantido como no §3; o nome depende da versão do Redpanda e precisa ser conferido em `/public_metrics` no cluster.
+- Nenhum nome de métrica foi inventado: os 81 nomes vêm das métricas já mergeadas no código.
+
+### Verificação local (feita)
+- JSON dos 6 dashboards válido (`ConvertFrom-Json`); checagem equivalente ao `check.sh` (sem jq): 6 uids únicos, `id` null, datasources só `prometheus`/`tempo` (fora a annotation embutida), `metrics.txt` em dia com as expressões.
+- Reconciliação contra o código do worktree: todo nome base de `metrics.txt` existe em `internal/*/metrics.go` ou `internal/platform/httpx` (nenhum divergente).
+- YAML das regras e dos testes parseado com `go.yaml.in/yaml/v3`: 4 grupos, 10 alertas, 7 casos, 12 checagens; expressões com parênteses/chaves balanceados.
+- `bash -n` nos dois `check.sh`.
+
+### Pendente (cluster/Grafana - não executado neste ambiente)
+- `dashboards/check.sh` com jq e `rules/check.sh` com promtool/yq: jq, yq, promtool e docker não estão instalados nesta máquina e não há rede para baixá-los. Falta rodar `promtool check rules` + `promtool test rules`.
+- `tilt up` e a pasta `ride-matching` no Grafana; `Prometheus → Alerts` com os 10 alertas.
+- Reconciliação real com `curl :9090/metrics` de cada serviço e com `/public_metrics` do Redpanda.
+- Demonstrações: `make chaos-relay` (líder no `locks-fence`), `k6 run loadtest/ingest.js` (lag no `kafka-lag`) e pause de 35 s (`rm_worker_pause_active` + `reserve_total{result="taken"}`).
+- Nenhum painel "No data" no M4 com o simulador rodando.

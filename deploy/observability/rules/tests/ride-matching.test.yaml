@@ -1,0 +1,136 @@
+# promtool unit tests for the ride-matching alerts.
+#
+# rule_files is rewritten by check.sh to the .spec extracted from the
+# PrometheusRule (promtool does not understand the CRD), so run them with:
+#   ./check.sh
+rule_files:
+  - ride-matching.rules.yaml
+evaluation_interval: 1m
+
+tests:
+  # RmRelayNoLeader: both pods report 0 -> no leader.
+  - interval: 1m
+    input_series:
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '0x10'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-1"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RmRelayNoLeader
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: relay
+            exp_annotations:
+              summary: "Nenhum relay publicando: eventos presos no outbox"
+              description: "Nenhum pod do relay segura o advisory lock do Postgres; eventos do outbox não chegam ao ride-events."
+              dashboard: "/d/rm-locks-fence"
+      - eval_time: 1m
+        alertname: RmRelayTwoLeaders
+        exp_alerts: []
+
+  # One leader is the healthy state: neither alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-1"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RmRelayNoLeader
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: RmRelayTwoLeaders
+        exp_alerts: []
+
+  # RmRelayTwoLeaders: both pods report 1.
+  - interval: 1m
+    input_series:
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-1"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RmRelayNoLeader
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: RmRelayTwoLeaders
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: relay
+            exp_annotations:
+              summary: "Dois relays líderes (impossível; ADR-04)"
+              description: "Mais de um pod do relay reporta liderança; o advisory lock deveria permitir apenas um publicador."
+              dashboard: "/d/rm-locks-fence"
+
+  # RmProcessorLagHigh: 6000 for 3 min fires (for: 2m); critical still pending.
+  - interval: 1m
+    input_series:
+      - series: 'rm_processor_lag_records{service="processor", pod="processor-0", partition="0"}'
+        values: '6000x5'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RmProcessorLagHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: processor
+            exp_annotations:
+              summary: "Processor com lag alto: geofence e GEO desatualizados"
+              description: "O consumer group processor está mais de 5000 registros atrás do high watermark há 2 minutos; posições chegam atrasadas ao geofence e ao GEO dos drivers."
+              dashboard: "/d/rm-kafka-lag"
+      - eval_time: 3m
+        alertname: RmProcessorLagCritical
+        exp_alerts: []
+
+  # 6000 for only 1 min is not enough for RmProcessorLagHigh (for: 2m).
+  - interval: 1m
+    input_series:
+      - series: 'rm_processor_lag_records{service="processor", pod="processor-0", partition="0"}'
+        values: '6000x5'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RmProcessorLagHigh
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: RmProcessorLagCritical
+        exp_alerts: []
+
+  # RmFenceLostSpike: 10 increments in 5 min (> 5) fires.
+  - interval: 1m
+    input_series:
+      - series: 'rm_worker_fence_lost_total{service="worker", pod="worker-0"}'
+        values: '0+2x10'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RmFenceLostSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: worker
+            exp_annotations:
+              summary: "Muitas confirmações com fence perdido"
+              description: "Mais de 5 confirmações afetaram 0 linhas no Postgres em 5 minutos: contenção alta ou worker lento."
+              dashboard: "/d/rm-locks-fence"
+
+  # Only 3 lost fences in 5 min: below the threshold.
+  - interval: 1m
+    input_series:
+      - series: 'rm_worker_fence_lost_total{service="worker", pod="worker-0"}'
+        values: '0 0 0 1 1 1 1'
+      - series: 'rm_relay_is_leader{service="relay", pod="relay-0"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RmFenceLostSpike
+        exp_alerts: []

@@ -1,0 +1,122 @@
+# PrometheusRule with the ride-matching alerts. Applied by the obs-extras
+# resource (I07 loader) from deploy/observability/rules/*.yaml; the promtool
+# tests live in tests/ so they are not applied as manifests.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ride-matching
+  namespace: rm-obs
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  groups:
+    - name: ride-matching.kafka
+      rules:
+        - alert: RmProcessorLagHigh
+          # Redpanda is the primary source; rm_processor_lag_records is the
+          # alternative when the consumer group metric is not exposed.
+          expr: 'sum(redpanda_kafka_consumer_group_lag_sum{redpanda_group="processor"}) > 5000 or sum(rm_processor_lag_records) > 5000'
+          for: 2m
+          labels:
+            severity: warning
+            service: processor
+          annotations:
+            summary: "Processor com lag alto: geofence e GEO desatualizados"
+            description: "O consumer group processor está mais de 5000 registros atrás do high watermark há 2 minutos; posições chegam atrasadas ao geofence e ao GEO dos drivers."
+            dashboard: "/d/rm-kafka-lag"
+        - alert: RmProcessorLagCritical
+          expr: 'sum(redpanda_kafka_consumer_group_lag_sum{redpanda_group="processor"}) > 50000 or sum(rm_processor_lag_records) > 50000'
+          for: 5m
+          labels:
+            severity: critical
+            service: processor
+          annotations:
+            summary: "Processor não acompanha a ingestão"
+            description: "Lag acima de 50000 registros por 5 minutos: o processamento de posições está muito atrasado em relação à ingestão."
+            dashboard: "/d/rm-kafka-lag"
+        - alert: RmGatewayLagHigh
+          expr: 'max by (redpanda_group) (redpanda_kafka_consumer_group_lag_sum{redpanda_group=~"gateway-.*"}) > 2000'
+          for: 2m
+          labels:
+            severity: warning
+            service: gateway
+          annotations:
+            summary: "Gateway com lag: o painel vê posições atrasadas"
+            description: "Um consumer group gateway-<POD_NAME> está mais de 2000 registros atrás; as posições enviadas ao painel ficam velhas."
+            dashboard: "/d/rm-gateway"
+        - alert: RmProcessorBadMessages
+          expr: 'sum(rate(rm_processor_bad_messages_total[5m])) > 0'
+          for: 5m
+          labels:
+            severity: warning
+            service: processor
+          annotations:
+            summary: "Mensagens inválidas em locations"
+            description: "O processor está descartando mensagens de locations que não decodificam ou não validam."
+            dashboard: "/d/rm-kafka-lag"
+    - name: ride-matching.relay
+      rules:
+        - alert: RmRelayNoLeader
+          expr: 'sum(rm_relay_is_leader) < 1 or absent(rm_relay_is_leader)'
+          for: 30s
+          labels:
+            severity: critical
+            service: relay
+          annotations:
+            summary: "Nenhum relay publicando: eventos presos no outbox"
+            description: "Nenhum pod do relay segura o advisory lock do Postgres; eventos do outbox não chegam ao ride-events."
+            dashboard: "/d/rm-locks-fence"
+        - alert: RmRelayTwoLeaders
+          expr: 'sum(rm_relay_is_leader) > 1'
+          for: 0m
+          labels:
+            severity: critical
+            service: relay
+          annotations:
+            summary: "Dois relays líderes (impossível; ADR-04)"
+            description: "Mais de um pod do relay reporta liderança; o advisory lock deveria permitir apenas um publicador."
+            dashboard: "/d/rm-locks-fence"
+        - alert: RmOutboxStuck
+          expr: 'max(rm_relay_oldest_pending_seconds) > 30'
+          for: 1m
+          labels:
+            severity: warning
+            service: relay
+          annotations:
+            summary: "Evento pendente há mais de 30 s no outbox"
+            description: "A linha mais antiga não publicada do outbox tem mais de 30 segundos; o relay pode estar lento ou parado."
+            dashboard: "/d/rm-locks-fence"
+    - name: ride-matching.matching
+      rules:
+        - alert: RmFenceLostSpike
+          expr: 'sum(increase(rm_worker_fence_lost_total[5m])) > 5'
+          for: 0m
+          labels:
+            severity: warning
+            service: worker
+          annotations:
+            summary: "Muitas confirmações com fence perdido"
+            description: "Mais de 5 confirmações afetaram 0 linhas no Postgres em 5 minutos: contenção alta ou worker lento."
+            dashboard: "/d/rm-locks-fence"
+    - name: ride-matching.simulator
+      rules:
+        - alert: RmSimConflicts
+          expr: 'sum(increase(rm_sim_ride_conflicts_total[10m])) > 0'
+          for: 0m
+          labels:
+            severity: critical
+            service: simulator
+          annotations:
+            summary: "Carro recebeu duas corridas ativas (possível double-match)"
+            description: "O simulador viu DriverAssigned para um carro que já seguia outra corrida ativa."
+            dashboard: "/d/rm-simulator"
+        - alert: RmSimIngestFailing
+          expr: 'sum(rate(rm_sim_ingest_errors_total[1m])) > 0'
+          for: 2m
+          labels:
+            severity: warning
+            service: simulator
+          annotations:
+            summary: "Simulador não consegue enviar ao Ingest"
+            description: "O simulador está acumulando erros de envio de posições ao Ingest há 2 minutos."
+            dashboard: "/d/rm-simulator"
