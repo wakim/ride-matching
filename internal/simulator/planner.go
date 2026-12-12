@@ -12,7 +12,13 @@ type routeReq struct {
 	Gen      uint64
 	From     geo.LatLng
 	To       geo.LatLng
+	Kind     GoalKind
 }
+
+// maxRoamSnapM is how far a cruise destination may be from the route's last
+// point (the OSRM snap) before it is discarded: beyond this it is not a
+// street destination but water, forest or another off-road area.
+const maxRoamSnapM = 100.0
 
 type routeRes struct {
 	DriverID int
@@ -67,7 +73,16 @@ func (p *Planner) Start(ctx context.Context) {
 					} else {
 						route, err = p.router.Route(ctx, req.From, req.To)
 						if err == nil && route != nil {
-							route, err = NewRouteTo(route.Points, route.SpeedsMS, req.To)
+							switch {
+							case req.Kind == GoalTarget:
+								// A ride target is an exact point (pickup or trip
+								// destination): keep the stretch from the road to it.
+								route, err = NewRouteTo(route.Points, route.SpeedsMS, req.To)
+							case geo.Haversine(route.Points[len(route.Points)-1], req.To) > maxRoamSnapM:
+								// The cruise destination is not on a street: draw
+								// another one instead of driving off the road to it.
+								route, err = nil, ErrNoRoute
+							}
 						}
 					}
 					select {
