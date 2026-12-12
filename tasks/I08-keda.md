@@ -2,7 +2,7 @@
 id: I08
 title: KEDA and ScaledObjects
 track: infra
-status: review
+status: done
 assignee: subagent-I08
 depends_on: [I01]
 contracts: [kafka.md, temporal.md, config.md]

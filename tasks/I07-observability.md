@@ -2,7 +2,7 @@
 id: I07
 title: Prometheus, Grafana, Tempo, OTel Collector
 track: infra
-status: review
+status: done
 assignee: subagent-I07
 depends_on: [I01]
 contracts: [config.md]

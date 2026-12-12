@@ -2,7 +2,7 @@
 id: I03
 title: Postgres, migrations, seed and Job cmd/migrate
 track: infra
-status: review
+status: done
 assignee: subagent-I03
 depends_on: [I01, F02]
 contracts: [database.md, config.md]

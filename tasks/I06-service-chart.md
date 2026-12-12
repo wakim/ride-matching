@@ -2,7 +2,7 @@
 id: I06
 title: Generic Helm chart, values for all services, builds in Tilt
 track: infra
-status: review
+status: done
 assignee: subagent-I06
 depends_on: [I01]
 contracts: [config.md, kafka.md, http-api.md]
