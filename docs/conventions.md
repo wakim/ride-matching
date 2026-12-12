@@ -3,7 +3,7 @@
 ## Repository layout
 
 ```
-go.mod                         module ridematching (Go 1.23)
+go.mod                         module ridematching (Go 1.27)
 Makefile                       common targets (see below)
 Tiltfile                       development in kind
 cmd/
@@ -58,7 +58,7 @@ Each task lists under "Files" what it may create or change. Outside that list, o
 
 ## Go
 
-- Go 1.23, `log/slog`, `context` in every function with I/O, no global state beyond `main`.
+- Go 1.27, `log/slog`, `context` in every function with I/O, no global state beyond `main`.
 - Libraries: `github.com/twmb/franz-go`, `github.com/valkey-io/valkey-go`, `github.com/jackc/pgx/v5`, `go.temporal.io/sdk`, `github.com/golang-jwt/jwt/v5`, `github.com/coder/websocket`, `github.com/google/uuid`, `go.opentelemetry.io/otel`, `github.com/prometheus/client_golang`, `github.com/testcontainers/testcontainers-go`, `github.com/stretchr/testify`.
 - Errors with `fmt.Errorf("contexto: %w", err)`. Domain errors as `var ErrX = errors.New(...)` variables.
 - Each `main` reads config with `internal/platform/config`, starts the admin server (`/healthz`, `/readyz`, `/metrics`) and handles `SIGTERM` with graceful shutdown (max. 20 s).
