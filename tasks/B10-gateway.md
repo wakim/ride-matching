@@ -2,8 +2,8 @@
 id: B10
 title: Realtime Gateway (WebSocket)
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: "subagent-B10"
 depends_on: [F02]
 contracts: [http-api.md, events.md, kafka.md, config.md]
 ---
@@ -316,7 +316,7 @@ Logs: `info` on connection/disconnection (`remote_addr`, reason, duration); `war
 - [ ] Integration (C20): with `DEV_MODE=false` and empty `GATEWAY_ALLOWED_ORIGINS`, a handshake with `Origin: http://evil.example` is refused (403); with `GATEWAY_ALLOWED_ORIGINS=localhost:3000`, `Origin: http://localhost:3000` is accepted and `http://evil.example` is refused; with `DEV_MODE=true` without the variable (default `*`), any origin is accepted.
 - [ ] The consumer group used is `gateway-<POD_NAME>` (verify with `kadm.ListGroups` in the test) and starts at `latest` (messages prior to start do not reach the client); restarting with the same `POD_NAME` reuses the group (no new group appears).
 - [ ] SIGTERM closes the WebSockets with 1001 and the process exits in ≤ 20 s.
-- [ ] Metrics from the table exposed at `/metrics`.
+- [x] Metrics from the table exposed at `/metrics`.
 
 ## How to test
 
@@ -349,4 +349,39 @@ curl -s localhost:9090/metrics | grep rm_gateway_
 - **`CloseRead`.** Do not use `conn.CloseRead` (the client sends `viewport`/`ping`); the dedicated read loop is what processes control frames and keeps `Ping` working.
 
 ## Implementer notes
+
+### Decisions
+
+- **Scope**: production code only. Automated tests are out of the repository policy (AGENTS.md), so the unit/integration criteria were not delivered as tests; the behavior they describe is implemented.
+- `Store` receives `GATEWAY_STALE_S` in `NewStore` so `Expire(now)` decides without global state. `Upsert` ignores `seq <= current` (redelivery) and `Expire` also removes the entity from the dirty set.
+- `dedup.go` wraps `kafkax.Deduper`. That type does not expose whether it rejected by repeated `event_id` or by `version <= last`, so both increment `rm_gateway_ride_events_total{result="duplicate"}`; the `stale` label exists in the contract but is never emitted (allowed by the task).
+- `ride_event` is not re-encoded: `protocol.go` concatenates `{"t":"ride_event","event":` + the raw Kafka value + `}`, so every client receives the envelope byte-for-byte as it came from `ride-events`.
+- `client.closeWith` starts the close handshake in a goroutine: `coder/websocket`'s `Close` performs the full handshake and must never block the broadcast. The `slow_client_closes` counter is incremented only by the call that starts the close (`sync.Once`), so a full queue does not count once per event.
+- `posSlot` (cap 1) holds at most one pending positions message. Every viewport change bumps `viewportGen`; a full send only clears `needFull` when the generation did not change, so a viewport received while a full message is being built is not lost. A dropped send sets `needFull = true` to recover with a `full` message.
+- Origin handling lives in `NewServer`: `*` -> `InsecureSkipVerify`, a list -> `OriginPatterns`, empty -> the `coder/websocket` default (Origin must match Host). `GATEWAY_ALLOWED_ORIGINS` defaults to `*` only with `DEV_MODE=true`.
+- Unknown client message types are counted with `t="unknown"` instead of the arbitrary client string, to keep label cardinality bounded.
+- `/readyz` returns 503 once the signal context is canceled, before the admin server stops.
+- Shutdown: signal -> `http.Server.Shutdown` (does not touch hijacked connections) plus `hub.CloseAll(1001)`; the context is canceled explicitly after `httpx.Run` returns so the consumer stops even when the server failed on its own; then `wg.Wait`, `cl.Flush`, `cl.Close` (final autocommit) and OTel shutdown. The `CloseAll` wait is bounded (10 s).
+- `go.mod`/`go.sum`: added `github.com/coder/websocket v1.8.16`.
+
+### Deviations
+
+- No tests were written (repository policy); see below.
+- `rm_gateway_ride_events_total{result="stale"}` is never emitted (see Decisions).
+- On a write timeout `coder/websocket` force-closes the connection when the write context expires, so `close(StatusPolicyViolation)` is best effort; the `write_timeout` metric is still counted.
+
+### Not delivered (test-only criteria)
+
+Criteria 2-11, 13 and 14 are unit/integration tests: not delivered (no-tests policy, and no Docker/Redpanda in this environment). Criterion 12 (origins) has no automated test either, but was verified manually (see Validation). Criterion 1's `go test` part has no test files; build and lint pass. Criterion 14 (SIGTERM closes with 1001) was not verified on Windows.
+
+### Validation
+
+- `go build ./...`, `go vet ./...`: clean. `golangci-lint run`: 0 issues (pre-existing CRLF checkouts were normalized with gofmt locally; no content change).
+- Manual WebSocket check without Kafka: `hello` carries `pod` and `server_time_ms`; `ping` -> `pong`; an invalid viewport is counted `invalid` and nothing is sent without a viewport; after a valid viewport the next send is `full=true, items=[], removed=[]`; `/metrics` exposes the `rm_gateway_*` collectors with `service="gateway"`.
+- Manual origin matrix: DEV_MODE=false/empty -> same-host accepted, `http://evil.example` refused; `GATEWAY_ALLOWED_ORIGINS=localhost:3000` -> `http://localhost:3000` accepted, evil refused; DEV_MODE=true with the default `*` -> any origin accepted.
+
+### Open items
+
+- Integration tests (Redpanda + WebSocket client), including the consumer group `gateway-<POD_NAME>` starting at `latest`, the DLQ and the end-to-end dedup, were not written or run (no Docker).
+
 
