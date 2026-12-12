@@ -35,7 +35,7 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 Useful variables: `KIND_CLUSTER` (default `rm`), `CONTAINER` (default `docker` if
 present, else `podman`), `IMAGE_TAG` (default `dev`), `OSRM` (default `1`),
 `HELM_TIMEOUT` (default `10m`), `SERVICE_WAIT_TIMEOUT` (default `5m`),
-`OSRM_TIMEOUT` (default `60m`), `PANEL` (default `1`; `PANEL=0` skips the panel
+`TEMPORAL_TIMEOUT` (default `15m`), `OSRM_TIMEOUT` (default `60m`), `PANEL` (default `1`; `PANEL=0` skips the panel
 image and release), `IMAGES` (default `auto`: rebuild only when the git state,
 cluster, tag, panel or SVC changed since the last build; `IMAGES=0` always
 reuses the loaded images, `IMAGES=1` always rebuilds) and `SVC` (only that
@@ -51,7 +51,7 @@ namespaces + rm-dev secret
   redpanda (Helm 5.9.15) -> redpanda-topics Job
   postgres (Bitnami OCI 16.7.27) -> migrate Job (Helm hook)
   valkey (plain manifest)
-  temporal (task I05: not implemented yet, skipped with a warning)
+  temporal (Helm 1.9.0)
   metrics-server (3.13.1), keda (2.18.3) -> ScaledObjects
   kube-prometheus-stack (96.2.1) -> tempo (3.2.2) -> otel-collector (0.184.3)
     -> loki (22.0.1) -> alloy (1.16.1)
@@ -72,6 +72,7 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | redpanda | redpanda/redpanda | 5.9.15 | deploy/infra/redpanda/values.yaml |
 | postgres | oci://registry-1.docker.io/bitnamicharts/postgresql | 16.7.27 | deploy/infra/postgres/values.yaml |
 | migrate | deploy/infra/postgres/migrate | local | image ridematching/migrate:dev |
+| temporal | temporal/temporal | 1.9.0 | deploy/infra/temporal/values.yaml |
 | metrics-server | metrics-server/metrics-server | 3.13.1 | deploy/infra/keda/metrics-server-values.yaml |
 | keda | kedacore/keda | 2.18.3 | deploy/infra/keda/values.yaml |
 | kps | prometheus-community/kube-prometheus-stack | 96.2.1 | deploy/observability/kps-values.yaml |
@@ -90,7 +91,7 @@ endpoints is skipped):
 |---|---|---|---|
 | postgres | 15432 | 5432 | rm-infra |
 | redpanda-console | 8080 | 8080 | rm-infra |
-| temporal-ui | 8233 | 8080 | rm-infra |
+| temporal-web | 8233 | 8080 | rm-infra |
 | kps-grafana (admin/admin) | 3001 | 80 | rm-obs |
 | osrm | 5000 | 5000 | rm |
 | ingest | 18081 | 8080 | rm |
@@ -107,12 +108,13 @@ browse topics and messages in the browser use Redpanda Console at
 
 ## Temporal
 
-Temporal (task I05) is not implemented yet: `deploy/infra/temporal/` does not exist, so
-`make up` prints a skip message. When I05 lands, add its Helm release to `infra()` in
-`deploy/kind/dev.sh` (before the observability block and before the services), and add
-`temporal-frontend` to the port-forward table if it exposes a UI. The ScaledObject of the
-worker already points at `temporal-frontend.rm-infra.svc:7233` and stays not-ready until
-Temporal exists; that is expected and does not fail the install.
+Temporal server and UI are installed by `infra()` in `deploy/kind/dev.sh`
+(`temporal/temporal` 1.9.0, values in `deploy/infra/temporal/values.yaml`, timeout
+`TEMPORAL_TIMEOUT`, default `15m`). It persists to the Postgres from I03
+(`temporal` and `temporal_visibility` databases) and creates the `default`
+namespace. The services that depend on it (`rideapi`, `worker`, `processor`) are
+only installed with `--wait` once `temporal-frontend` exists. The UI is forwarded at
+`http://localhost:8233` by `make forwards`.
 
 ## Adding a component
 

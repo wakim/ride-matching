@@ -78,6 +78,7 @@ repos() {
   helm repo add --force-update grafana-community https://grafana-community.github.io/helm-charts
   helm repo add --force-update grafana https://grafana.github.io/helm-charts
   helm repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+  helm repo add --force-update temporal https://go.temporal.io/helm-charts
   helm repo add --force-update kedacore https://kedacore.github.io/charts
   helm repo add --force-update metrics-server https://kubernetes-sigs.github.io/metrics-server/
   helm repo update
@@ -170,13 +171,14 @@ apply_job() { # file namespace name timeout
   kubectl -n "$ns" wait --for=condition=complete "job/$name" --timeout="$timeout"
 }
 
-temporal_placeholder() {
-  if [ -e deploy/infra/temporal ]; then
-    warn "deploy/infra/temporal exists but has no Helm-only install step yet."
-    warn "Add its helm release to infra() in deploy/kind/dev.sh (task I05) before the services."
-  else
-    log "temporal: not implemented yet (task I05) - skipping"
+temporal() {
+  if [ ! -f deploy/infra/temporal/values.yaml ]; then
+    log "temporal: deploy/infra/temporal/values.yaml not found - skipping"
+    return
   fi
+  log "temporal"
+  helm_up temporal temporal/temporal rm-infra --version 1.9.0 \
+    -f deploy/infra/temporal/values.yaml --wait --timeout "${TEMPORAL_TIMEOUT:-15m}"
 }
 
 infra() {
@@ -199,7 +201,7 @@ infra() {
   kubectl apply -f deploy/infra/valkey/valkey.yaml
   kubectl -n rm-infra rollout status deploy/valkey --timeout=5m
 
-  temporal_placeholder
+  temporal
 
   log "metrics-server"
   helm_up metrics-server metrics-server/metrics-server kube-system --version 3.13.1 \
@@ -421,7 +423,7 @@ down() {
   if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
     log "uninstalling releases"
     local rel
-    for rel in panel simulator processor worker rideapi relay gateway ingest migrate; do
+    for rel in panel simulator processor worker rideapi relay gateway ingest migrate temporal; do
       helm -n rm uninstall "$rel" 2>/dev/null || true
     done
     for rel in keda redpanda postgres; do
@@ -450,7 +452,7 @@ forwards() {
   local entries=(
     "rm-infra postgres    15432 5432"
     "rm-infra redpanda-console 8080 8080"
-    "rm-infra temporal-ui 8233 8080"
+    "rm-infra temporal-web 8233 8080"
     "rm-obs   kps-grafana 3001 80"
     "rm       osrm        5000 5000"
     "rm       ingest      18081 8080"
