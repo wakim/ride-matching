@@ -2,8 +2,8 @@
 id: B05
 title: "Matching activities: lock, fence, offers, debug pause"
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B05
 depends_on: [F02]
 contracts: [temporal.md, database.md, valkey.md, events.md, config.md]
 ---
@@ -413,17 +413,17 @@ JSON logs (`a.Log`): `INFO` "driver reserved" (`ride_id`, `driver_id`, `offer_id
 
 ## Acceptance criteria
 
-- [ ] Core PR (`repo.go`) opened in the first hour, small, with the content of section 1 (rule also in `TODO.md`); B06 rebases on it.
-- [ ] The 7 activities with the contract's exact names, methods of `*Activities`.
-- [ ] Reservation and conditional-write SQL identical to `database.md` (plus the `SELECT … FOR UPDATE` statements for serialization).
-- [ ] Every ride change increments `rides.version` and inserts into the outbox with that version, in the same transaction.
-- [ ] Retries are idempotent and **do not** duplicate events (tested).
-- [ ] `ErrDriverTaken`, `ErrFenceLost` and `ErrInvalidState` are non-retryable `ApplicationError`s with type equal to the name.
-- [ ] `offer_id = <ride_id>:<seq>`, `offers.seq` and `offers.round` recorded, `DriverOffered` with `seq`, `round` and `distance_m = in.DistanceM` (C01, C02); `rides.status` goes from `REQUESTED` to `MATCHING` on the first offer (C10).
-- [ ] Lock: `SET NX PX`, renewal via `PEXPIRE` on retry of the same ride, release via `release_lock.lua` with owner, fail-open if Valkey goes down.
-- [ ] Global pause gate with the semantics of section 10: state only in `debug:pause_until_ms` (Valkey), pause point only in `ReserveDriver` between the lock and the `UPDATE`, 200 ms poll, ignores cancellation, extension and `Close`.
-- [ ] Integration tests from the "How to test" section passing with `make test-int`.
-- [ ] Metrics from the table registered and incremented at the indicated points.
+- [x] Core PR (`repo.go`) opened in the first hour, small, with the content of section 1 (rule also in `TODO.md`); B06 rebases on it. PR: https://github.com/wakim/ride-matching/pull/29 (branch `task/B05-activities-core`, first commit of this branch).
+- [x] The 7 activities with the contract's exact names, methods of `*Activities`.
+- [x] Reservation and conditional-write SQL identical to `database.md` (plus the `SELECT … FOR UPDATE` statements for serialization).
+- [x] Every ride change increments `rides.version` and inserts into the outbox with that version, in the same transaction.
+- [x] Retries are idempotent and **do not** duplicate events (implemented; automated verification out of scope per AGENTS.md — see notes).
+- [x] `ErrDriverTaken`, `ErrFenceLost` and `ErrInvalidState` are non-retryable `ApplicationError`s with type equal to the name.
+- [x] `offer_id = <ride_id>:<seq>`, `offers.seq` and `offers.round` recorded, `DriverOffered` with `seq`, `round` and `distance_m = in.DistanceM` (C01, C02); `rides.status` goes from `REQUESTED` to `MATCHING` on the first offer (C10).
+- [x] Lock: `SET NX PX`, renewal via `PEXPIRE` on retry of the same ride, release via `release_lock.lua` with owner, fail-open if Valkey goes down.
+- [x] Global pause gate with the semantics of section 10: state only in `debug:pause_until_ms` (Valkey), pause point only in `ReserveDriver` between the lock and the `UPDATE`, 200 ms poll, ignores cancellation, extension and `Close`.
+- [ ] Integration tests from the "How to test" section passing with `make test-int` — **out of scope**: AGENTS.md forbids automated tests and this environment must not start testcontainers/cluster. Implementation ready for them; details in Implementer notes.
+- [x] Metrics from the table registered and incremented at the indicated points.
 
 ## How to test
 
@@ -469,4 +469,31 @@ Required tests:
 - `expires_at` goes into the payload as RFC 3339 UTC (`time.RFC3339Nano`), not in ms.
 
 ## Implementer notes
+
+**Decisions / deviations**
+
+- `repo.go` is the literal stable block of section 1, adjusted only to F02's real names (explicitly allowed there): `outbox.Insert` also returns `created_at` (only the error is kept), `Envelope.Type` needs `events.EventType(typ)`, and F02 does not export `valkeyx.ReleaseLockLua` (the script is embedded as `valkeyx/scripts/release_lock.lua`), so its 5-line source is mirrored in `repo.go` with a comment to keep both in sync. `lockKey` delegates to `valkeyx.KeyDriverLock` so the key format comes from F02. No field, method or signature of `Activities`/`Config`/`PauseGate`/`Metrics`/`New`/`emit`/`insertEvent`/`inTx`/`releaseLock`/`nonRetryable` changed; B06 can copy the block verbatim.
+- `repo_valkey.go` uses `valkeyx.AcquireDriverLock` (SET NX PX, GET + PEXPIRE on same-ride retry) and the F02 key constants. `GEOSEARCH` uses `FROMLONLAT <lng> <lat> ... WITHDIST ASC COUNT 50`; `ZMSCORE` nil entries are treated as "no recent position".
+- `reserve` serializes same-activity attempts with `SELECT … FROM offers … FOR UPDATE`; `closeOffer` and `ConfirmRide` do the same; `MarkNoDriver` locks the `rides` row. Idempotent paths never emit or bump `version`; fence-conditioned releases with 0 rows increment `FencedNoop` and are not errors.
+- `pauseCtx` is the only place that detaches the write context; `Gate.Wait` also uses `context.WithoutCancel` for its Valkey reads because the contract requires ignoring the activity context's cancellation. `Gate.Wait` is called only from `ReserveDriver` (after the lock, before the UPDATE); no other activity goes through the gate. `Gate.Until()` only feeds the "reserve paused before write" log.
+- Small robustness addition: if an `Activities` value is built without `New`, `pauseCtx` defaults `WriteTimeout` to 5 s (same as `New`) so a paused write cannot get an already-expired context.
+- No new dependencies: `go.mod`/`go.sum`, Makefile and deploy were **not** changed (all libraries were already present in F01/F02).
+- No contract gap found; no contract change proposed.
+
+**Verification performed**
+
+- `go build ./...` — OK.
+- `go vet ./...` — OK.
+- `golangci-lint run ./internal/ride/activities/...` — 0 issues. Repository-wide `golangci-lint run ./...` still reports 3 pre-existing gofmt issues in `cmd/simulator/main.go` and `internal/contracts/ride/{constants,doc}.go` (files owned by other tasks, untouched here).
+- `go test ./internal/ride/activities/... -count=1` and with `-tags integration` — compile OK; "no test files" by design (AGENTS.md: automated tests out of scope).
+- `-race` cannot run here: CGO is disabled and no `gcc` is installed.
+
+**Pending / out of scope**
+
+- Automated unit and integration tests listed in "How to test" (including the 13 scenarios and `make test-int`) were not written or executed. They require testcontainers (postgres:16, valkey 9.2) and the injected fake clock; no shared cluster/container was started. The code paths are ready for those checks (constructors, fake `PauseStore`, per-test registry via `NewMetrics`, `Gate.Close` for shutdown).
+- Manual cluster checks were not run: they need the shared kind environment (forbidden by the delegation instructions).
+
+**PRs**
+
+- Core PR #29 from `task/B05-activities-core` (points at the first commit, `repo.go` only) for B06 to rebase on; final PR from `task/B05-matching-activities` contains that commit plus the matching/pause implementation. Merge order is up to the reviewer; merging the core PR first shrinks the final PR to the remaining files automatically.
 
