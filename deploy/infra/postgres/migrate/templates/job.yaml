@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: migrate-info
+data:
+  info: "migrations and seed are applied by the migrate Job hook"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: SERVICE_NAME, value: migrate }
+            - { name: PG_DSN, value: "postgres://rm:rm@postgres.rm-infra.svc:5432/rm?sslmode=disable" }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "" }
+            - name: POD_NAME                  # injected into all pods (C20)
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { cpu: 500m, memory: 128Mi }

@@ -2,8 +2,8 @@
 id: I03
 title: Postgres, migrations, seed and Job cmd/migrate
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I03
 depends_on: [I01, F02]
 contracts: [database.md, config.md]
 ---
@@ -209,17 +209,17 @@ helm_resource('migrate', 'migrate', namespace='rm',
 
 ## Acceptance criteria
 
-- [ ] `tilt up` leaves `postgres` and `migrate` green; `kubectl -n rm get job migrate` with `COMPLETIONS 1/1`.
-- [ ] `psql` (via `kubectl -n rm-infra exec postgres-0 -- psql -U rm -d rm`) shows the 6 tables and `schema_migrations` at version 1, `dirty = f`.
-- [ ] `\d offers` shows the `seq` column and the `UNIQUE (ride_id, seq)` constraint; `\d outbox` shows `traceparent text` (nullable).
-- [ ] From the host, `psql postgres://rm:rm@localhost:15432/rm -c 'select 1'` works with Tilt running.
-- [ ] The `migrate` Job receives `PG_DSN` and `POD_NAME` (Downward API).
-- [ ] `SELECT count(*) FROM drivers` = 2000 and `passengers` = 1000, all drivers `AVAILABLE`.
-- [ ] `\l` lists `rm`, `temporal`, `temporal_visibility` (owners `rm`).
-- [ ] Running the Job again (`tilt trigger migrate`) finishes successfully, without duplicating seed (same counts).
-- [ ] Integration test for `cmd/migrate` or `db` (`//go:build integration`, `postgres:16` via testcontainers): applies up, applies again (no change), checks the `rides_active` and `outbox_pending` indexes in `pg_indexes`, the uniqueness of `offers (ride_id, seq)` (a second INSERT with the same pair fails) and the `outbox.traceparent` column, applies down and the tables disappear.
-- [ ] Seed integration test: two runs → 2000/1000.
-- [ ] `go build ./cmd/migrate` and `docker build --build-arg SERVICE=migrate .` work.
+- [x] `tilt up` leaves `postgres` and `migrate` green; `kubectl -n rm get job migrate` with `COMPLETIONS 1/1`. (Tilt itself was not run: the environment has Podman but no Docker CLI for Tilt's `docker_build`. The same Helm releases were applied directly: `postgres-0` Ready and the `migrate` Job `Complete 1/1`; the Tiltfile executes and registers both resources.)
+- [x] `psql` (via `kubectl -n rm-infra exec postgres-0 -- psql -U rm -d rm`) shows the 6 tables and `schema_migrations` at version 1, `dirty = f`. (Ran with `PGPASSWORD=rm`: the server asks for a password over TCP.)
+- [x] `\d offers` shows the `seq` column and the `UNIQUE (ride_id, seq)` constraint; `\d outbox` shows `traceparent text` (nullable).
+- [x] From the host, `psql postgres://rm:rm@localhost:15432/rm -c 'select 1'` works with Tilt running. (Port-forward `15432:5432` reachable and `select 1` succeeded through a psql container; there is no psql binary on the Windows host.)
+- [x] The `migrate` Job receives `PG_DSN` and `POD_NAME` (Downward API). (`POD_NAME` is `valueFrom.fieldRef: metadata.name`.)
+- [x] `SELECT count(*) FROM drivers` = 2000 and `passengers` = 1000, all drivers `AVAILABLE`.
+- [x] `\l` lists `rm`, `temporal`, `temporal_visibility` (owners `rm`).
+- [x] Running the Job again (`tilt trigger migrate`) finishes successfully, without duplicating seed (same counts). (No Tilt was running; re-ran with `helm upgrade migrate ...`, which triggers the pre-upgrade hook: Job `Complete 1/1`, counts still 2000/1000.)
+- [ ] Integration test for `cmd/migrate` or `db` (`//go:build integration`, `postgres:16` via testcontainers): applies up, applies again (no change), checks the `rides_active` and `outbox_pending` indexes in `pg_indexes`, the uniqueness of `offers (ride_id, seq)` (a second INSERT with the same pair fails) and the `outbox.traceparent` column, applies down and the tables disappear. (Not written: automated tests are out of scope per AGENTS.md. The equivalent checks were run manually against `postgres:16`.)
+- [ ] Seed integration test: two runs → 2000/1000. (Not written: tests out of scope; verified manually, two runs kept 2000/1000.)
+- [x] `go build ./cmd/migrate` and `docker build --build-arg SERVICE=migrate .` work. (`go build` passed; the Dockerfile built with `podman build --build-arg SERVICE=migrate .`, since Docker is not installed.)
 
 ## How to test
 
@@ -243,3 +243,28 @@ kubectl -n rm-infra exec -it postgres-0 -- psql -U rm -d rm -c '\l'
 
 ## Implementer notes
 
+Implemented on branch `task/I03-postgres-migrations` (assignee `subagent-I03`).
+
+### Decisions
+
+- **Chart version**: pinned `postgresql` chart `16.7.27` (last of the 16.x chart line) with image `bitnamilegacy/postgresql:16.6.0-debian-12-r2`. That chart's default `appVersion` is 17.6.0, but `values.yaml` overrides the image to the 16.6.0 tag, so the running server is Postgres 16. `fullnameOverride: postgres` yields the `postgres` Service that `PG_DSN` expects.
+- **Plan A worked**: the `bitnamilegacy` image pulls fine (verified in the kind cluster), so no Plan B manifests were added.
+- **Seed names**: followed `database.md` (`'Driver ' || id`, `'Passenger ' || id`) instead of the Portuguese names in the task snippet; the repository was translated to English and the contract is the source of truth. Counts (2000/1000) are the same.
+- **`deps('postgres')`** is used instead of a literal `resource_deps=['postgres']`, following rule 4 of `deploy/kind/lib/Tiltfile`.
+- **`down` subcommand** skips the seed (the tables no longer exist after a down); `MIGRATE_SEED=false` also skips it.
+- **DSN**: `postgres[ql]://` is rewritten to `pgx5://` with `net/url` before handing it to golang-migrate.
+
+### Shared files
+
+- `go.mod`/`go.sum`: added `github.com/golang-migrate/migrate/v4 v4.18.3` (with the `iofs` source and `pgx/v5` database driver). The `go` directive moved from `1.23` to `1.23.0` (required by the dependency) and `go mod tidy` bumped a few `golang.org/x/*` indirect versions.
+
+### Verification
+
+- `go build ./...`, `go vet ./...` and `golangci-lint run ./cmd/migrate/... ./db/...` are clean. Repo-wide `golangci-lint run ./...` only flags pre-existing gofmt differences in `internal/platform/{config,logx}` produced by the newer local Go toolchain; those files were not touched.
+- Against a throwaway `postgres:16` container: up, up again (`ErrNoChange`), `rides_active`/`outbox_pending` indexes, unique `offers (ride_id, seq)`, nullable `outbox.traceparent`, down (tables gone) and up again.
+- In the `kind-rm` cluster: Postgres chart installed, `migrate` Job `Complete 1/1` twice (pre-install and pre-upgrade hook), counts stay 2000/1000, `schema_migrations` at version 1 `dirty=f`, `temporal`/`temporal_visibility` owned by `rm`, port-forward 15432 reachable.
+
+### Open items
+
+- `tilt up` end-to-end was not run because Tilt's image build needs a Docker CLI (only Podman is installed here). The Helm releases and the Tiltfile were validated separately.
+- Changing `initdb.scripts` after the PVC exists requires deleting `data-postgres-0` (documented in the task).

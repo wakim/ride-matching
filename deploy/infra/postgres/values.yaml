@@ -1,0 +1,31 @@
+fullnameOverride: postgres            # Service "postgres" -> postgres.rm-infra.svc:5432
+image:
+  # Since 2025 Bitnami has restricted free tags on docker.io/bitnami; use the legacy mirror
+  repository: bitnamilegacy/postgresql
+  tag: "16.6.0-debian-12-r2"          # pin an existing 16.x tag
+global:
+  security:
+    allowInsecureImages: true         # required by the chart when changing the image repository
+auth:
+  username: rm
+  password: rm
+  database: rm
+  postgresPassword: postgres
+architecture: standalone
+primary:
+  extendedConfiguration: |
+    max_connections = 200
+    shared_buffers = 256MB
+  initdb:
+    scripts:
+      00-temporal.sql: |
+        CREATE DATABASE temporal OWNER rm;
+        CREATE DATABASE temporal_visibility OWNER rm;
+  persistence:
+    enabled: true
+    size: 5Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: "1",  memory: 1Gi }
+metrics:
+  enabled: false
