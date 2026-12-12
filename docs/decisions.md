@@ -41,3 +41,7 @@ Short format: decision, reason, consequence. Changing a decision requires updati
 ### ADR-10 Integration tests with testcontainers; cluster only for E2E
 - **Reason:** allow backend tasks to proceed in parallel without waiting for the cluster infrastructure.
 - **Consequence:** each service has tests that bring up Redpanda, Valkey, and Postgres in containers; Temporal uses `testsuite` (unit) or the dev server (integration).
+
+### ADR-11 Logs in Loki, collected from stdout by Alloy
+- **Reason:** logs are already structured JSON on stdout (`service`, `trace_id`, `ride_id`, `driver_id`). Tailing them keeps the application unchanged and lets Grafana correlate logs with Tempo traces by `trace_id`.
+- **Consequence:** Loki runs in `rm-obs` with 24h retention and no PVC (logs are lost if the pod restarts); only low-cardinality fields (namespace, pod, container, service, level) are labels, the rest is parsed from the line with `| json`. `kubectl logs` remains the fallback.

@@ -21,7 +21,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | 1 | already | F01 |
 | 2 | F01 ready | F02, I01, W01 |
 | 3 | F02 and I01 ready | I02, I03, I04, I06, I07, I08, I09, B01, B02, B04, B05, B06, B08, B09, B10, B11 |
-| 4 | dependencies of each one | I05, B03, B07, B12, W02, W03, Q02, Q03 |
+| 4 | dependencies of each one | I05, I10, B03, B07, B12, W02, W03, Q02, Q03 |
 | 5 | milestone M4 | Q01 |
 
 ## Milestones
@@ -29,7 +29,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | Milestone | Visible result | Tasks |
 |---|---|---|
 | M0 Foundation | repository compiles, lint and tests run | F01, F02 |
-| M1 Infra | `make up` brings up kind with Kafka, Valkey, Postgres, Temporal, KEDA, observability, and OSRM | I01–I09 |
+| M1 Infra | `make up` brings up kind with Kafka, Valkey, Postgres, Temporal, KEDA, observability, and OSRM | I01–I10 |
 | M2 GPS on the map | cars driving around Rio in the panel | B01, B02, B10, B11, W01 (+ M1) |
 | M3 Matching | request a ride, receive an offer, accept | B04–B09, W02 |
 | M4 Full cycle | ride ends on its own via GPS and is charged | B03, B12 |
@@ -50,6 +50,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | [I07](tasks/I07-observability.md) | Prometheus, Grafana, Tempo, OTel Collector | infra | I01 | `deploy/observability/**` (except dashboards) |
 | [I08](tasks/I08-keda.md) | KEDA and ScaledObjects | infra | I01 | `deploy/infra/keda/**`, `deploy/helm/scaling/**` |
 | [I09](tasks/I09-osrm.md) | OSRM with the Rio map | infra | I01 | `deploy/osrm/**` |
+| [I10](tasks/I10-loki.md) | Loki and Alloy for logs | infra | I07 | `deploy/observability/**` (Loki/Alloy), minimal additions to `deploy/kind/**` |
 | [B01](tasks/B01-ingest.md) | Location Ingest | backend | F02 | `cmd/ingest/**`, `internal/ingest/**` |
 | [B02](tasks/B02-processor-geo.md) | Location Processor: consumption, GEO, last_seen | backend | F02 | `cmd/processor/**`, `internal/location/**` (except `trip*`) |
 | [B03](tasks/B03-processor-trip.md) | Location Processor: ride, Lua, geofence, Updates | backend | B02 | `internal/location/trip*`, `internal/platform/valkeyx/scripts/apply_trip_position.lua` |

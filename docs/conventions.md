@@ -85,7 +85,7 @@ Each task lists under "Files" what it may create or change. Outside that list, o
 
 - Prometheus metrics with prefix `rm_` and label `service`. Required names per service are in each task.
 - OTLP traces to the Collector (`OTEL_EXPORTER_OTLP_ENDPOINT`). Propagate context over HTTP (W3C) and in Kafka headers (`traceparent`).
-- JSON logs to stdout with `service`, `trace_id` and, when present, `ride_id`, `driver_id`.
+- JSON logs to stdout with `service`, `trace_id` and, when present, `ride_id`, `driver_id`. Alloy collects them into Loki (`rm-obs`, Grafana datasource `loki`); filter with LogQL and correlate with Tempo by `trace_id`. High-cardinality values (`ride_id`, `driver_id`, `trace_id`) are never Loki labels: parse them from the JSON line.
 
 ## Images and deploy
 

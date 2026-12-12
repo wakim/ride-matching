@@ -34,7 +34,7 @@ The rule that organizes everything:
 | `relay` | Deployment (2 replicas) | Reads the outbox and publishes to `ride-events`; a single leader via Postgres advisory lock | fixed |
 | `gateway` | StatefulSet (2 replicas) | WebSocket for the panel; each pod consumes `locations` and `ride-events` with its own consumer group | fixed |
 | `panel` | Deployment | TanStack Start: map, offers, rides, simulator controls | fixed |
-| Infra | Helm | Redpanda, Valkey, Postgres, Temporal, KEDA, kube-prometheus-stack, Tempo, OTel Collector | — |
+| Infra | Helm | Redpanda, Valkey, Postgres, Temporal, KEDA, kube-prometheus-stack, Tempo, OTel Collector, Loki, Alloy | — |
 
 ## Flows
 
@@ -75,6 +75,12 @@ The rule that organizes everything:
 ### 5. Real time
 
 The Relay publishes each outbox event to `ride-events` (key `ride_id`, header `event_id`). Each Gateway pod consumes with its own group and forwards to the panel. On (re)connect, the panel opens the WebSocket **before** fetching the snapshot (`GET /v1/rides?status=active`) and discards events with a `version` lower than or equal to the snapshot's.
+
+## Observability
+
+- **Metrics**: every service exposes `/metrics` on the admin port (`rm_*` prefix, label `service`); Prometheus scrapes it plus Redpanda, Valkey, Temporal, the Collector, node-exporter and kube-state-metrics. Grafana is the UI.
+- **Traces**: services export OTLP to the OTel Collector, which forwards to Tempo. `traceparent` crosses HTTP (W3C) and Kafka headers, so one ride can be followed across services.
+- **Logs**: services write JSON to stdout (`service`, `trace_id`, `ride_id`, `driver_id`). Alloy tails the pod logs and ships them to Loki; Grafana queries them with LogQL and correlates with Tempo by `trace_id`.
 
 ## Anti double-match
 
