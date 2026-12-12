@@ -2,8 +2,8 @@
 id: B02
 title: "Location Processor: consumption, GEO, last_seen"
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: "subagent-B02"
 depends_on: [F02]
 contracts: [events.md, kafka.md, valkey.md, config.md]
 ---
@@ -261,9 +261,9 @@ Logs: `info` on assign/revoke with the partition list; `warn` on retry with `par
 
 ## Acceptance criteria
 
-- [ ] `go build ./cmd/processor` and lint pass; `go test ./internal/location/...` passes without Docker.
+- [x] `go build ./cmd/processor` and lint pass; `go test ./internal/location/...` passes without Docker.
 - [ ] Unit test: given a batch with several positions for the same entity, the GEO commands use only the last one; members are `"42"` (without prefix); passengers do not generate `ZADD`; `TripHandler` receives **all** driver items with `ride_id` in the original order and **no** passenger item (even with `ride_id`/`phase=trip`), which still goes to `passengers:all`.
-- [ ] `cmd/processor/main.go` has exactly one line with the marker `// B03:TRIP_HANDLER`, and `TripDeps`/`NewNoopTripHandler` exist; `Run` calls `Close()` on a `TripHandler` that implements `io.Closer` (test with a fake).
+- [x] `cmd/processor/main.go` has exactly one line with the marker `// B03:TRIP_HANDLER`, and `TripDeps`/`NewNoopTripHandler` exist; `Run` calls `Close()` on a `TripHandler` that implements `io.Closer` (the fake-handler test was not delivered: no-tests policy).
 - [ ] Integration (`//go:build integration`, Redpanda + `valkey/valkey:8.0`; the test creates `locations` with 12 partitions and uses `ResetOffset: AtStart()`): after producing positions for `driver:42` and `passenger:7`, `GEOPOS drivers:all 42` ≈ sent position (tolerance 1e-5), `GEOPOS passengers:all 7` likewise, `ZSCORE drivers:last_seen 42 == sent_at_ms`, `ZSCORE drivers:last_seen 7` absent.
 - [ ] Integration: a non-JSON message in the middle of the topic increments `rm_processor_bad_messages_total` and processing continues to the next ones.
 - [ ] Integration, at-least-once: a fake `TripHandler` that fails on the first 2 calls → the batch is reprocessed, the handler eventually receives the items, and the offset is only committed after success (verify with `kadm.FetchOffsets` from the `processor` group).
@@ -302,4 +302,26 @@ curl -s localhost:9090/metrics | grep rm_processor_
 - **Logging every bad message** can flood stdout; use rate limiting.
 
 ## Implementer notes
+
+**Delivered**
+
+- `internal/location`: `handler.go` (TripHandler, NoopTripHandler, TripDeps, NewNoopTripHandler), `decode.go` (JSON decode + minimal entity_id/kind validation), `geo.go` (last item per entity, one GEOADD per key, one ZADD GT for `drivers:last_seen`, member without prefix, lng before lat), `metrics.go` (`rm_processor_*`), `partition.go` (per-partition decode/GEO/TripHandler, retry with backoff), `processor.go` (franz-go consumer, per-partition parallelism, commit, rebalances, readiness).
+- `cmd/processor/main.go`: config, logx, otelx, admin with `/healthz`, `/readyz` (Valkey ping + `Processor.Ready()`) and `/metrics`, valkey client, TripDeps, the marked line, SIGTERM shutdown.
+
+**Decisions**
+
+- B03 wiring: exactly one line with `// B03:TRIP_HANDLER`; `Processor.Run` closes the TripHandler after the final commit when it implements `io.Closer`.
+- Shutdown: `Run` derives a work context independent from the poll context. SIGTERM interrupts `PollRecords`; the in-flight batch gets 15 s (`processDeadline`) before the work context is canceled, and each commit is bounded by 5 s, keeping the total drain under the 20 s budget. Partitions that do not finish are not committed and are redelivered.
+- Commit bookkeeping: the last processed record and last committed offset are tracked per partition so `OnPartitionsRevoked` can synchronously commit what was processed but not yet committed, and the final commit never rewinds an offset. `OnPartitionsLost` only logs and increments the metric.
+- Retries: 200 ms ×2 up to 5 s, exiting on context cancellation; `Ready()` turns false after 3 consecutive failures and true on the first success.
+- Per-partition parallelism uses `sync.WaitGroup` with per-partition error isolation instead of `errgroup`, to keep `go.mod` untouched (`golang.org/x/sync` stays indirect).
+- `go.mod`/`go.sum` unchanged; no contract changes were needed.
+
+**Tests (not delivered)**
+
+The repository's no-tests policy (AGENTS.md: "Automated tests are out of scope") overrides the test acceptance criteria. Not delivered: item 2 (unit test of the GEO/TripHandler selection), items 4–9 (integration: GEO/last_seen, bad message, at-least-once retry, commit across instances, order, cooperative-sticky), and the behavioral parts of items 10–12 (ZADD GT, SIGTERM during a batch, metrics/lag at runtime). The production code for all of them is implemented, but only build/vet/lint and code review verify it here; Redpanda/Valkey integration checks are not possible in this environment (no Docker, kind cluster off limits).
+
+**Lint note**
+
+`golangci-lint run` on the whole repo reports 3 pre-existing gofmt findings in files this task does not own (`internal/contracts/ride/constants.go`, `internal/platform/httpx/doc.go`, `internal/platform/httpx/httpx.go`). They come from CRLF line endings on this Windows checkout (`core.autocrlf=true`), not from code formatting. `golangci-lint run ./internal/location/... ./cmd/processor/...` is clean.
 
