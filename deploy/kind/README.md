@@ -1,6 +1,6 @@
 # Ambiente local (kind + Tilt)
 
-- Cluster: `rm` (contexto `kind-rm`), node `kindest/node:v1.31.4`, sem registry local e sem extraPortMappings.
+- Cluster: `rm` (contexto `kind-rm`), node `kindest/node:v1.37.0`, sem registry local e sem extraPortMappings.
 - `make up` cria o cluster se necessário, aplica os namespaces e abre a UI do Tilt; `make up-ci` faz o mesmo em modo batch; `make down` remove tudo.
 - `tilt up -- --no-osrm` pula `deploy/osrm/Tiltfile`. O flag é propagado aos sub-Tiltfiles pela variável `RM_NO_OSRM` (o Tilt 0.38 limita `config.parse()` a um diretório de Tiltfile por execução).
 - Namespaces: `rm` (serviços, OSRM, panel), `rm-infra` (Redpanda, Valkey, Postgres, Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector).
