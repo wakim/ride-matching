@@ -1,4 +1,0 @@
-load('../../kind/lib/Tiltfile', 'deps')
-k8s_yaml('valkey.yaml')
-k8s_resource('valkey', objects=['valkey-config:configmap'],
-             resource_deps=deps('namespaces'), labels=['infra'])

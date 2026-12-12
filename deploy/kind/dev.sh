@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# Helm-only local environment on kind (replaces the old Tilt workflow).
+#
+# Usage: deploy/kind/dev.sh <cluster|up|down|images|repos|forwards>
+# Normally called through make (see Makefile): make cluster / up / down / ...
+#
+# Environment (set by the Makefile; all optional):
+#   KIND_CLUSTER  kind cluster name (default: rm)
+#   CONTAINER     container CLI used for image builds (default: docker if present, else podman)
+#   IMAGE_TAG     image tag (default: dev)
+#   OSRM          1 to deploy OSRM, 0 to skip it (default: 1)
+#   NO_OSRM       legacy alias: 1 means skip OSRM (RM_NO_OSRM is accepted too)
+#   PANEL         1 to build/deploy the panel, 0 to skip it (default: 1)
+#
+# Dependency order (the old deps() semantics from deploy/kind/lib/Tiltfile):
+#   namespaces
+#     -> rm-secrets
+#     -> redpanda -> redpanda-topics
+#     -> postgres -> migrate
+#     -> valkey
+#     -> temporal (I05, not implemented yet: skipped with a warning)
+#     -> metrics-server, keda -> scaling
+#     -> kps -> tempo -> otel-collector, obs-extras
+#     -> osrm-prep -> osrm
+#     -> services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
+#        (each one waits only for the dependencies that are actually deployed)
+
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$ROOT"
+
+KIND_CLUSTER=${KIND_CLUSTER:-rm}
+CONTEXT=kind-$KIND_CLUSTER
+CONTAINER=${CONTAINER:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}
+IMAGE_TAG=${IMAGE_TAG:-dev}
+OSRM=${OSRM:-1}
+if [ "${NO_OSRM:-}" = 1 ] || [ "${RM_NO_OSRM:-}" = 1 ]; then
+  OSRM=0
+fi
+PANEL=${PANEL:-1}
+HELM_TIMEOUT=${HELM_TIMEOUT:-10m}
+SERVICE_WAIT_TIMEOUT=${SERVICE_WAIT_TIMEOUT:-5m}
+OSRM_TIMEOUT=${OSRM_TIMEOUT:-60m}
+
+if [ -z "${KIND_EXPERIMENTAL_PROVIDER:-}" ]; then
+  export KIND_EXPERIMENTAL_PROVIDER=$CONTAINER
+fi
+
+log()  { printf '\n==> %s\n' "$*"; }
+warn() { printf 'WARN: %s\n' "$*" >&2; }
+need() { command -v "$1" >/dev/null 2>&1 || { echo "missing required command: $1" >&2; exit 1; }; }
+
+cluster() {
+  need kind
+  need kubectl
+  if ! kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+    log "creating kind cluster $KIND_CLUSTER (Kubernetes 1.37.0)"
+    kind create cluster --name "$KIND_CLUSTER" --config deploy/kind/kind-config.yaml
+  fi
+  kubectl config use-context "$CONTEXT" >/dev/null
+  log "using context $CONTEXT"
+}
+
+repos() {
+  need helm
+  log "helm repositories"
+  helm repo add --force-update redpanda https://charts.redpanda.com
+  helm repo add --force-update prometheus-community https://prometheus-community.github.io/helm-charts
+  helm repo add --force-update grafana-community https://grafana-community.github.io/helm-charts
+  helm repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
+  helm repo add --force-update kedacore https://kedacore.github.io/charts
+  helm repo add --force-update metrics-server https://kubernetes-sigs.github.io/metrics-server/
+  helm repo update
+}
+
+# kind compares image names literally. Podman stores local builds as
+# localhost/<image>, while Kubernetes resolves <image> to docker.io/<image>, so
+# for podman we save the fully qualified name and import the archive.
+load_image() { # image
+  local image=$1
+  if [ "$CONTAINER" = podman ]; then
+    local dir tar
+    dir=$(mktemp -d)
+    tar="$dir/image.tar"
+    "$CONTAINER" tag "$image" "docker.io/$image"
+    "$CONTAINER" save -o "$tar" "docker.io/$image"
+    kind load image-archive "$tar" --name "$KIND_CLUSTER"
+    rm -rf "$dir"
+  else
+    kind load docker-image "$image" --name "$KIND_CLUSTER"
+  fi
+}
+
+images() {
+  need kind
+  need "$CONTAINER"
+  local svc
+  for svc in migrate ingest processor rideapi worker relay gateway simulator; do
+    [ -f "cmd/$svc/main.go" ] || continue
+    log "image ridematching/$svc:$IMAGE_TAG"
+    "$CONTAINER" build --build-arg SERVICE="$svc" -t "ridematching/$svc:$IMAGE_TAG" .
+    load_image "ridematching/$svc:$IMAGE_TAG"
+  done
+  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ]; then
+    log "image ridematching/panel:$IMAGE_TAG"
+    "$CONTAINER" build -t "ridematching/panel:$IMAGE_TAG" web/panel
+    load_image "ridematching/panel:$IMAGE_TAG"
+  fi
+}
+
+helm_up() { # name chart namespace [helm flags...]
+  local name=$1 chart=$2 ns=$3
+  shift 3
+  log "helm: $name ($chart)"
+  helm upgrade --install "$name" "$chart" --namespace "$ns" "$@"
+}
+
+# Applies a Job and waits for it. If the manifest changed (immutable Job fields)
+# or the previous run failed, the Job is replaced.
+apply_job() { # file namespace name timeout
+  local file=$1 ns=$2 name=$3 timeout=$4
+  if ! kubectl apply -f "$file" >/dev/null 2>&1; then
+    kubectl -n "$ns" delete "job/$name" --ignore-not-found --wait=true
+    kubectl apply -f "$file"
+  fi
+  if [ -n "$(kubectl -n "$ns" get "job/$name" -o jsonpath='{.status.failed}' 2>/dev/null || true)" ]; then
+    kubectl -n "$ns" delete "job/$name" --ignore-not-found --wait=true
+    kubectl apply -f "$file"
+  fi
+  kubectl -n "$ns" wait --for=condition=complete "job/$name" --timeout="$timeout"
+}
+
+temporal_placeholder() {
+  if [ -e deploy/infra/temporal ]; then
+    warn "deploy/infra/temporal exists but has no Helm-only install step yet."
+    warn "Add its helm release to infra() in deploy/kind/dev.sh (task I05) before the services."
+  else
+    log "temporal: not implemented yet (task I05) - skipping"
+  fi
+}
+
+infra() {
+  log "redpanda"
+  helm_up redpanda redpanda/redpanda rm-infra --version 5.9.15 \
+    -f deploy/infra/redpanda/values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "redpanda topics"
+  apply_job deploy/infra/redpanda/topics-job.yaml rm-infra redpanda-topics 10m
+
+  log "postgres"
+  helm_up postgres oci://registry-1.docker.io/bitnamicharts/postgresql rm-infra --version 16.7.27 \
+    -f deploy/infra/postgres/values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "migrate"
+  helm_up migrate deploy/infra/postgres/migrate rm --wait --timeout 5m
+
+  log "valkey"
+  kubectl apply -f deploy/infra/valkey/valkey.yaml
+  kubectl -n rm-infra rollout status deploy/valkey --timeout=5m
+
+  temporal_placeholder
+
+  log "metrics-server"
+  helm_up metrics-server metrics-server/metrics-server kube-system --version 3.13.1 \
+    -f deploy/infra/keda/metrics-server-values.yaml --wait
+
+  log "keda"
+  helm_up keda kedacore/keda rm-infra --version 2.18.3 \
+    -f deploy/infra/keda/values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "scaling (ScaledObjects)"
+  kubectl apply -f deploy/helm/scaling/processor.yaml -f deploy/helm/scaling/worker.yaml
+}
+
+observability() {
+  log "kube-prometheus-stack"
+  helm_up kps prometheus-community/kube-prometheus-stack rm-obs --version 96.2.1 \
+    -f deploy/observability/kps-values.yaml --wait --timeout 15m
+
+  log "tempo"
+  helm_up tempo grafana-community/tempo rm-obs --version 3.2.2 \
+    -f deploy/observability/tempo-values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "otel-collector"
+  helm_up otel-collector open-telemetry/opentelemetry-collector rm-obs --version 0.184.3 \
+    -f deploy/observability/otel-collector-values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "obs extras (monitors, dashboards, rules)"
+  kubectl apply -f deploy/observability/monitors/
+
+  local f name
+  shopt -s nullglob
+  for f in deploy/observability/dashboards/*.json; do
+    name="rm-dashboard-$(basename "$f" .json | tr '[:upper:]' '[:lower:]' \
+      | sed -e 's/[^a-z0-9]/-/g' -e 's/--*/-/g' -e 's/^-//' -e 's/-$//' | cut -c1-50)"
+    kubectl create configmap "$name" -n rm-obs --from-file="$(basename "$f")=$f" \
+      --dry-run=client -o yaml \
+      | kubectl label --local -f - grafana_dashboard=1 -o yaml \
+      | kubectl annotate --local -f - grafana_folder=ride-matching -o yaml \
+      | kubectl apply -f -
+  done
+  for f in deploy/observability/rules/*.yaml; do
+    kubectl apply -f "$f"
+  done
+  shopt -u nullglob
+}
+
+osrm_deploy() {
+  if [ "$OSRM" != 1 ]; then
+    log "osrm: skipped (OSRM=0)"
+    return
+  fi
+  log "osrm"
+  kubectl create configmap osrm-scripts -n rm \
+    --from-file=prep.sh=deploy/osrm/prep.sh --dry-run=client -o yaml | kubectl apply -f -
+  kubectl apply -f deploy/osrm/pvc.yaml
+  apply_job deploy/osrm/prep-job.yaml rm osrm-prep "$OSRM_TIMEOUT"
+  kubectl apply -f deploy/osrm/osrm.yaml
+  kubectl -n rm rollout status deploy/osrm --timeout=5m
+}
+
+# A dependency is considered available when its Service (or release) exists.
+dep_available() {
+  case "$1" in
+    redpanda)       kubectl -n rm-infra get svc redpanda >/dev/null 2>&1 ;;
+    valkey)         kubectl -n rm-infra get svc valkey >/dev/null 2>&1 ;;
+    postgres)       kubectl -n rm-infra get svc postgres >/dev/null 2>&1 ;;
+    temporal)       kubectl -n rm-infra get svc temporal-frontend >/dev/null 2>&1 ;;
+    osrm)           kubectl -n rm get svc osrm >/dev/null 2>&1 ;;
+    *)              helm -n rm status "$1" >/dev/null 2>&1 ;;
+  esac
+}
+
+service_deps() {
+  case "$1" in
+    ingest|gateway|relay) echo "redpanda" ;;
+    processor)            echo "redpanda valkey postgres temporal" ;;
+    rideapi|worker)       echo "temporal valkey postgres" ;;
+    simulator)            echo "valkey redpanda osrm" ;;
+    *)                    echo "" ;;
+  esac
+}
+
+services() {
+  local podmonitor=()
+  if ! kubectl get crd podmonitors.monitoring.coreos.com >/dev/null 2>&1; then
+    podmonitor=(--set podMonitor.enabled=false)
+  fi
+
+  local svc dep missing wait_args
+  for svc in ingest gateway relay rideapi worker processor simulator; do
+    [ -f "cmd/$svc/main.go" ] || continue
+    missing=""
+    for dep in $(service_deps "$svc"); do
+      dep_available "$dep" || missing="$missing $dep"
+    done
+    wait_args=(--wait --timeout "$SERVICE_WAIT_TIMEOUT")
+    if [ -n "$missing" ]; then
+      warn "$svc: dependency not deployed:$missing - installing without --wait"
+      wait_args=()
+    fi
+    helm_up "$svc" deploy/helm/service rm \
+      -f deploy/helm/values/_common.yaml -f "deploy/helm/values/$svc.yaml" \
+      "${podmonitor[@]}" "${wait_args[@]}"
+  done
+
+  if [ "$PANEL" = 1 ] && [ -f web/panel/Dockerfile ]; then
+    helm_up panel deploy/helm/service rm -f deploy/helm/values/panel.yaml \
+      --wait --timeout "$SERVICE_WAIT_TIMEOUT"
+  fi
+}
+
+summary() {
+  cat <<EOF
+
+Local environment is up (Helm only, no Tilt).
+  make forwards                  port-forwards (table in deploy/kind/README.md)
+  kubectl -n rm get pods         services, panel, OSRM
+  kubectl -n rm-infra get pods   Redpanda, Postgres, Valkey, KEDA
+  kubectl -n rm-obs get pods     Prometheus, Grafana, Tempo, OTel Collector
+EOF
+}
+
+up() {
+  need kind
+  need kubectl
+  need helm
+  cluster
+  log "namespaces and dev secret"
+  kubectl apply -f deploy/kind/namespaces.yaml
+  kubectl apply -f deploy/helm/secrets/rm-dev.yaml
+  repos
+  images
+  infra
+  observability
+  osrm_deploy
+  services
+  summary
+}
+
+down() {
+  if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+    log "uninstalling releases"
+    local rel
+    for rel in panel simulator processor worker rideapi relay gateway ingest migrate; do
+      helm -n rm uninstall "$rel" 2>/dev/null || true
+    done
+    for rel in keda redpanda postgres; do
+      helm -n rm-infra uninstall "$rel" 2>/dev/null || true
+    done
+    for rel in otel-collector tempo kps; do
+      helm -n rm-obs uninstall "$rel" 2>/dev/null || true
+    done
+    helm -n kube-system uninstall metrics-server 2>/dev/null || true
+
+    # --wait=false: the kind cluster is deleted right after, so nothing here
+    # should block waiting for pods to terminate.
+    log "removing manifests"
+    kubectl delete -f deploy/osrm --ignore-not-found --wait=false 2>/dev/null || true
+    kubectl -n rm delete configmap osrm-scripts --ignore-not-found --wait=false 2>/dev/null || true
+    kubectl delete -f deploy/infra/redpanda/topics-job.yaml --ignore-not-found --wait=false 2>/dev/null || true
+    kubectl delete -f deploy/helm/scaling/processor.yaml -f deploy/helm/scaling/worker.yaml --ignore-not-found --wait=false 2>/dev/null || true
+    kubectl delete -f deploy/infra/valkey/valkey.yaml --ignore-not-found --wait=false 2>/dev/null || true
+  fi
+  log "deleting kind cluster $KIND_CLUSTER"
+  kind delete cluster --name "$KIND_CLUSTER"
+}
+
+forwards() {
+  need kubectl
+  local entries=(
+    "rm-infra postgres    15432 5432"
+    "rm-infra temporal-ui 8233 8080"
+    "rm-obs   kps-grafana 3001 80"
+    "rm       osrm        5000 5000"
+    "rm       ingest      18081 8080"
+    "rm       rideapi     18082 8080"
+    "rm       gateway     18083 8080"
+    "rm       simulator   18084 8080"
+    "rm       worker      18085 9090"
+    "rm       panel       3000 3000"
+  )
+  local ns svc lport rport entry pids=()
+  cleanup() {
+    local pid
+    for pid in "${pids[@]:-}"; do
+      kill "$pid" 2>/dev/null || true
+    done
+  }
+  trap cleanup EXIT INT TERM
+  for entry in "${entries[@]}"; do
+    read -r ns svc lport rport <<< "$entry"
+    if ! kubectl -n "$ns" get "svc/$svc" >/dev/null 2>&1; then
+      printf 'skip  %-12s (Service %s/%s not found)\n' "$svc" "$ns" "$svc"
+      continue
+    fi
+    if ! kubectl -n "$ns" get endpoints "$svc" -o jsonpath='{.subsets[0].addresses[0].ip}' 2>/dev/null | grep -q .; then
+      printf 'skip  %-12s (no ready endpoints)\n' "$svc"
+      continue
+    fi
+    printf 'open  %-12s localhost:%s -> %s/%s:%s\n' "$svc" "$lport" "$ns" "$svc" "$rport"
+    kubectl -n "$ns" port-forward "svc/$svc" "$lport:$rport" >/dev/null 2>&1 &
+    pids+=("$!")
+  done
+  if [ ${#pids[@]} -eq 0 ]; then
+    echo "nothing to forward: the cluster is not up" >&2
+    exit 1
+  fi
+  echo "Ctrl+C to stop."
+  wait
+}
+
+case "${1:-}" in
+  cluster)  cluster ;;
+  up)       up ;;
+  down)     down ;;
+  images)   images ;;
+  repos)    repos ;;
+  forwards) forwards ;;
+  *)
+    echo "usage: $0 <cluster|up|down|images|repos|forwards>" >&2
+    exit 2
+    ;;
+esac

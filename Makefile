@@ -3,7 +3,17 @@ GO    ?= go
 RACE  ?= -race          # on Windows without gcc: make test RACE=
 PKGS  ?= ./...
 
-.PHONY: lint test test-int build tidy fmt docker cluster up up-ci down cluster-delete e2e
+# --- Local environment (kind + Helm only, see deploy/kind/README.md) ---
+KIND_CLUSTER ?= rm
+CONTAINER    ?= $(shell command -v docker >/dev/null 2>&1 && echo docker || echo podman)
+IMAGE_TAG    ?= dev
+OSRM         ?= 1       # make up OSRM=0 skips the heavy OSRM preparation
+NO_OSRM      ?=         # legacy alias: NO_OSRM=1 (or RM_NO_OSRM=1) == OSRM=0
+PANEL        ?= 1       # make up PANEL=0 skips the panel image/release
+export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL
+
+.PHONY: lint test test-int build tidy fmt docker cluster up up-ci down cluster-delete
+.PHONY: images forwards osrm-smoke e2e
 
 lint:
 	golangci-lint run $(PKGS)
@@ -23,31 +33,40 @@ tidy:
 fmt:
 	golangci-lint fmt
 
-# Builds ridematching/<SERVICE>:dev. Usage: make docker SERVICE=ingest
+# Builds ridematching/<SERVICE>:<IMAGE_TAG>. Usage: make docker SERVICE=ingest
 docker:
 	@test -n "$(SERVICE)" || (echo "SERVICE is required" && exit 1)
-	docker build --build-arg SERVICE=$(SERVICE) -t ridematching/$(SERVICE):dev .
+	$(CONTAINER) build --build-arg SERVICE=$(SERVICE) -t ridematching/$(SERVICE):$(IMAGE_TAG) .
 
-# --- Cluster targets: I01 (up/down/cluster) and Q01 (e2e) ---
-KIND_CLUSTER ?= rm
-
+# --- Cluster targets: kind + Helm ---
 cluster:
-	@kind get clusters | grep -qx '$(KIND_CLUSTER)' || kind create cluster --config deploy/kind/kind-config.yaml
-	@kubectl config use-context kind-$(KIND_CLUSTER)
+	@bash deploy/kind/dev.sh cluster
 
+# Builds and loads the images, installs/updates every release and waits for readiness.
 up: cluster
-	tilt up
+	bash deploy/kind/dev.sh up
 
-# Starts everything in batch mode and exits 0 when all resources are ready.
-up-ci: cluster
-	tilt ci --timeout 45m
+# Batch mode is the only mode now: up already waits and exits when everything is ready.
+up-ci: up
 
+# Removes the releases/manifests and deletes the kind cluster.
 down:
-	-tilt down
-	kind delete cluster --name $(KIND_CLUSTER)
+	-bash deploy/kind/dev.sh down
 
 cluster-delete:
-	kind delete cluster --name $(KIND_CLUSTER)
+	KIND_EXPERIMENTAL_PROVIDER=$(CONTAINER) kind delete cluster --name $(KIND_CLUSTER)
+
+# Builds the Go service and panel images and loads them into kind.
+images:
+	bash deploy/kind/dev.sh images
+
+# Port-forwards from deploy/kind/README.md (Ctrl+C to stop).
+forwards:
+	bash deploy/kind/dev.sh forwards
+
+# Smoke test of OSRM; run it with the 5000 port-forward active (make forwards).
+osrm-smoke:
+	bash deploy/osrm/smoke.sh
 
 e2e:
 	@echo "make e2e: not implemented yet (task Q01)" && exit 1

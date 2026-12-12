@@ -1,0 +1,3 @@
+# Scripts run in Git Bash and inside Linux containers: keep LF.
+*.sh text eol=lf
+Makefile text eol=lf

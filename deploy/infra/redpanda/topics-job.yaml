@@ -1,5 +1,5 @@
 # Cria/ajusta os tópicos de docs/contracts/kafka.md de forma idempotente.
-# Sem ttlSecondsAfterFinished: o Tilt precisa ver o Job concluído para ficar verde.
+# No ttlSecondsAfterFinished: the Job stays visible for logs and re-runs.
 apiVersion: batch/v1
 kind: Job
 metadata:

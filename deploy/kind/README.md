@@ -1,9 +1,135 @@
-# Ambiente local (kind + Tilt)
+# Local environment (kind + Helm)
 
-- Cluster: `rm` (contexto `kind-rm`), node `kindest/node:v1.37.0`, sem registry local e sem extraPortMappings.
-- `make up` cria o cluster se necessário, aplica os namespaces e abre a UI do Tilt; `make up-ci` faz o mesmo em modo batch; `make down` remove tudo.
-- `tilt up -- --no-osrm` pula `deploy/osrm/Tiltfile`. O flag é propagado aos sub-Tiltfiles pela variável `RM_NO_OSRM` (o Tilt 0.38 limita `config.parse()` a um diretório de Tiltfile por execução).
-- Namespaces: `rm` (serviços, OSRM, panel), `rm-infra` (Redpanda, Valkey, Postgres, Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector).
-- Port-forwards do Tilt (contrato `docs/contracts/config.md`): Postgres `15432:5432`, Temporal UI `8233:8080`, Grafana `3001:3000`, OSRM `5000:5000`, ingest `18081`, rideapi `18082`, gateway `18083`, simulator `18084`, worker `18085`, panel `3000`. Kafka não tem port-forward: use `kubectl -n rm-infra exec <redpanda-0> -- rpk ...`.
-- Recomendação: ≥ 6 CPUs e ≥ 12 GB de RAM para Docker/Podman.
-- Novos componentes: crie `deploy/<...>/Tiltfile` e adicione o caminho em `SUBTILTFILES` no `Tiltfile` raiz; use `deps()` da biblioteca em `deploy/kind/lib/Tiltfile` para declarar dependências.
+Everything runs on a local [kind](https://kind.sigs.k8s.io/) cluster with plain
+Helm releases and manifests. There is no Tilt: `make up` is a single batch command that
+installs the whole stack, waits for readiness and exits.
+
+- Cluster: `rm` (context `kind-rm`), node `kindest/node:v1.37.0`, no local registry and no
+  extraPortMappings. Images are loaded with `kind load`.
+- Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
+  Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector).
+- Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
+  preparation alone peaks at several GB.
+
+## Prerequisites
+
+`make`, `kind`, `kubectl`, `helm` and a container runtime (`podman` or `docker`;
+on Windows, Podman runs inside its machine and kind uses the experimental podman
+provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bash`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make cluster` | Creates the kind cluster if it is missing and selects the `kind-rm` context. |
+| `make up` | Full flow (see below): images, namespaces, secret, Helm repos, every release, manifests, readiness. |
+| `make up OSRM=0` | Same without OSRM (the old `tilt up -- --no-osrm`). `NO_OSRM=1` and `RM_NO_OSRM=1` still work. |
+| `make up-ci` | Alias of `make up`: batch mode is the only mode now. |
+| `make images` | Builds the Go service and panel images and loads them into kind. |
+| `make forwards` | Starts the port-forwards of the table below (Ctrl+C stops them). |
+| `make osrm-smoke` | Runs `deploy/osrm/smoke.sh` (needs the 5000 port-forward). |
+| `make down` | Uninstalls the releases, deletes the manifests and the kind cluster. |
+| `make cluster-delete` | Deletes only the kind cluster. |
+
+Useful variables: `KIND_CLUSTER` (default `rm`), `CONTAINER` (default `docker` if
+present, else `podman`), `IMAGE_TAG` (default `dev`), `OSRM` (default `1`),
+`HELM_TIMEOUT` (default `10m`), `SERVICE_WAIT_TIMEOUT` (default `5m`),
+`OSRM_TIMEOUT` (default `60m`) and `PANEL` (default `1`; `PANEL=0` skips the panel
+image and release).
+
+## What `make up` does
+
+`deploy/kind/dev.sh` is the entry point. It applies the items in dependency order
+(the old `deps()` semantics from `deploy/kind/lib/Tiltfile`):
+
+```
+namespaces + rm-dev secret
+  redpanda (Helm 5.9.15) -> redpanda-topics Job
+  postgres (Bitnami OCI 16.7.27) -> migrate Job (Helm hook)
+  valkey (plain manifest)
+  temporal (task I05: not implemented yet, skipped with a warning)
+  metrics-server (3.13.1), keda (2.18.3) -> ScaledObjects
+  kube-prometheus-stack (96.2.1) -> tempo (3.2.2) -> otel-collector (0.184.3)
+  obs extras: monitors/*.yaml, dashboards/*.json as ConfigMaps, rules/*.yaml
+  osrm-prep Job -> osrm Deployment          (skipped with OSRM=0)
+  services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
+```
+
+Only the services whose `cmd/<service>/main.go` exists are installed, plus the panel
+when `web/panel/Dockerfile` exists. A service is installed with `helm --wait` only when
+its dependencies are actually deployed; otherwise it is installed without waiting and
+a warning is printed (like a yellow resource in Tilt).
+
+Chart versions and values are the ones that were pinned in the Tiltfiles:
+
+| Release | Chart | Version | Values |
+|---|---|---|---|
+| redpanda | redpanda/redpanda | 5.9.15 | deploy/infra/redpanda/values.yaml |
+| postgres | oci://registry-1.docker.io/bitnamicharts/postgresql | 16.7.27 | deploy/infra/postgres/values.yaml |
+| migrate | deploy/infra/postgres/migrate | local | image ridematching/migrate:dev |
+| metrics-server | metrics-server/metrics-server | 3.13.1 | deploy/infra/keda/metrics-server-values.yaml |
+| keda | kedacore/keda | 2.18.3 | deploy/infra/keda/values.yaml |
+| kps | prometheus-community/kube-prometheus-stack | 96.2.1 | deploy/observability/kps-values.yaml |
+| tempo | grafana-community/tempo | 3.2.2 | deploy/observability/tempo-values.yaml |
+| otel-collector | open-telemetry/opentelemetry-collector | 0.184.3 | deploy/observability/otel-collector-values.yaml |
+| <service>, panel | deploy/helm/service | local | deploy/helm/values/<service>.yaml |
+
+## Port-forwards
+
+`make forwards` starts these (a Service that does not exist or has no ready
+endpoints is skipped):
+
+| Service | Local | Remote | Namespace |
+|---|---|---|---|
+| postgres | 15432 | 5432 | rm-infra |
+| temporal-ui | 8233 | 8080 | rm-infra |
+| kps-grafana (admin/admin) | 3001 | 80 | rm-obs |
+| osrm | 5000 | 5000 | rm |
+| ingest | 18081 | 8080 | rm |
+| rideapi | 18082 | 8080 | rm |
+| gateway | 18083 | 8080 | rm |
+| simulator | 18084 | 8080 | rm |
+| worker | 18085 | 9090 | rm |
+| panel | 3000 | 3000 | rm |
+
+Kafka has no port-forward: the broker advertises its internal address. Use
+`kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
+
+## Temporal
+
+Temporal (task I05) is not implemented yet: `deploy/infra/temporal/` does not exist, so
+`make up` prints a skip message. When I05 lands, add its Helm release to `infra()` in
+`deploy/kind/dev.sh` (before the observability block and before the services), and add
+`temporal-frontend` to the port-forward table if it exposes a UI. The ScaledObject of the
+worker already points at `temporal-frontend.rm-infra.svc:7233` and stays not-ready until
+Temporal exists; that is expected and does not fail the install.
+
+## Adding a component
+
+1. Put the Helm values and manifests under `deploy/<area>/<component>/`.
+2. Add the release to the right function in `deploy/kind/dev.sh` (`infra()`,
+   `observability()`, `osrm_deploy()` or `services()`), with its pinned version.
+3. Add it to the dependency diagram and the versions table in this README, and to
+   `service_deps()` if a service depends on it.
+4. If it is skippable, add a variable and a guard like `OSRM`.
+
+## Notes and troubleshooting
+
+- OSRM preparation downloads about 825 MiB and takes around 16 minutes on the first
+  run. It is idempotent: the Job checks the `READY` marker on the `osrm-data` PVC, so
+  later runs finish in seconds. To force a new preparation, delete the Job and the PVC.
+- The `redpanda-topics` Job is idempotent. To re-run it:
+  `kubectl -n rm-infra delete job redpanda-topics --ignore-not-found` and
+  `kubectl apply -f deploy/infra/redpanda/topics-job.yaml`.
+- `make up` is safe to re-run: Helm upgrades the releases and the Jobs are re-applied.
+- If a release is stuck, inspect it with `helm -n <ns> status <release>` and
+  `kubectl -n <ns> describe pod <pod>`.
+- kind on Windows uses the Podman machine. Make sure it is running
+  (`podman machine start`) and has enough memory.
+- `web/panel/Dockerfile` uses `node:26-alpine`, which no longer ships
+  `corepack`; its build fails until the panel Dockerfile is fixed. Use
+  `make up PANEL=0` to bring up everything else meanwhile.
+- The generic service chart sets `runAsNonRoot: true`, but the distroless Go
+  image declares `USER nonroot:nonroot` (a name, not a UID). kubelet rejects it
+  with `CreateContainerConfigError`, so the Go services do not become ready
+  until either the image uses a numeric `USER` or the chart sets `runAsUser`.

@@ -2,7 +2,7 @@
 
 ## Services (k8s name = binary name = label `service`)
 
-| Service | HTTP port (`HTTP_ADDR`) | Admin (`ADMIN_ADDR`) | k8s Service | Local port-forward (Tilt) |
+| Service | HTTP port (`HTTP_ADDR`) | Admin (`ADMIN_ADDR`) | k8s Service | Local port-forward |
 |---|---|---|---|---|
 | ingest | :8080 | :9090 | `ingest.rm.svc:8080` | 18081 |
 | rideapi | :8080 | :9090 | `rideapi.rm.svc:8080` | 18082 |
