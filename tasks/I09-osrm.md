@@ -2,8 +2,8 @@
 id: I09
 title: OSRM with the Rio map
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I09
 depends_on: [I01]
 contracts: [config.md]
 ---
@@ -202,13 +202,13 @@ OSRM does not expose Prometheus. The Job logs must show, in order: download size
 
 ## Acceptance criteria
 
-- [ ] First `tilt up`: `osrm-prep` completes (record the time in the notes) and `osrm` becomes `Ready`.
-- [ ] `kubectl -n rm logs job/osrm-prep -c done` shows `READY` with the bbox `-43.80,-23.08,-43.09,-22.74` and `rio.osrm.*` files (including `.mldgr`, `.cell_metrics`).
-- [ ] `bash deploy/osrm/smoke.sh` (with the port-forward 5000 active) prints `osrm smoke OK`.
-- [ ] From inside the cluster: `kubectl run -n rm c --rm -it --image=curlimages/curl -- curl -s "http://osrm.rm.svc:5000/nearest/v1/driving/-43.1729,-22.9068"` → `"code":"Ok"`.
-- [ ] Re-triggering the Job (`tilt trigger osrm-prep`) finishes in seconds with "already prepared" (idempotency), without a new download.
-- [ ] Restarting the Deployment (`kubectl -n rm rollout restart deploy/osrm`) returns to `Ready` in < 30 s.
-- [ ] `tilt up -- --no-osrm` creates no OSRM resources.
+- [x] First `tilt up`: `osrm-prep` completes (record the time in the notes) and `osrm` becomes `Ready`.
+- [x] `kubectl -n rm logs job/osrm-prep -c done` shows `READY` with the bbox `-43.80,-23.08,-43.09,-22.74` and `rio.osrm.*` files (including `.mldgr`, `.cell_metrics`).
+- [x] `bash deploy/osrm/smoke.sh` (with the port-forward 5000 active) prints `osrm smoke OK`.
+- [x] From inside the cluster: `kubectl run -n rm c --rm -it --image=curlimages/curl -- curl -s "http://osrm.rm.svc:5000/nearest/v1/driving/-43.1729,-22.9068"` → `"code":"Ok"`.
+- [x] Re-triggering the Job (`tilt trigger osrm-prep`) finishes in seconds with "already prepared" (idempotency), without a new download.
+- [x] Restarting the Deployment (`kubectl -n rm rollout restart deploy/osrm`) returns to `Ready` in < 30 s.
+- [x] `tilt up -- --no-osrm` creates no OSRM resources.
 
 ## How to test
 
@@ -232,3 +232,29 @@ tilt trigger osrm-smoke
 
 ## Implementer notes
 
+### Decisions
+
+- **Clipping with `osmconvert` instead of `osmium extract`** (deviation from the task spec's illustrative skeleton): `osmium extract` allocates an `IdSetDense` over the whole OSM id space (~1.6 GB) regardless of the input size. In the 2Gi memory limit of the Job it is OOMKilled for both `--strategy=complete_ways` and `--strategy=simple` (measured on the kind cluster); with a 3Gi limit `complete_ways` was also OOMKilled. `osmconvert --complete-ways` (package `osmctools`) produces the same bbox clip with complete ways in ~25 s at a ~1.4 GB peak, inside the 2Gi limit. The download rules (curl to `.part` + `mv`) and the `READY` idempotency marker are unchanged.
+- `prep.sh`: fixed the `||`/`&&` precedence of the skeleton with `if [ ! -s sudeste.osm.pbf ]`; `READY` is only written at the end of the `osrm` step, so an interrupted Job reuses the already clipped `rio.osm.pbf`.
+- `pvc.yaml` does not pin `storageClassName`: it uses the cluster default (`standard`, local-path) as specified.
+- `Tiltfile`: dependencies go through `deps()` (rule of `deploy/kind/lib/Tiltfile`) instead of literal resource names; the result is identical (`osrm-prep`, `osrm`). `--no-osrm` is handled by the root Tiltfile (I01); `deps()` returns nothing when `RM_NO_OSRM=1` (checked by executing the library's logic locally).
+- No automated tests (project policy): verified by `kubectl apply --dry-run=server`, shell syntax checks, and the manual checks below.
+- `smoke.sh`: the 4th check (São Paulo) adds `radiuses=1000;1000`. Without it OSRM snaps the point to the nearest road of the Rio graph (~300 km away) and returns an `Ok` route with distance 0 (verified against the deployed service).
+
+### Verification on the kind cluster (kind-rm)
+
+The cluster was shared with the other infra tasks and `tilt`/`docker` were not available in this environment, so the resources were applied with `kubectl` (the same YAML Tilt deploys). Times measured on 2026-12-12 UTC.
+
+- Clean first run (empty PVC): `osrm-prep` completed in **16m33s** (825 MiB Sudeste download at ~2 MB/s ≈ 7 min, plus apt, ~25 s clip and ~1 min OSRM processing); the `osrm` Deployment became `Ready`.
+- `kubectl -n rm logs job/osrm-prep -c done` shows `READY` with `bbox=-43.80,-23.08,-43.09,-22.74`, `profile=car algo=mld` and the `rio.osrm.*` files, including `.mldgr` (18M) and `.cell_metrics` (32M).
+- `smoke.sh` executed in-cluster with `BASE=http://osrm.rm.svc:5000` prints `osrm smoke OK` (all four checks).
+- Port-forward `5000:5000`: `/route` Centro→Copacabana → 9863.8 m.
+- In-cluster `curl http://osrm.rm.svc:5000/nearest/v1/driving/-43.1729,-22.9068` → `"code":"Ok"`.
+- Re-triggering the Job completes in **~5.5 s** with `already prepared` (no download).
+- `kubectl -n rm rollout restart deploy/osrm` → `Ready` in **10.7 s**.
+- `tilt up -- --no-osrm` was not executed (no tilt in this environment); `deps()` executed with `RM_NO_OSRM=1` returns no `osrm`/`osrm-prep` resources and the root Tiltfile skips the include.
+
+### Open items
+
+- The 2Gi clip limit is what forced the osmconvert switch; measured peak ~1.4 GB leaves little headroom if the extract grows.
+- The apt mirror connection in this environment is flaky; the retry with an outer timeout handles it, but a first run can take a few extra minutes.

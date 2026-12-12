@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: osrm
+  namespace: rm
+  labels:
+    app.kubernetes.io/name: osrm
+    service: osrm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # PVC ReadWriteOnce
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: osrm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: osrm
+        service: osrm
+    spec:
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: osrm-data
+            readOnly: true
+      initContainers:
+        - name: wait-ready
+          image: busybox:1.36
+          command: ["sh", "-c", "until [ -f /data/READY ]; do echo aguardando osrm-prep; sleep 5; done"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: osrm
+          image: ghcr.io/project-osrm/osrm-backend:v5.27.1
+          args: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "1000", "--port", "5000", "/data/rio.osrm"]
+          ports:
+            - name: http
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: "/nearest/v1/driving/-43.1729,-22.9068?number=1"
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: osrm
+  namespace: rm
+  labels:
+    app.kubernetes.io/name: osrm
+spec:
+  selector:
+    app.kubernetes.io/name: osrm
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
