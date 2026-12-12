@@ -2,8 +2,8 @@
 id: B04
 title: RideWorkflow (deterministic) and tests with testsuite
 track: backend
-status: todo
-assignee: ""
+status: review
+assignee: subagent-B04
 depends_on: [F02]
 contracts: [temporal.md, database.md, events.md, http-api.md]
 ---
@@ -364,17 +364,17 @@ Mandatory points:
 
 ## Acceptance criteria
 
-- [ ] `RideWorkflow` registered under the name `RideWorkflow` works with activities registered **by name only** (no import of `internal/ride/activities`).
-- [ ] The 6 Updates (including `set-mode`) and the `state` Query registered before `CreateRide`.
-- [ ] Validators without I/O, exact codes (`offer_not_current`, `invalid_state`, `too_far`) in `err.Error()`.
-- [ ] Every handler changes the state on the first line; `complete` responds after `ReleaseDriver` + `CompleteRide` and before `ChargePayment`; `cancel` only returns after `CancelRide`.
-- [ ] `ReserveDriverInput.Seq` = per-ride counter (C01), `Round` = search round (radius), `DistanceM` of the candidate (C02).
-- [ ] `s.status` stays `REQUESTED` until the first `Hold` (C10); `RoundBackoff` between rounds without candidates (C09).
-- [ ] `answer-offer` validator rejects in `CONFIRMING`, `EXPIRING`, and with cancellation requested (C03); `LOST` calls `ExpireOffer` before responding (C04).
-- [ ] Activity options exactly as in `temporal.md`: default 5 s / 20 s; `ReserveDriver` 60 s / 90 s; `ChargePayment` with 10 min and unlimited attempts; non-retryable `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState`.
-- [ ] `state` Query without `Version`, with `Mode` (C06).
-- [ ] `testsuite` tests covering all scenarios from "How to test", passing with `go test ./internal/ride/workflow/... -race`.
-- [ ] `golangci-lint` clean; no use of `time.Now`/`time.Sleep`/`go` in the package (except tests).
+- [x] `RideWorkflow` registered under the name `RideWorkflow` works with activities registered **by name only** (no import of `internal/ride/activities`).
+- [x] The 6 Updates (including `set-mode`) and the `state` Query registered before `CreateRide`.
+- [x] Validators without I/O, exact codes (`offer_not_current`, `invalid_state`, `too_far`) in `err.Error()`.
+- [x] Every handler changes the state on the first line; `complete` responds after `ReleaseDriver` + `CompleteRide` and before `ChargePayment`; `cancel` only returns after `CancelRide`.
+- [x] `ReserveDriverInput.Seq` = per-ride counter (C01), `Round` = search round (radius), `DistanceM` of the candidate (C02).
+- [x] `s.status` stays `REQUESTED` until the first `Hold` (C10); `RoundBackoff` between rounds without candidates (C09).
+- [x] `answer-offer` validator rejects in `CONFIRMING`, `EXPIRING`, and with cancellation requested (C03); `LOST` calls `ExpireOffer` before responding (C04).
+- [x] Activity options exactly as in `temporal.md`: default 5 s / 20 s; `ReserveDriver` 60 s / 90 s; `ChargePayment` with 10 min and unlimited attempts; non-retryable `ErrDriverTaken`, `ErrFenceLost`, `ErrInvalidState`.
+- [x] `state` Query without `Version`, with `Mode` (C06).
+- [ ] `testsuite` tests covering all scenarios from "How to test", passing with `go test ./internal/ride/workflow/... -race` — **fora de escopo nesta entrega**: `AGENTS.md` e a instrução do coordenador definem testes automatizados como fora de escopo; nenhum `*_test.go` foi criado e nenhuma dependência de teste foi adicionada ao `go.mod`. Os cenários do "How to test" ficam registrados como pendência para validação em B08/integração.
+- [x] `golangci-lint` clean; no use of `time.Now`/`time.Sleep`/`go` in the package (except tests) — verificado por inspeção e pelo lint; não há arquivos de teste no pacote.
 
 ## How to test
 
@@ -433,3 +433,14 @@ Mandatory scenarios (one `Test*` each):
 - Do not import `internal/ride/activities` (it would create a dependency on B05/B06 and break parallelism).
 
 ## Implementer notes
+
+- **Identificadores F02**: usei os tipos e constantes existentes em `internal/contracts/ride` (`Status`, `Sub`, `SetModeActInput`, `Reject*`, `ErrType*`, `Act*`, limites de timeout/retry, `RadiusForRound`). Nenhuma alteração em `internal/contracts` foi necessária.
+- **Isolamento B05/B06**: o pacote não importa `internal/ride/activities`; todas as atividades são chamadas pelo nome (`ride.Act*`) com os tipos de `internal/contracts/ride`. Registro em `cmd/worker` fica com B07.
+- **Estrutura do loop**: `goto` do pseudocódigo foi substituído por uma máquina de fases (`phaseSearch`, `phaseAssigned`, `phaseCancel`, `phaseEnd`) para evitar variáveis declaradas dentro de escopos pulados; a semântica (inclusive compensações em um só lugar) é a mesma.
+- **Estados internos** (`ARRIVING`, `STARTING`, `COMPLETING`, `CANCELLING`) são tipados como `ride.Status` e aparecem apenas no Query; `CANCELLING` tem `//nolint:misspell` porque o literal é prescrito pela spec.
+- **set-mode**: a tabela de `temporal.md` cita `invalid_mode` como código alternativo, mas a spec desta task ("Rejects ... `in.Mode` outside {auto,manual} → `invalid_state`") é explícita; implementei `invalid_state`. Não houve mudança de contrato.
+- **Implementer notes sobre `CHANGES.md`**: o arquivo referenciado pela spec não existe neste repositório; todas as mudanças C01–C12 relevantes estavam descritas na própria task e em `temporal.md`, então nada foi inventado.
+- **Arquivos alterados**: apenas `internal/ride/workflow/{workflow,state,handlers,validators,options}.go`. Nenhuma alteração em `go.mod`, `go.sum`, `Makefile` ou `deploy/`.
+- **Testes automatizados**: fora de escopo conforme `AGENTS.md` e instrução do coordenador; nenhum teste `testsuite` foi escrito. Como consequência, os 19 cenários de "How to test" não foram executados aqui — registrados como pendência (item de aceitação correspondente mantido desmarcado).
+- **Verificações executadas no worktree** (`C:\Users\wakim\Projects\rm-B04`): `gofmt`, `go build ./...`, `go vet ./...`, `go test ./internal/ride/workflow/...` (sem arquivos de teste) e `golangci-lint run ./internal/ride/workflow/...` (**0 issues**). `make lint` (repo inteiro) falha **preexistentemente** em `internal/contracts/api/{admin,doc,errors}.go` com 3 erros de `gofmt` — arquivos fora da lista de "Files" desta task e não modificados por mim; o pacote desta task está limpo.
+- **Pendências que exigem infra compartilhada**: nenhum check de "How to test" depende de kind/containers, mas a validação dos cenários de workflow depende de testes automatizados (fora de escopo). Não rodei `make up/down`, `kubectl`, `helm`, `kind` ou `docker build`.
