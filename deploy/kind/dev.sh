@@ -174,9 +174,28 @@ infra() {
 }
 
 observability() {
+  # The chart's CRDs live in its crds/ sub-chart: Helm creates them before
+  # rendering, but its REST mapper is built earlier, so the first install of a
+  # fresh cluster fails with "no matches for kind Prometheus". Apply them first
+  # and let Helm skip its own copy.
+  local kps_version=96.2.1
+  log "kube-prometheus-stack CRDs"
+  # --server-side: the CRD manifests exceed the 262144-byte limit of the
+  # client-side apply annotation.
+  helm show crds prometheus-community/kube-prometheus-stack --version "$kps_version" \
+    | kubectl apply --server-side -f -
+  # The API server publishes new resources in discovery asynchronously and
+  # Helm builds its REST mapper from it; without this wait, the install right
+  # after the apply can still fail with "no matches for kind Prometheus".
+  local i
+  for i in $(seq 1 60); do
+    kubectl get --raw /apis/monitoring.coreos.com/v1 >/dev/null 2>&1 && break
+    sleep 1
+  done
+
   log "kube-prometheus-stack"
-  helm_up kps prometheus-community/kube-prometheus-stack rm-obs --version 96.2.1 \
-    -f deploy/observability/kps-values.yaml --wait --timeout 15m
+  helm_up kps prometheus-community/kube-prometheus-stack rm-obs --version "$kps_version" \
+    -f deploy/observability/kps-values.yaml --skip-crds --wait --timeout 15m
 
   log "tempo"
   helm_up tempo grafana-community/tempo rm-obs --version 3.2.2 \

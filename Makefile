@@ -7,9 +7,12 @@ PKGS  ?= ./...
 KIND_CLUSTER ?= rm
 CONTAINER    ?= $(shell command -v docker >/dev/null 2>&1 && echo docker || echo podman)
 IMAGE_TAG    ?= dev
-OSRM         ?= 1       # make up OSRM=0 skips the heavy OSRM preparation
-NO_OSRM      ?=         # legacy alias: NO_OSRM=1 (or RM_NO_OSRM=1) == OSRM=0
-PANEL        ?= 1       # make up PANEL=0 skips the panel image/release
+# make up OSRM=0 skips the heavy OSRM preparation; NO_OSRM=1 (or RM_NO_OSRM=1)
+# is the legacy alias.
+OSRM         ?= 1
+NO_OSRM      ?=
+# make up PANEL=0 skips the panel image/release.
+PANEL        ?= 1
 export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci down cluster-delete
