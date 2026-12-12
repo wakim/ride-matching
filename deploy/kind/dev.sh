@@ -310,14 +310,21 @@ services() {
 # kind load replaces the image behind the same tag, but Helm restarts nothing
 # when only the image content changed: force a rollout and wait for it.
 rollout() {
-  local svc
+  local svc kind
   for svc in ingest gateway relay rideapi worker processor simulator panel; do
     selected "$svc" || continue
     if [ "$svc" = panel ] && [ "$PANEL" != 1 ]; then continue; fi
     helm -n rm status "$svc" >/dev/null 2>&1 || continue
-    log "rollout $svc"
-    kubectl -n rm rollout restart "deployment/$svc"
-    kubectl -n rm rollout status "deployment/$svc" --timeout="$SERVICE_WAIT_TIMEOUT"
+    # The chart renders StatefulSets for services with stable identity (e.g.
+    # gateway, simulator), Deployments for the rest.
+    if kubectl -n rm get statefulset "$svc" >/dev/null 2>&1; then
+      kind=statefulset
+    else
+      kind=deployment
+    fi
+    log "rollout $svc ($kind)"
+    kubectl -n rm rollout restart "$kind/$svc"
+    kubectl -n rm rollout status "$kind/$svc" --timeout="$SERVICE_WAIT_TIMEOUT"
   done
 }
 
