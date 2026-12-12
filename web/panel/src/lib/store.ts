@@ -13,6 +13,21 @@ import {
 } from './reconcile'
 import type { ConnectionStatus } from './ws-client'
 
+type RideEventListener = (event: Envelope) => void
+const rideEventListeners = new Set<RideEventListener>()
+
+/**
+ * Subscribes to every ride event applied to the store (used by the W03
+ * scenario engine). Returns an unsubscribe function. Backward-compatible
+ * addition to the W01 store API.
+ */
+export function subscribeRideEvents(listener: RideEventListener): () => void {
+  rideEventListeners.add(listener)
+  return () => {
+    rideEventListeners.delete(listener)
+  }
+}
+
 export interface PanelStore extends PanelState {
   connection: {
     status: ConnectionStatus
@@ -52,12 +67,14 @@ export const usePanelStore = create<PanelStore>((set, get) => ({
 
   applyEvent: (event) => {
     const state = get()
+    if (state.seenEventIds.includes(event.event_id)) return
     const unknownRide =
       !state.rides[event.ride_id] && !state.finished.some((ride) => ride.id === event.ride_id)
     set((current) => ({
       ...reconcileEvent(current, event),
       connection: { ...current.connection, lastEventAt: serverNow() },
     }))
+    for (const listener of rideEventListeners) listener(event)
     if (unknownRide) {
       // Pure reconciliation cannot do I/O: fetch the full ride outside of it.
       void getRide({ data: { id: event.ride_id } }).then((result) => {
