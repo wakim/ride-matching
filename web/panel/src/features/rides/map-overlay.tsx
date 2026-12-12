@@ -159,17 +159,26 @@ export function MapOverlay() {
     if (!map) return
     let cancelled = false
     const update = () => {
-      if (cancelled || !installLayers(map)) return
-      const source = map.getSource(SOURCE_ID)
+      if (cancelled) return
+      let source = map.getSource(SOURCE_ID)
+      if (!source) {
+        // isStyleLoaded() is also false while tiles load, and 'load' fires
+        // only once, so a one-shot 'load' listener can miss the update
+        // forever. 'idle' fires again whenever the map settles.
+        if (!installLayers(map)) {
+          map.once('idle', update)
+          return
+        }
+        source = map.getSource(SOURCE_ID)
+      }
       if (source && 'setData' in source) {
         ;(source as { setData: (data: unknown) => void }).setData(buildOverlay(target))
       }
     }
-    if (map.isStyleLoaded()) update()
-    else map.once('load', update)
+    update()
     return () => {
       cancelled = true
-      map.off('load', update)
+      map.off('idle', update)
     }
   }, [map, target])
 
