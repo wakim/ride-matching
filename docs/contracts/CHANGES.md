@@ -42,3 +42,9 @@ Record of the decisions made after the first version of the contracts. Each item
 | C29 | `OfferView` gains `seq`. | http-api |
 | C30 | `RoundBackoff` is not applied after the last round; `MarkNoDriver` comes next. | temporal |
 | C31 | `ride:{id}:mode` is written by the `SetMode` activity (worker); JSON examples omit absent fields instead of `null`. | valkey, http-api |
+
+## Round 4 (version alignment)
+
+| # | Decision | Contracts |
+|---|---|---|
+| C32 | Valkey runtime moves from 8 to **9.2** (`valkey/valkey:9.2.2`), and the Prometheus sidecar to `redis_exporter v1.99.0`. Keys, types, TTLs and Lua scripts are unchanged; integration-test images should use the same 9.2 line. | valkey |

@@ -1,6 +1,6 @@
 # Contract: Valkey
 
-Valkey 8, single instance (`valkey.rm-infra.svc:6379`), with no mandatory persistence. Go client: `valkey-go`. Lua scripts live in `internal/platform/valkeyx/scripts/*.lua`, loaded with `SCRIPT LOAD` at startup and called via `EVALSHA` (with fallback to `EVAL`).
+Valkey 9.2, single instance (`valkey.rm-infra.svc:6379`), with no mandatory persistence. Go client: `valkey-go`. Lua scripts live in `internal/platform/valkeyx/scripts/*.lua`, loaded with `SCRIPT LOAD` at startup and called via `EVALSHA` (with fallback to `EVAL`).
 
 **Nothing in Valkey is a source of truth.** Losing everything should make the system slower or imprecise for seconds, never incorrect.
 
