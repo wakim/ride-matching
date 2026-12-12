@@ -267,7 +267,7 @@ func (e *Engine) requestRoute(d *Driver) {
 		}
 		to = d.Goal.Dest
 	}
-	e.deps.Planner.Request(routeReq{DriverID: d.ID, Gen: d.Gen, From: d.Pos, To: to})
+	e.deps.Planner.Request(routeReq{DriverID: d.ID, Gen: d.Gen, From: d.Pos, To: to, Kind: d.Goal.Kind})
 }
 
 func (e *Engine) assembleBatch(cfg api.SimConfig, simNowMs, realNowMs int64) []events.LocationItem {
