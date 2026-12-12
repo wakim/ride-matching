@@ -69,7 +69,7 @@ func RideWorkflow(ctx workflow.Context, in ride.RideInput) error {
 
 func (s *wfState) register(ctx workflow.Context) error {
 	if err := workflow.SetQueryHandler(ctx, ride.QueryState,
-		func() ride.RideState { return s.snapshot() }); err != nil {
+		func() (ride.RideState, error) { return s.snapshot(), nil }); err != nil {
 		return fmt.Errorf("register state query: %w", err)
 	}
 	updates := []struct {
