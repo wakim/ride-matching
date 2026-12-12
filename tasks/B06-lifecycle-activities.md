@@ -2,7 +2,7 @@
 id: B06
 title: "Lifecycle activities: arrival, start, completion, fare, payment, cancellation"
 track: backend
-status: review
+status: done
 assignee: subagent-B06
 depends_on: [F02]
 contracts: [temporal.md, database.md, valkey.md, events.md]

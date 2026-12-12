@@ -2,7 +2,7 @@
 id: I05
 title: Temporal (server + UI) on Postgres
 track: infra
-status: review
+status: done
 assignee: "subagent-I05"
 depends_on: [I03]
 contracts: [temporal.md, database.md, config.md]

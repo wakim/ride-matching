@@ -2,7 +2,7 @@
 id: B04
 title: RideWorkflow (deterministic) and tests with testsuite
 track: backend
-status: review
+status: done
 assignee: subagent-B04
 depends_on: [F02]
 contracts: [temporal.md, database.md, events.md, http-api.md]

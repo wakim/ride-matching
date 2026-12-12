@@ -2,7 +2,7 @@
 id: B05
 title: "Matching activities: lock, fence, offers, debug pause"
 track: backend
-status: review
+status: done
 assignee: subagent-B05
 depends_on: [F02]
 contracts: [temporal.md, database.md, valkey.md, events.md, config.md]

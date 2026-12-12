@@ -2,7 +2,7 @@
 id: B09
 title: Outbox Relay with advisory lock
 track: backend
-status: review
+status: done
 assignee: subagent-B09
 depends_on: [F02]
 contracts: [database.md, events.md, kafka.md, config.md]

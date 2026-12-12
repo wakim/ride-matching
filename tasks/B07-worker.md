@@ -2,7 +2,7 @@
 id: B07
 title: Worker binary, registration, admin /debug/pause
 track: backend
-status: review
+status: done
 assignee: subagent-B07
 depends_on: [B04, B05, B06]
 contracts: [temporal.md, config.md, http-api.md, valkey.md, database.md]

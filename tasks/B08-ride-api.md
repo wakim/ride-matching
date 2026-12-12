@@ -2,7 +2,7 @@
 id: B08
 title: Ride API
 track: backend
-status: review
+status: done
 assignee: subagent-B08
 depends_on: [F02]
 contracts: [http-api.md, temporal.md, database.md, valkey.md, config.md, events.md]

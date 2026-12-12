@@ -2,7 +2,7 @@
 id: B03
 title: "Location Processor: ride, Lua, geofence, Updates"
 track: backend
-status: review
+status: done
 assignee: subagent-B03
 depends_on: [B02]
 contracts: [valkey.md, temporal.md, database.md, events.md, kafka.md, config.md]

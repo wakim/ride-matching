@@ -2,7 +2,7 @@
 id: B12
 title: "Simulator: following rides and recovery on restart"
 track: backend
-status: review
+status: done
 assignee: subagent-B12
 depends_on: [B11]
 contracts: [events.md, kafka.md, http-api.md, valkey.md, config.md]

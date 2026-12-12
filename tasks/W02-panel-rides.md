@@ -2,7 +2,7 @@
 id: W02
 title: "Panel: request ride, offers, cycle, mode"
 track: web
-status: review
+status: done
 assignee: subagent-W02
 depends_on: [W01]
 contracts: [http-api.md, events.md, temporal.md, config.md]
