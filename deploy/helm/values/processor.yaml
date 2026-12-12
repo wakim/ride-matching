@@ -1,0 +1,17 @@
+name: processor
+ports:
+  http: null                    # no public API
+  admin: 9090
+service:
+  enabled: false
+manageReplicas: false           # KEDA ScaledObject controls the replicas (I08)
+probes:
+  type: admin
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: "1", memory: 256Mi }
+env:
+  GEOFENCE_RADIUS_M: "50"
+  GEOFENCE_MAX_SPEED_KMH: "5"
+  GEOFENCE_READINGS: "2"
+  MAX_PLAUSIBLE_SPEED_KMH: "150"

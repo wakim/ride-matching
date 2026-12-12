@@ -2,8 +2,8 @@
 id: I06
 title: Generic Helm chart, values for all services, builds in Tilt
 track: infra
-status: todo
-assignee: ""
+status: review
+assignee: subagent-I06
 depends_on: [I01]
 contracts: [config.md, kafka.md, http-api.md]
 ---
@@ -208,15 +208,15 @@ The chart does not emit metrics; it ensures scraping: `PodMonitor` per Go servic
 
 ## Acceptance criteria
 
-- [ ] `helm lint deploy/helm/service -f deploy/helm/values/_common.yaml -f deploy/helm/values/<svc>.yaml` passes for the 7 Go services; `helm lint ... -f values/panel.yaml` passes.
-- [ ] `helm template` of each service (the 7 Go **and** the panel) generates `POD_NAME` via `fieldRef: metadata.name`; the Go ones also get `SIM_EPOCH_MS`, env with all the variables from the table, `SERVICE_NAME`, `HTTP_ADDR`/`ADMIN_ADDR` consistent with the ports; correct probes; `processor`/`worker`/`ingest`/`rideapi` **without** a `replicas` field.
-- [ ] `helm template simulator` generates `StatefulSet` with `serviceName: simulator-headless`, Services `simulator` (ClusterIP) and `simulator-headless` (`clusterIP: None`), and `SIM_REPLICAS` = `replicas`; with `--set replicas=3`, `SIM_REPLICAS: "3"`.
-- [ ] `helm template gateway` generates `StatefulSet` `gateway` with 2 replicas, `serviceName: gateway-headless`, Services `gateway` (ClusterIP 8080) and `gateway-headless`, env `GATEWAY_ALLOWED_ORIGINS` and `GATEWAY_STALE_S`, and **without** `SIM_REPLICAS`.
-- [ ] `helm template rideapi` contains `secretKeyRef` for `rm-dev/DEV_JWT_SECRET` and `HorizontalPodAutoscaler` min 1 max 4; `helm template ingest` likewise (HPA min 1 max 4).
-- [ ] `hpa.enabled=true` with `manageReplicas=true` fails in the template with a clear message.
-- [ ] Script `deploy/helm/test.sh` (or documented target) that runs `helm lint` + `helm template` for all and validates with `kubeconform -strict -ignore-missing-schemas` (PodMonitor/HPA). Exits ≠ 0 on error.
+- [x] `helm lint deploy/helm/service -f deploy/helm/values/_common.yaml -f deploy/helm/values/<svc>.yaml` passes for the 7 Go services; `helm lint ... -f values/panel.yaml` passes.
+- [x] `helm template` of each service (the 7 Go **and** the panel) generates `POD_NAME` via `fieldRef: metadata.name`; the Go ones also get `SIM_EPOCH_MS`, env with all the variables from the table, `SERVICE_NAME`, `HTTP_ADDR`/`ADMIN_ADDR` consistent with the ports; correct probes; `processor`/`worker`/`ingest`/`rideapi` **without** a `replicas` field.
+- [x] `helm template simulator` generates `StatefulSet` with `serviceName: simulator-headless`, Services `simulator` (ClusterIP) and `simulator-headless` (`clusterIP: None`), and `SIM_REPLICAS` = `replicas`; with `--set replicas=3`, `SIM_REPLICAS: "3"`.
+- [x] `helm template gateway` generates `StatefulSet` `gateway` with 2 replicas, `serviceName: gateway-headless`, Services `gateway` (ClusterIP 8080) and `gateway-headless`, env `GATEWAY_ALLOWED_ORIGINS` and `GATEWAY_STALE_S`, and **without** `SIM_REPLICAS`.
+- [x] `helm template rideapi` contains `secretKeyRef` for `rm-dev/DEV_JWT_SECRET` and `HorizontalPodAutoscaler` min 1 max 4; `helm template ingest` likewise (HPA min 1 max 4).
+- [x] `hpa.enabled=true` with `manageReplicas=true` fails in the template with a clear message.
+- [x] Script `deploy/helm/test.sh` (or documented target) that runs `helm lint` + `helm template` for all and validates with `kubeconform -strict -ignore-missing-schemas` (PodMonitor/HPA). Exits ≠ 0 on error.
 - [ ] With a minimal `cmd/<svc>/main.go` that uses `httpx.NewAdmin` (e.g., created locally, without committing), `tilt up` builds `ridematching/<svc>:dev`, the pod becomes `Ready`, and the port-forward from the table responds at `/healthz` (via `kubectl port-forward` on 9090) — document the test in the notes.
-- [ ] Without any `cmd/*/main.go` or `web/panel/Dockerfile`, the `Tiltfile` loads without error (it only creates `rm-secrets`).
+- [x] Without any `cmd/*/main.go` or `web/panel/Dockerfile`, the `Tiltfile` loads without error (it only creates `rm-secrets`).
 
 ## How to test
 
@@ -244,3 +244,26 @@ make up   # and check the "services" label in Tilt
 
 ## Implementer notes
 
+Delivered: chart `deploy/helm/service` (`Chart.yaml`, `values.yaml`, `_helpers.tpl`, `workload.yaml`, `service.yaml`, `headless.yaml`, `hpa.yaml`, `podmonitor.yaml`), values for every service in `deploy/helm/values/` (plus `_common.yaml`), the dev Secret `deploy/helm/secrets/rm-dev.yaml`, the services section in `deploy/helm/Tiltfile` and `deploy/helm/test.sh`.
+
+Decisions:
+
+- `env` stays a map so Helm deep-merges `_common.yaml` with each service file; the template ranges over it (sorted keys) and quotes every value.
+- `SIM_REPLICAS` is generated from `.Values.replicas` whenever `simReplicasEnv: true`, independent of `kind`: the gateway is a StatefulSet and does not get it. It is never written by hand in values.
+- `replicas` is omitted when `manageReplicas: false`. `processor`/`worker` are left to KEDA (I08) and `ingest`/`rideapi` to their HPA; `hpa.enabled` together with `manageReplicas: true` fails with an explicit message.
+- A StatefulSet requires `headless.enabled` (fails otherwise) and gets `serviceName: <name>-headless` plus `podManagementPolicy: Parallel`.
+- Container `securityContext`: `runAsNonRoot`, `readOnlyRootFilesystem` (configurable; false for the panel) and `allowPrivilegeEscalation: false`. Because the root filesystem is read-only (distroless has no writable `/tmp`), every pod mounts an `emptyDir` at `/tmp`.
+- The chart injects `SERVICE_NAME`, `HTTP_ADDR`/`ADMIN_ADDR` from the ports, `POD_NAME` (Downward API) and the `checksum/env` annotation; `secretEnv` becomes `secretKeyRef`.
+- The Tiltfile uses Tilt's built-in `helm()`. When the kube-prometheus-stack resource (`deps('kps')`) is absent it passes `podMonitor.enabled=false` and does not depend on it; every inter-resource dependency goes through `deps()`.
+- No contract changes and no shared-file edits were needed: the root `Tiltfile` (I01) already includes `deploy/helm/Tiltfile`.
+
+Verification (local, Windows; Helm 4.3.3, kubeconform 0.8.0, Tilt 0.38.0):
+
+- `deploy/helm/test.sh` passes: `helm lint` + `helm template` + `kubeconform -strict -ignore-missing-schemas` for the 7 Go services and the panel. The PodMonitor is the only skipped CRD (no schema available).
+- `helm template simulator ... --set replicas=3` renders `SIM_REPLICAS: "3"`; the gateway is a 2-replica StatefulSet with `gateway` and `gateway-headless` Services and no `SIM_REPLICAS`; `rideapi` has the `rm-dev/DEV_JWT_SECRET` `secretKeyRef` and an HPA 1..4; `ingest` has an HPA 1..4; `processor`, `worker`, `ingest` and `rideapi` have no `replicas` field.
+- `hpa.enabled=true` with `manageReplicas=true` fails with `hpa.enabled requires manageReplicas: false ...`.
+- `tilt alpha tiltfile-result -f Tiltfile` loads the Tiltfile without a cluster, with and without a temporary `cmd/ingest/main.go` (built with `go build`, using `httpx.NewAdmin`, then removed). Without `cmd/*/main.go` it creates `namespaces`, `rm-secrets` and `panel` (its Dockerfile exists); with the panel Dockerfile removed too, only `namespaces` and `rm-secrets`.
+
+Open items:
+
+- The cluster check (`tilt up`, pod `Ready`, `kubectl port-forward` to `/healthz`) was **not** run here: this environment has no kind cluster or Docker daemon. It should be run by the reviewer with `make up` on a machine with kind + Tilt. That is why the corresponding acceptance box is left unchecked.

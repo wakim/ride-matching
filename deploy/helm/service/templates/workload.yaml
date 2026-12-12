@@ -1,0 +1,129 @@
+{{- $name := include "service.name" . -}}
+{{- if not (has .Values.kind (list "Deployment" "StatefulSet")) -}}
+{{- fail (printf "kind must be Deployment or StatefulSet, got %q" .Values.kind) -}}
+{{- end -}}
+{{- if and (eq .Values.kind "StatefulSet") (not .Values.headless.enabled) -}}
+{{- fail "headless.enabled must be true when kind is StatefulSet" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: {{ .Values.kind }}
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  {{- if .Values.manageReplicas }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  {{- if eq .Values.kind "StatefulSet" }}
+  serviceName: {{ $name }}-headless
+  podManagementPolicy: Parallel
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "service.labels" . | nindent 8 }}
+      annotations:
+        checksum/env: {{ toYaml .Values.env | sha256sum }}
+    spec:
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "service.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if or .Values.ports.http .Values.ports.admin }}
+          ports:
+            {{- if .Values.ports.http }}
+            - name: http
+              containerPort: {{ .Values.ports.http }}
+              protocol: TCP
+            {{- end }}
+            {{- if .Values.ports.admin }}
+            - name: admin
+              containerPort: {{ .Values.ports.admin }}
+              protocol: TCP
+            {{- end }}
+          {{- end }}
+          env:
+            - name: SERVICE_NAME
+              value: {{ $name | quote }}
+            {{- if .Values.ports.http }}
+            - name: HTTP_ADDR
+              value: {{ printf ":%v" .Values.ports.http | quote }}
+            {{- end }}
+            {{- if .Values.ports.admin }}
+            - name: ADMIN_ADDR
+              value: {{ printf ":%v" .Values.ports.admin | quote }}
+            {{- end }}
+            {{- if .Values.simReplicasEnv }}
+            - name: SIM_REPLICAS
+              value: {{ printf "%v" .Values.replicas | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- range .Values.secretEnv }}
+            - name: {{ .name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secret }}
+                  key: {{ .key }}
+            {{- end }}
+            {{- if .Values.podNameEnv }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
+          {{- if .Values.probes }}
+          readinessProbe:
+            {{- if eq .Values.probes.type "admin" }}
+            httpGet:
+              path: /readyz
+              port: admin
+            {{- else if eq .Values.probes.type "http" }}
+            httpGet:
+              path: {{ .Values.probes.httpPath }}
+              port: http
+            {{- else if eq .Values.probes.type "tcp" }}
+            tcpSocket:
+              port: {{ if .Values.ports.http }}http{{ else }}admin{{ end }}
+            {{- else }}
+            {{- fail (printf "probes.type must be admin, http or tcp, got %q" .Values.probes.type) }}
+            {{- end }}
+            {{- with .Values.probes.readiness }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          livenessProbe:
+            {{- if eq .Values.probes.type "admin" }}
+            httpGet:
+              path: /healthz
+              port: admin
+            {{- else if eq .Values.probes.type "http" }}
+            httpGet:
+              path: {{ .Values.probes.httpPath }}
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: {{ if .Values.ports.http }}http{{ else }}admin{{ end }}
+            {{- end }}
+            {{- with .Values.probes.liveness }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

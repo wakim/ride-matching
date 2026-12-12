@@ -1,0 +1,15 @@
+name: relay
+ports:
+  http: null                    # no public API
+  admin: 9090
+service:
+  enabled: false
+replicas: 2                     # fixed; one leader via Postgres advisory lock
+probes:
+  type: admin
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits:   { cpu: 500m, memory: 128Mi }
+env:
+  RELAY_BATCH: "200"
+  RELAY_POLL_MS: "100"
