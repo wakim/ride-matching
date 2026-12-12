@@ -13,7 +13,10 @@ OSRM         ?= 1
 NO_OSRM      ?=
 # make up PANEL=0 skips the panel image/release.
 PANEL        ?= 1
-export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL
+# IMAGES=auto (default) rebuilds only when something changed since the last
+# build; IMAGES=0 reuses the images in kind, IMAGES=1 forces a rebuild.
+IMAGES       ?=
+export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL IMAGES
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
 .PHONY: images forwards osrm-smoke e2e

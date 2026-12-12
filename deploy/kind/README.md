@@ -25,7 +25,7 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 | `make up` | Full flow (see below): images, namespaces, secret, Helm repos, every release, manifests, readiness. |
 | `make up OSRM=0` | Same without OSRM (the old `tilt up -- --no-osrm`). `NO_OSRM=1` and `RM_NO_OSRM=1` still work. |
 | `make up-ci` | Alias of `make up`: batch mode is the only mode now. |
-| `make deploy` | Rebuilds and reloads the images and rolls out the service releases on the running cluster (infra/observability untouched). `SVC=<service>` limits it to one service. |
+| `make deploy` | Rebuilds (only when something changed) and reloads the images and rolls out the service releases on the running cluster (infra/observability untouched). `SVC=<service>` limits it to one service, `IMAGES=0` reuses the loaded images. |
 | `make images` | Builds the Go service and panel images and loads them into kind. |
 | `make forwards` | Starts the port-forwards of the table below (Ctrl+C stops them). |
 | `make osrm-smoke` | Runs `deploy/osrm/smoke.sh` (needs the 5000 port-forward). |
@@ -36,7 +36,10 @@ Useful variables: `KIND_CLUSTER` (default `rm`), `CONTAINER` (default `docker` i
 present, else `podman`), `IMAGE_TAG` (default `dev`), `OSRM` (default `1`),
 `HELM_TIMEOUT` (default `10m`), `SERVICE_WAIT_TIMEOUT` (default `5m`),
 `OSRM_TIMEOUT` (default `60m`), `PANEL` (default `1`; `PANEL=0` skips the panel
-image and release) and `SVC` (only that service in `make deploy`/`make images`).
+image and release), `IMAGES` (default `auto`: rebuild only when the git state,
+cluster, tag, panel or SVC changed since the last build; `IMAGES=0` always
+reuses the loaded images, `IMAGES=1` always rebuilds) and `SVC` (only that
+service in `make deploy`/`make images`).
 
 ## What `make up` does
 
@@ -128,7 +131,9 @@ Temporal exists; that is expected and does not fail the install.
 - `make up` is safe to re-run: Helm upgrades the releases and the Jobs are re-applied.
   On an existing cluster it also rolls the services so they run the freshly built
   images. For day-to-day code changes, `make deploy` (optionally `SVC=<service>`) is
-  faster: it skips the infra, observability and OSRM steps.
+  faster: it skips the infra, observability and OSRM steps. In both cases the
+  image build is skipped when nothing changed since the last build (the stamp
+  lives in `.git/rm-dev-images.stamp`); use `IMAGES=1` to force it.
 - If a release is stuck, inspect it with `helm -n <ns> status <release>` and
   `kubectl -n <ns> describe pod <pod>`.
 - kind on Windows uses the Podman machine. Make sure it is running

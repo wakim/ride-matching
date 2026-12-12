@@ -11,6 +11,9 @@
 #   OSRM          1 to deploy OSRM, 0 to skip it (default: 1)
 #   NO_OSRM       legacy alias: 1 means skip OSRM (RM_NO_OSRM is accepted too)
 #   PANEL         1 to build/deploy the panel, 0 to skip it (default: 1)
+#   IMAGES        auto (default) builds only when the sources changed since the
+#                 last build; 0 reuses the images already in kind; 1 forces a
+#                 rebuild
 #   SVC           only touch this service in images/services/deploy (default: all)
 #
 # Dependency order (the old deps() semantics from deploy/kind/lib/Tiltfile):
@@ -40,6 +43,7 @@ if [ "${NO_OSRM:-}" = 1 ] || [ "${RM_NO_OSRM:-}" = 1 ]; then
   OSRM=0
 fi
 PANEL=${PANEL:-1}
+IMAGES=${IMAGES:-auto}
 SVC=${SVC:-}
 HELM_TIMEOUT=${HELM_TIMEOUT:-10m}
 SERVICE_WAIT_TIMEOUT=${SERVICE_WAIT_TIMEOUT:-5m}
@@ -97,10 +101,38 @@ load_image() { # image
   fi
 }
 
+# Fingerprint of what a build would produce: git state (commit, tracked diff,
+# untracked files), the kind node, image tag, panel and SVC filter. It is
+# written to .git/rm-dev-images.stamp after a successful build and `images`
+# skips the build while it still matches.
+images_fingerprint() {
+  git rev-parse --git-dir >/dev/null 2>&1 || return 0
+  local node
+  node=$("$CONTAINER" inspect --format '{{.Id}}' "${KIND_CLUSTER}-control-plane" 2>/dev/null || echo unknown)
+  {
+    git rev-parse HEAD
+    git diff HEAD
+    git ls-files --others --exclude-standard
+    printf 'node=%s tag=%s panel=%s svc=%s\n' "$node" "$IMAGE_TAG" "$PANEL" "$SVC"
+  } | git hash-object --stdin
+}
+
+images_stamp() { printf '%s/rm-dev-images.stamp' "$(git rev-parse --git-dir)"; }
+
 images() {
   need kind
   need "$CONTAINER"
-  local svc
+  local svc fp stamp
+  fp=$(images_fingerprint)
+  stamp=$(images_stamp)
+  if [ "$IMAGES" = 0 ]; then
+    log "images: skipped (IMAGES=0)"
+    return
+  fi
+  if [ "$IMAGES" = auto ] && [ -n "$fp" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$fp" ]; then
+    log "images: nothing changed since the last build (IMAGES=1 forces a rebuild)"
+    return
+  fi
   for svc in migrate ingest processor rideapi worker relay gateway simulator; do
     [ -f "cmd/$svc/main.go" ] || continue
     selected "$svc" || continue
@@ -113,6 +145,7 @@ images() {
     "$CONTAINER" build -t "ridematching/panel:$IMAGE_TAG" web/panel
     load_image "ridematching/panel:$IMAGE_TAG"
   fi
+  if [ -n "$fp" ]; then printf '%s\n' "$fp" > "$stamp"; fi
 }
 
 helm_up() { # name chart namespace [helm flags...]
@@ -334,7 +367,13 @@ deploy() {
   need kind
   need kubectl
   need helm
+  local existed=0
+  if kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then existed=1; fi
   cluster
+  if [ "$IMAGES" = 0 ] && [ "$existed" = 0 ]; then
+    warn "IMAGES=0 ignored: the cluster is new, building the images"
+    IMAGES=1
+  fi
   images
   services
   rollout
@@ -363,6 +402,10 @@ up() {
   kubectl apply -f deploy/kind/namespaces.yaml
   kubectl apply -f deploy/helm/secrets/rm-dev.yaml
   repos
+  if [ "$IMAGES" = 0 ] && [ "$existed" = 0 ]; then
+    warn "IMAGES=0 ignored: the cluster is new, building the images"
+    IMAGES=1
+  fi
   images
   infra
   observability
