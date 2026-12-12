@@ -2,7 +2,7 @@
 id: I10
 title: Loki and Alloy for logs
 track: infra
-status: review
+status: done
 assignee: "subagent-I10"
 depends_on: [I07]
 contracts: []
