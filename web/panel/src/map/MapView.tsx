@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent, Popup } from 'maplibre-gl'
 import { clampBBox, MAP_MAX_BOUNDS, RIO_CENTER } from '~/lib/geo'
@@ -30,6 +30,7 @@ function popupContent(properties: EntityProperties, lngLat: { lat: number; lng: 
 /** MapLibre map, loaded only on the client; positions update the source outside React. */
 export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState<string | null>(null)
   const { setMap, emitEntityClick, emitMapClick } = useMapContext()
   const gateway = useGatewayClient()
 
@@ -42,7 +43,14 @@ export function MapView() {
     let popup: Popup | null = null
 
     void (async () => {
-      const maplibregl = await import('maplibre-gl')
+      let maplibregl: typeof import('maplibre-gl')
+      try {
+        maplibregl = await import('maplibre-gl')
+      } catch (err) {
+        console.error('map: failed to load maplibre-gl', err)
+        if (!disposed) setError(err instanceof Error ? err.message : String(err))
+        return
+      }
       if (disposed || !containerRef.current) return
       map = new maplibregl.Map({
         container: containerRef.current,
@@ -51,6 +59,11 @@ export function MapView() {
         zoom: 12,
         maxBounds: MAP_MAX_BOUNDS,
         attributionControl: { compact: false },
+      })
+      map.on('error', (event) => {
+        const message = event.error?.message ?? String(event.error ?? 'unknown map error')
+        console.error('map: error', message)
+        if (!disposed) setError(message)
       })
       map.addControl(new maplibregl.NavigationControl(), 'top-left')
       map.on('load', () => {
@@ -160,6 +173,11 @@ export function MapView() {
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
+      {error && (
+        <div className="absolute top-3 right-3 max-w-[60%] rounded-md border border-destructive bg-background/95 px-3 py-2 text-xs break-words text-destructive shadow-sm">
+          Map error: {error}
+        </div>
+      )}
       <div
         aria-label="Legenda"
         className="absolute bottom-3 left-3 rounded-md border bg-background/90 px-3 py-2 text-xs leading-relaxed shadow-sm"
