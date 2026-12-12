@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import 'maplibre-gl/dist/maplibre-gl.css'
+// MapLibre v6 runs tiles in a worker it resolves next to its own chunk at runtime;
+// Vite does not emit that file, so import it as a worker asset and set it below.
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent, Popup } from 'maplibre-gl'
 import { clampBBox, MAP_MAX_BOUNDS, RIO_CENTER } from '~/lib/geo'
 import { useGatewayClient } from '~/lib/gateway-provider'
@@ -52,6 +55,7 @@ export function MapView() {
         return
       }
       if (disposed || !containerRef.current) return
+      maplibregl.setWorkerUrl(maplibreWorkerUrl)
       map = new maplibregl.Map({
         container: containerRef.current,
         style: OSM_STYLE,
