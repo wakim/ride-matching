@@ -1,0 +1,4 @@
+# metrics-server values for kind: the kubelet uses a self-signed certificate.
+args:
+  - --kubelet-insecure-tls
+  - --kubelet-preferred-address-types=InternalIP
