@@ -1,6 +1,6 @@
 # Valkey (rm-infra)
 
-Valkey 8 for the ride-matching project, deployed with plain manifests (not the
+Valkey 9.2 for the ride-matching project, deployed with plain manifests (not the
 Bitnami chart) so the Service is named `valkey`, as required by
 `docs/contracts/config.md` and `docs/contracts/valkey.md`.
 

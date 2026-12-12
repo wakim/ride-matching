@@ -10,17 +10,17 @@ contracts: [valkey.md, config.md]
 
 ## Context
 
-Valkey 8 stores the GEO index of drivers and passengers, `last_seen`, the driver locks, the state of in-progress trips (`trip:*`), the per-trip mode, the simulator config, and the worker's global debug pause (`debug:pause_until_ms`, C05) (`docs/contracts/valkey.md`). **Nothing in it is a source of truth**: losing everything makes the system slower for a few seconds, never incorrect. Therefore: a single instance, no persistence. The chaos test `make chaos-valkey` restarts this pod.
+Valkey 9.2 stores the GEO index of drivers and passengers, `last_seen`, the driver locks, the state of in-progress trips (`trip:*`), the per-trip mode, the simulator config, and the worker's global debug pause (`debug:pause_until_ms`, C05) (`docs/contracts/valkey.md`). **Nothing in it is a source of truth**: losing everything makes the system slower for a few seconds, never incorrect. Therefore: a single instance, no persistence. The chaos test `make chaos-valkey` restarts this pod.
 
 ## Objective
 
-Valkey 8 at `valkey.rm-infra.svc:6379`, without a password, without persistence, with a Prometheus exporter alongside and Tilt resource `valkey`.
+Valkey 9.2 at `valkey.rm-infra.svc:6379`, without a password, without persistence, with a Prometheus exporter alongside and Tilt resource `valkey`.
 
 ## Scope
 
 **In scope**
 
-- Own manifests (Deployment + Service + ConfigMap) with the official image `valkey/valkey:8.0`.
+- Own manifests (Deployment + Service + ConfigMap) with the official image `valkey/valkey:9.2.2`.
 - `redis_exporter` sidecar for metrics.
 - `deploy/infra/valkey/Tiltfile`.
 
@@ -38,7 +38,7 @@ You may create/modify:
 
 ## Specification
 
-We use simple manifests, not the Bitnami chart, because: (a) the Bitnami chart names the Service `valkey-primary`, and the contract requires `valkey`; (b) the official image is the same as in the integration tests (`valkey/valkey:8.0`).
+We use simple manifests, not the Bitnami chart, because: (a) the Bitnami chart names the Service `valkey-primary`, and the contract requires `valkey`; (b) the official image is the same as in the integration tests (`valkey/valkey:9.2.2`).
 
 ### 1. `deploy/infra/valkey/valkey.yaml`
 
@@ -73,7 +73,7 @@ spec:
     spec:
       containers:
         - name: valkey
-          image: valkey/valkey:8.0
+          image: valkey/valkey:9.2.2
           args: ["valkey-server", "/etc/valkey/valkey.conf"]
           ports: [{ name: valkey, containerPort: 6379 }]
           readinessProbe:
@@ -87,7 +87,7 @@ spec:
             limits:   { cpu: "1",  memory: 640Mi }
           volumeMounts: [{ name: config, mountPath: /etc/valkey }]
         - name: exporter
-          image: oliver006/redis_exporter:v1.66.0
+          image: oliver006/redis_exporter:v1.99.0
           env: [{ name: REDIS_ADDR, value: "redis://localhost:6379" }]
           ports: [{ name: metrics, containerPort: 9121 }]
           resources:
@@ -142,7 +142,7 @@ The exporter exposes, among others: `redis_up`, `redis_connected_clients`, `redi
 - [ ] `tilt up` leaves `valkey` green.
 - [ ] `kubectl -n rm-infra exec deploy/valkey -c valkey -- valkey-cli ping` → `PONG`.
 - [ ] `valkey-cli CONFIG GET save` → empty; `CONFIG GET appendonly` → `no`; `CONFIG GET maxmemory-policy` → `noeviction`.
-- [ ] From a pod in `rm`: `kubectl run -n rm vk --rm -it --image=valkey/valkey:8.0 -- valkey-cli -h valkey.rm-infra.svc -p 6379 GEOADD drivers:all -43.17 -22.90 1` works.
+- [ ] From a pod in `rm`: `kubectl run -n rm vk --rm -it --image=valkey/valkey:9.2.2 -- valkey-cli -h valkey.rm-infra.svc -p 6379 GEOADD drivers:all -43.17 -22.90 1` works.
 - [ ] `kubectl -n rm-infra port-forward svc/valkey 9121` and `curl localhost:9121/metrics | grep redis_up` → `redis_up 1`.
 - [ ] `kubectl -n rm-infra rollout restart deploy/valkey` → new pod ready in < 30 s and `DBSIZE` = 0 (no persistence).
 
@@ -172,7 +172,7 @@ specified. No shared files were changed: the root `Tiltfile` already lists
 
 Decisions:
 
-- Manifests with the official `valkey/valkey:8.0` image, no Bitnami chart, so the
+- Manifests with the official `valkey/valkey:9.2.2` image, no Bitnami chart, so the
   Service is named `valkey` as required by the contract.
 - No persistence (`save ""`, `appendonly no`), `maxmemory-policy noeviction` and
   `strategy: Recreate` for the reasons in the specification.

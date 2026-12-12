@@ -30,7 +30,7 @@ spec:
     spec:
       containers:
         - name: valkey
-          image: valkey/valkey:8.0
+          image: valkey/valkey:9.2.2
           args: ["valkey-server", "/etc/valkey/valkey.conf"]
           ports: [{ name: valkey, containerPort: 6379 }]
           readinessProbe:
@@ -44,7 +44,7 @@ spec:
             limits:   { cpu: "1",  memory: 640Mi }
           volumeMounts: [{ name: config, mountPath: /etc/valkey }]
         - name: exporter
-          image: oliver006/redis_exporter:v1.66.0
+          image: oliver006/redis_exporter:v1.99.0
           env: [{ name: REDIS_ADDR, value: "redis://localhost:6379" }]
           ports: [{ name: metrics, containerPort: 9121 }]
           resources:
