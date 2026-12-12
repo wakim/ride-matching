@@ -66,7 +66,7 @@ func run() error {
 		Registerer: admin.Registerer,
 		Log:        log,
 	}
-	tripHandler, err := location.NewNoopTripHandler(tripDeps) // B03:TRIP_HANDLER
+	tripHandler, err := location.NewTripHandlerFromDeps(tripDeps) // B03:TRIP_HANDLER
 	if err != nil {
 		return fmt.Errorf("processor: trip handler: %w", err)
 	}
