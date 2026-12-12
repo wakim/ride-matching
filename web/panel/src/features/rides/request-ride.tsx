@@ -110,11 +110,13 @@ export function RequestRide() {
           }
           const store = useRidesFeatureStore.getState()
           if (result.ok) store.setRoute(result.data)
-          else store.setRouteError()
+          else store.setRouteError(`${result.error}: ${result.message}`)
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           // Best effort: the overlay falls back to the straight line.
-          useRidesFeatureStore.getState().setRouteError()
+          useRidesFeatureStore
+            .getState()
+            .setRouteError(error instanceof Error ? error.message : 'network')
         })
     },
     [setDestination],
@@ -284,12 +286,20 @@ export function RequestRide() {
                   <span>Straight line</span>
                   <span className="tabular-nums">{Math.round(selection.distanceM ?? 0)} m</span>
                 </div>
+                {selection.dest && (
+                  <span className="text-muted-foreground">
+                    Destination {selection.dest.lat.toFixed(5)}, {selection.dest.lng.toFixed(5)}
+                  </span>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1">
                     <RouteIcon className="size-3.5" /> Route
                   </span>
                   <span className="tabular-nums">{routeLabel}</span>
                 </div>
+                {selection.routeStatus === 'error' && selection.routeError && (
+                  <span className="text-destructive">Route error: {selection.routeError}</span>
+                )}
                 <span className="text-muted-foreground">
                   Click the map again to change the destination.
                 </span>

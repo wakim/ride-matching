@@ -14,6 +14,8 @@ export interface RideSelection {
   /** OSRM preview for pickup→dest; absent while loading or when OSRM fails. */
   route?: RoutePreview
   routeStatus: RouteStatus
+  /** Why the last OSRM preview failed; shown in the card. */
+  routeError?: string
   /** Created once per selection and reused on every retry of that request. */
   idempotencyKey: string
   phase: SelectionPhase
@@ -34,7 +36,7 @@ export interface RidesFeatureState {
   selectPassenger: (passengerId: number, pickup: LatLng, key?: string) => void
   setDestination: (dest: LatLng) => void
   setRoute: (route: RoutePreview) => void
-  setRouteError: () => void
+  setRouteError: (reason?: string) => void
   clearSelection: () => void
   markRequested: (rideId: string) => void
   addPending: (rideId: string, since: number) => void
@@ -101,6 +103,7 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
           distanceM: haversine(selection.pickup, dest),
           route: undefined,
           routeStatus: 'loading',
+          routeError: undefined,
           phase: 'confirm',
         },
       }
@@ -109,14 +112,28 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   setRoute: (route) =>
     set((state) =>
       state.selection
-        ? { selection: { ...state.selection, route, routeStatus: 'ready' } }
+        ? {
+            selection: {
+              ...state.selection,
+              route,
+              routeStatus: 'ready',
+              routeError: undefined,
+            },
+          }
         : state,
     ),
 
-  setRouteError: () =>
+  setRouteError: (reason) =>
     set((state) =>
       state.selection
-        ? { selection: { ...state.selection, route: undefined, routeStatus: 'error' } }
+        ? {
+            selection: {
+              ...state.selection,
+              route: undefined,
+              routeStatus: 'error',
+              routeError: reason,
+            },
+          }
         : state,
     ),
 
