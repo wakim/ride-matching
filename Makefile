@@ -82,3 +82,13 @@ osrm-smoke:
 
 e2e:
 	@echo "make e2e: not implemented yet (task Q01)" && exit 1
+
+# --- Load tests (k6, task Q02) ---
+PROFILE ?= smoke
+
+.PHONY: load-ingest load-rides
+load-ingest:
+	k6 run -e PROFILE=$(PROFILE) loadtest/ingest.js
+
+load-rides:
+	k6 run -e PROFILE=$(PROFILE) loadtest/rides.js
