@@ -262,7 +262,7 @@ Verification (local, Windows; Helm 4.3.3, kubeconform 0.8.0, Tilt 0.38.0):
 - `deploy/helm/test.sh` passes: `helm lint` + `helm template` + `kubeconform -strict -ignore-missing-schemas` for the 7 Go services and the panel. The PodMonitor is the only skipped CRD (no schema available).
 - `helm template simulator ... --set replicas=3` renders `SIM_REPLICAS: "3"`; the gateway is a 2-replica StatefulSet with `gateway` and `gateway-headless` Services and no `SIM_REPLICAS`; `rideapi` has the `rm-dev/DEV_JWT_SECRET` `secretKeyRef` and an HPA 1..4; `ingest` has an HPA 1..4; `processor`, `worker`, `ingest` and `rideapi` have no `replicas` field.
 - `hpa.enabled=true` with `manageReplicas=true` fails with `hpa.enabled requires manageReplicas: false ...`.
-- `tilt alpha tiltfile-result -f Tiltfile` loads the Tiltfile without a cluster, with and without a temporary `cmd/ingest/main.go` (built with `go build`, using `httpx.NewAdmin`, then removed). Without `cmd/*/main.go` it only creates `namespaces`, `rm-secrets` and `panel` (its Dockerfile exists).
+- `tilt alpha tiltfile-result -f Tiltfile` loads the Tiltfile without a cluster, with and without a temporary `cmd/ingest/main.go` (built with `go build`, using `httpx.NewAdmin`, then removed). Without `cmd/*/main.go` it creates `namespaces`, `rm-secrets` and `panel` (its Dockerfile exists); with the panel Dockerfile removed too, only `namespaces` and `rm-secrets`.
 
 Open items:
 
