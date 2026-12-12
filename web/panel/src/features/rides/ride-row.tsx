@@ -10,7 +10,7 @@ import type { RideState } from '~/lib/reconcile'
 import { usePanelStore } from '~/lib/store'
 import { cn } from '~/lib/utils'
 import { isTerminal, validActions, type RideAction } from './actions'
-import { notifyError } from './feedback'
+import { notifyError, notifyUnexpected } from './feedback'
 import { cancelRide, completeRide, markArrived, setRideMode, startRide } from './server'
 import { useRidesFeatureStore } from './store'
 
@@ -98,38 +98,55 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
     }
 
     setInflight(action)
-    let message: string
-    let result: { ok: boolean }
-    if (action === 'finish') {
-      const response = await completeRide({ data: { rideId: ride.id } })
-      result = response
-      message = response.ok ? `Ride finished: ${formatBRL(response.data.fare_cents)}` : ''
-    } else if (action === 'cancel') {
-      const response = await cancelRide({ data: { rideId: ride.id, reason: reason ?? 'cancelado pelo operador' } })
-      result = response
-      message = 'Canceled'
-    } else {
+    try {
+      if (action === 'finish') {
+        const response = await completeRide({ data: { rideId: ride.id } })
+        if (!response.ok) {
+          notifyError(context, response)
+          return
+        }
+        toast.success(`Ride finished: ${formatBRL(response.data.fare_cents)}`)
+        return
+      }
+      if (action === 'cancel') {
+        const response = await cancelRide({
+          data: { rideId: ride.id, reason: reason ?? 'cancelado pelo operador' },
+        })
+        if (!response.ok) {
+          notifyError(context, response)
+          return
+        }
+        toast.success('Canceled')
+        return
+      }
       const response =
         action === 'arrived'
           ? await markArrived({ data: { rideId: ride.id } })
           : await startRide({ data: { rideId: ride.id } })
-      result = response
-      message = action === 'arrived' ? 'Arrival registered' : 'Ride started'
+      if (!response.ok) {
+        notifyError(context, response)
+        return
+      }
+      toast.success(action === 'arrived' ? 'Arrival registered' : 'Ride started')
+    } catch (error) {
+      notifyUnexpected(context, error)
+    } finally {
+      setInflight(null)
     }
-    setInflight(null)
-    if (!result.ok) return
-    toast.success(message)
   }
 
   async function toggleMode(): Promise<void> {
     const target = ride.mode === 'auto' ? 'manual' : 'auto'
     setInflight('mode')
-    const result = await setRideMode({ data: { rideId: ride.id, mode: target } })
-    if (!result.ok) {
+    try {
+      const result = await setRideMode({ data: { rideId: ride.id, mode: target } })
+      if (!result.ok) notifyError(`${context} mode`, result)
+      // No optimistic update: the store changes `mode` on RideModeChanged only.
+    } catch (error) {
+      notifyUnexpected(`${context} mode`, error)
+    } finally {
       setInflight(null)
-      notifyError(`${context} mode`, result)
     }
-    // No optimistic update: the store changes `mode` on RideModeChanged only.
   }
 
   return (

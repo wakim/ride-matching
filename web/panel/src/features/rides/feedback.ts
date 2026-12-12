@@ -33,6 +33,12 @@ export function notifyError(context: string, failure: Failure): void {
   }
 }
 
+/** Toast for an exception thrown by a server function instead of returning an ApiResult. */
+export function notifyUnexpected(context: string, error: unknown): void {
+  const description = error instanceof Error ? error.message : String(error)
+  toast.error(`${context} — Erro inesperado`, { description, duration: Infinity })
+}
+
 /** Network failures keep the same idempotency key and offer a retry action. */
 export function notifyNetworkRetry(
   context: string,

@@ -11,7 +11,7 @@ import { formatDistance, formatDuration } from '~/lib/route'
 import { usePanelStore } from '~/lib/store'
 import { getRide, getRoute } from '~/server/functions'
 import { useEntityClick, useMapClick, type EntityClickEvent } from '~/map/map-context'
-import { notifyError, notifyNetworkRetry } from './feedback'
+import { notifyError, notifyNetworkRetry, notifyUnexpected } from './feedback'
 import { requestRide, setRideMode } from './server'
 import { useRidesFeatureStore } from './store'
 
@@ -102,15 +102,20 @@ export function RequestRide() {
       }
       setDestination(point)
       const from = current.pickup
-      void getRoute({ data: { from, to: point } }).then((result) => {
-        const latest = useRidesFeatureStore.getState().selection
-        if (!latest?.dest || latest.dest.lat !== point.lat || latest.dest.lng !== point.lng) {
-          return // The selection moved on while OSRM was answering.
-        }
-        const store = useRidesFeatureStore.getState()
-        if (result.ok) store.setRoute(result.data)
-        else store.setRouteError()
-      })
+      void getRoute({ data: { from, to: point } })
+        .then((result) => {
+          const latest = useRidesFeatureStore.getState().selection
+          if (!latest?.dest || latest.dest.lat !== point.lat || latest.dest.lng !== point.lng) {
+            return // The selection moved on while OSRM was answering.
+          }
+          const store = useRidesFeatureStore.getState()
+          if (result.ok) store.setRoute(result.data)
+          else store.setRouteError()
+        })
+        .catch(() => {
+          // Best effort: the overlay falls back to the straight line.
+          useRidesFeatureStore.getState().setRouteError()
+        })
     },
     [setDestination],
   )
@@ -137,10 +142,21 @@ export function RequestRide() {
         removePending(rideId)
         return
       }
-      void getRide({ data: { id: rideId } }).then((result) => {
-        if (result.ok) usePanelStore.setState((state) => hydrateRide(state, result.data))
-        removePending(rideId)
-      })
+      void getRide({ data: { id: rideId } })
+        .then((result) => {
+          if (result.ok) {
+            usePanelStore.setState((state) => hydrateRide(state, result.data))
+          } else {
+            // The ride was created but never showed up: say so instead of
+            // silently dropping it from the pending list.
+            notifyError(`Ride ${rideId.slice(0, 8)}…`, result)
+          }
+          removePending(rideId)
+        })
+        .catch((error: unknown) => {
+          removePending(rideId)
+          notifyUnexpected(`Ride ${rideId.slice(0, 8)}…`, error)
+        })
     }, SNAPSHOT_FALLBACK_MS)
     timers.current.add(timer)
   }
@@ -152,14 +168,22 @@ export function RequestRide() {
     submittingRef.current = true
     setSubmitting(true)
 
-    const result = await requestRide({
-      data: {
-        passenger_id: current.passengerId,
-        pickup: current.pickup,
-        dest: current.dest,
-        idempotencyKey: current.idempotencyKey,
-      },
-    })
+    let result: Awaited<ReturnType<typeof requestRide>>
+    try {
+      result = await requestRide({
+        data: {
+          passenger_id: current.passengerId,
+          pickup: current.pickup,
+          dest: current.dest,
+          idempotencyKey: current.idempotencyKey,
+        },
+      })
+    } catch (error) {
+      submittingRef.current = false
+      setSubmitting(false)
+      notifyUnexpected('Request ride', error)
+      return
+    }
     setSubmitting(false)
 
     if (!result.ok) {

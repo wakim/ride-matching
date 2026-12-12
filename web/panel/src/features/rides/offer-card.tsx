@@ -8,7 +8,7 @@ import type { OfferState } from '~/lib/reconcile'
 import { haversine } from '~/lib/geo'
 import { usePanelStore } from '~/lib/store'
 import { useCountdown } from './countdown'
-import { notifyError } from './feedback'
+import { notifyError, notifyUnexpected } from './feedback'
 import { useFocusEntity } from './map-overlay'
 import { acceptOffer, rejectOffer } from './server'
 
@@ -34,19 +34,25 @@ export function OfferCard({ offer }: { offer: OfferState }) {
   const barWidth = BAR_WIDTHS[Math.min(4, Math.floor((1 - countdown.progress) * 5))]
 
   async function respond(kind: 'accept' | 'reject'): Promise<void> {
-    setPending(kind)
-    const input = { offerId: offer.id, driverId: offer.driver_id }
-    const result =
-      kind === 'accept'
-        ? await acceptOffer({ data: input })
-        : await rejectOffer({ data: input })
-    setPending(null)
     const short = `${offer.ride_id.slice(0, 8)}…:${seq}`
-    if (result.ok) {
-      toast.success(`${kind === 'accept' ? 'Accepted' : 'Rejected'} offer ${short}`)
-      return
+    const context = `${kind === 'accept' ? 'Accept' : 'Reject'} offer ${short}`
+    setPending(kind)
+    try {
+      const input = { offerId: offer.id, driverId: offer.driver_id }
+      const result =
+        kind === 'accept'
+          ? await acceptOffer({ data: input })
+          : await rejectOffer({ data: input })
+      if (result.ok) {
+        toast.success(`${kind === 'accept' ? 'Accepted' : 'Rejected'} offer ${short}`)
+        return
+      }
+      notifyError(context, result)
+    } catch (error) {
+      notifyUnexpected(context, error)
+    } finally {
+      setPending(null)
     }
-    notifyError(`${kind === 'accept' ? 'Accept' : 'Reject'} offer ${short}`, result)
   }
 
   const busy = pending !== null
