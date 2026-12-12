@@ -2,7 +2,7 @@
 id: W03
 title: "Panel: simulator controls and tests tab"
 track: web
-status: review
+status: done
 assignee: subagent-W03
 depends_on: [W01]
 contracts: [http-api.md, temporal.md, events.md, config.md, database.md]

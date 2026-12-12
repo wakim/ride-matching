@@ -2,7 +2,7 @@
 id: Q03
 title: "Grafana dashboards and alerts"
 track: quality
-status: review
+status: done
 assignee: subagent-Q03
 depends_on: [I07]
 contracts: [config.md, kafka.md, temporal.md, valkey.md]

@@ -2,7 +2,7 @@
 id: Q02
 title: "Load testing with k6"
 track: quality
-status: review
+status: done
 assignee: subagent-Q02
 depends_on: [B01, B08]
 contracts: [http-api.md, events.md, config.md, kafka.md]
