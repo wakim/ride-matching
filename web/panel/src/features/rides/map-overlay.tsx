@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import type { LatLng } from '~/lib/contracts'
-import { toLngLat } from '~/lib/geo'
+import { parseEntityId, toLngLat } from '~/lib/geo'
 import { useMapInstance } from '~/map/map-context'
 import { usePanelStore } from '~/lib/store'
 import { useRidesFeatureStore } from './store'
@@ -206,17 +206,33 @@ export function MapOverlay() {
   return null
 }
 
-/** Centers the map on a gateway entity (used by the "Driver 42" link). */
-export function useFocusEntity(): (entityId: string) => void {
+/**
+ * Centers the map on a gateway entity and highlights a driver (used by the
+ * "Driver 42" button in an offer card). Returns false when the position is not
+ * available in the current viewport. At zoom 15+ the entity number labels show,
+ * so the highlighted car is identifiable.
+ */
+export function useFocusEntity(): (entityId: string) => boolean {
   const map = useMapInstance()
+  const highlightedDriverId = useRidesFeatureStore((state) => state.highlightedDriverId)
+  const highlightDriver = useRidesFeatureStore((state) => state.highlightDriver)
   return useCallback(
     (entityId: string) => {
-      if (!map) return
+      if (!map) return false
       const position = usePanelStore.getState().positions[entityId]
-      if (!position) return
+      if (!position) return false
       const center: [number, number] = [position.lng, position.lat]
-      map.easeTo({ center, zoom: 14, duration: 400 })
+      map.easeTo({ center, zoom: Math.max(map.getZoom(), 15), duration: 500 })
+      try {
+        const { kind, num } = parseEntityId(entityId)
+        const next = kind === 'driver' ? num : null
+        // Clicking the already highlighted driver clears the highlight.
+        highlightDriver(next !== null && next === highlightedDriverId ? null : next)
+      } catch {
+        highlightDriver(null)
+      }
+      return true
     },
-    [map],
+    [map, highlightedDriverId, highlightDriver],
   )
 }

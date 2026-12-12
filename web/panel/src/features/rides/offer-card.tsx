@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CarFront, Check, X } from 'lucide-react'
+import { Check, LocateFixed, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -10,6 +10,7 @@ import { usePanelStore } from '~/lib/store'
 import { useCountdown } from './countdown'
 import { notifyError, notifyUnexpected } from './feedback'
 import { useFocusEntity } from './map-overlay'
+import { useRidesFeatureStore } from './store'
 import { acceptOffer, rejectOffer } from './server'
 
 /** Discrete widths keep the progress bar free of inline `style` props. */
@@ -19,6 +20,9 @@ export function OfferCard({ offer }: { offer: OfferState }) {
   const [pending, setPending] = useState<'accept' | 'reject' | null>(null)
   const ride = usePanelStore((state) => state.rides[offer.ride_id])
   const car = usePanelStore((state) => state.positions[`driver:${offer.driver_id}`])
+  const isDriverHighlighted = useRidesFeatureStore(
+    (state) => state.highlightedDriverId === offer.driver_id,
+  )
   const focusEntity = useFocusEntity()
   const countdown = useCountdown(offer.expires_at)
   const seq = offer.seq ?? Number(offer.id.split(':').pop() ?? 0)
@@ -63,13 +67,20 @@ export function OfferCard({ offer }: { offer: OfferState }) {
       <CardContent className="flex flex-col gap-2 px-4 text-xs">
         <div className="flex items-center justify-between gap-2">
           <Button
-            variant="link"
+            variant={isDriverHighlighted ? 'default' : 'secondary'}
             size="xs"
-            className="h-auto p-0"
-            title="Centrar no carro"
-            onClick={() => focusEntity(`driver:${offer.driver_id}`)}
+            title={
+              isDriverHighlighted
+                ? 'Remove driver highlight'
+                : 'Center the map on the driver and highlight it'
+            }
+            onClick={() => {
+              if (!focusEntity(`driver:${offer.driver_id}`)) {
+                toast.info('Driver position not available yet')
+              }
+            }}
           >
-            <CarFront /> Driver {offer.driver_id}
+            <LocateFixed /> Driver {offer.driver_id}
           </Button>
           <span className="font-mono text-muted-foreground">Ride {offer.ride_id.slice(0, 8)}…</span>
         </div>

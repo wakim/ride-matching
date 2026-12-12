@@ -27,6 +27,8 @@ export interface RidesFeatureState {
   requestedRideIds: string[]
   defaultMode: RideMode
   highlightedRideId: string | null
+  /** Driver focused from an offer card; the map draws a highlight ring on it. */
+  highlightedDriverId: number | null
   startRequesting: () => void
   stopRequesting: () => void
   selectPassenger: (passengerId: number, pickup: LatLng, key?: string) => void
@@ -39,6 +41,7 @@ export interface RidesFeatureState {
   removePending: (rideId: string) => void
   setDefaultMode: (mode: RideMode) => void
   highlightRide: (rideId: string | null) => void
+  highlightDriver: (driverId: number | null) => void
 }
 
 const DEFAULT_MODE_KEY = 'rm:panel:default-ride-mode'
@@ -76,6 +79,7 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   requestedRideIds: [],
   defaultMode: readDefaultMode(),
   highlightedRideId: null,
+  highlightedDriverId: null,
 
   startRequesting: () => set({ requesting: true }),
   stopRequesting: () => set({ requesting: false }),
@@ -141,4 +145,6 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   },
 
   highlightRide: (highlightedRideId) => set({ highlightedRideId }),
+
+  highlightDriver: (highlightedDriverId) => set({ highlightedDriverId }),
 }))

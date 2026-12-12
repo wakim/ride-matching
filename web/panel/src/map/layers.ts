@@ -8,6 +8,7 @@ export const ENTITY_SOURCE_ID = 'entities'
 export const DRIVERS_LAYER_ID = 'drivers'
 export const PASSENGERS_LAYER_ID = 'passengers'
 export const CAR_ICON_LAYER_ID = 'driver-icons'
+export const DRIVER_HIGHLIGHT_LAYER_ID = 'driver-highlight'
 export const PASSENGER_ICON_LAYER_ID = 'passenger-icons'
 export const LABELS_LAYER_ID = 'entity-labels'
 
@@ -20,6 +21,7 @@ export const ENTITY_LAYER_IDS = [
   PASSENGER_ICON_LAYER_ID,
   CAR_ICON_LAYER_ID,
   PASSENGERS_LAYER_ID,
+  DRIVER_HIGHLIGHT_LAYER_ID,
   DRIVERS_LAYER_ID,
 ]
 
@@ -37,6 +39,8 @@ export interface EntityProperties {
 
 interface PointFeature {
   type: 'Feature'
+  /** Full entity id; MapLibre uses it to key feature-state (e.g. the highlight). */
+  id: string
   geometry: { type: 'Point'; coordinates: [number, number] }
   properties: EntityProperties
 }
@@ -68,6 +72,7 @@ export function buildEntities(state: PanelState): EntityCollection {
 
     features.push({
       type: 'Feature',
+      id: item.id,
       geometry: { type: 'Point', coordinates: [item.lng, item.lat] },
       properties: {
         id: item.id,
@@ -87,6 +92,9 @@ export function buildEntities(state: PanelState): EntityCollection {
   return { type: 'FeatureCollection', features }
 }
 
+/** True when MapView marked this feature as the highlighted driver. */
+const isHighlighted = ['boolean', ['feature-state', 'highlighted'], false] as never
+
 const driversLayer: LayerSpecification = {
   id: DRIVERS_LAYER_ID,
   type: 'circle',
@@ -95,8 +103,28 @@ const driversLayer: LayerSpecification = {
   paint: {
     'circle-color': ['get', 'color'] as never,
     'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 14, 8, 16, 10] as never,
-    'circle-stroke-width': 1.5,
-    'circle-stroke-color': '#ffffff',
+    'circle-stroke-width': ['case', isHighlighted, 3, 1.5] as never,
+    'circle-stroke-color': ['case', isHighlighted, '#0f172a', '#ffffff'] as never,
+    'circle-stroke-opacity': 0.9,
+  },
+}
+
+/** Halo drawn under the highlighted driver so it stands out from the other cars. */
+const driverHighlightLayer: LayerSpecification = {
+  id: DRIVER_HIGHLIGHT_LAYER_ID,
+  type: 'circle',
+  source: ENTITY_SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'driver'] as never,
+  paint: {
+    'circle-color': 'rgba(255, 255, 255, 0.5)',
+    'circle-radius': [
+      'case',
+      isHighlighted,
+      ['interpolate', ['linear'], ['zoom'], 10, 15, 14, 21, 16, 27],
+      0,
+    ] as never,
+    'circle-stroke-color': '#0f172a',
+    'circle-stroke-width': ['case', isHighlighted, 2.5, 0] as never,
     'circle-stroke-opacity': 0.9,
   },
 }
@@ -219,6 +247,7 @@ export function addEntityLayers(map: MapLibreMap): void {
   })
   addEntityGlyphs(map)
   map.addLayer(driversLayer)
+  map.addLayer(driverHighlightLayer)
   map.addLayer(passengersLayer)
   map.addLayer(carIconLayer)
   map.addLayer(passengerIconLayer)

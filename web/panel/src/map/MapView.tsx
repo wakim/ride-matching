@@ -6,6 +6,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&ur
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent, Popup } from 'maplibre-gl'
 import { clampBBox, MAP_MAX_BOUNDS, RIO_CENTER } from '~/lib/geo'
 import { useGatewayClient } from '~/lib/gateway-provider'
+import { useRidesFeatureStore } from '~/features/rides/store'
 import { usePanelStore } from '~/lib/store'
 import {
   addEntityLayers,
@@ -67,6 +68,22 @@ export function MapView() {
     let frame = 0
     let viewportTimer: ReturnType<typeof setTimeout> | undefined
     let popup: Popup | null = null
+    let highlightedDriver: number | null = null
+
+    // Feature-state survives setData for the same feature id, but re-apply it
+    // after every refresh so the highlight is never lost.
+    const syncDriverHighlight = (force = false) => {
+      if (!map || !map.getSource(ENTITY_SOURCE_ID)) return
+      const next = useRidesFeatureStore.getState().highlightedDriverId
+      if (!force && next === highlightedDriver) return
+      if (highlightedDriver !== null && highlightedDriver !== next) {
+        map.removeFeatureState({ source: ENTITY_SOURCE_ID, id: `driver:${highlightedDriver}` })
+      }
+      highlightedDriver = next
+      if (next !== null) {
+        map.setFeatureState({ source: ENTITY_SOURCE_ID, id: `driver:${next}` }, { highlighted: true })
+      }
+    }
 
     void (async () => {
       let maplibregl: typeof import('maplibre-gl')
@@ -98,6 +115,7 @@ export function MapView() {
         addEntityLayers(map)
         const source = map.getSource(ENTITY_SOURCE_ID) as GeoJSONSource | undefined
         source?.setData(buildEntities(usePanelStore.getState()))
+        syncDriverHighlight(true)
       })
 
       const entityClick = (event: MapLayerMouseEvent) => {
@@ -184,6 +202,8 @@ export function MapView() {
       setMap(map)
     })()
 
+    const unsubscribeHighlight = useRidesFeatureStore.subscribe(() => syncDriverHighlight())
+
     const unsubscribe = usePanelStore.subscribe((state, previous) => {
       if (
         state.positions === previous.positions &&
@@ -195,12 +215,14 @@ export function MapView() {
         frame = 0
         const source = map?.getSource(ENTITY_SOURCE_ID) as GeoJSONSource | undefined
         source?.setData(buildEntities(usePanelStore.getState()))
+        syncDriverHighlight(true)
       })
     })
 
     return () => {
       disposed = true
       unsubscribe()
+      unsubscribeHighlight()
       clearTimeout(viewportTimer)
       if (frame) cancelAnimationFrame(frame)
       popup?.remove()
