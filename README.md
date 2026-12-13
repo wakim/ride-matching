@@ -9,7 +9,7 @@ Study project: an Uber-style rideshare system, small enough to fit on a laptop, 
 
 ## Demo
 
-An 81-second walkthrough of the features, with PT/EN subtitles: [full video](docs/demo/ride-matching-demo.mp4) ([EN subtitles](docs/demo/ride-matching-demo.en.srt), [PT subtitles](docs/demo/ride-matching-demo.pt.srt)).
+An 81-second walkthrough of the features, with PT/EN subtitles: [full video](docs/demo/ride-matching-demo.mp4).
 
 [![Demo preview](docs/demo/preview.gif)](docs/demo/ride-matching-demo.mp4)
 
