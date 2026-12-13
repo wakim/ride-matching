@@ -1,24 +1,33 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import type { LatLng } from '~/lib/contracts'
-import { parseEntityId, toLngLat } from '~/lib/geo'
-import { useMapInstance } from '~/map/map-context'
+import { haversine, parseEntityId, toLngLat } from '~/lib/geo'
 import { usePanelStore } from '~/lib/store'
+import { useMapInstance } from '~/map/map-context'
+import { getRoute } from '~/server/functions'
+import { isTerminal } from './actions'
 import { useRidesFeatureStore } from './store'
+
+/** The car route is refetched only after the car moved this far. */
+const ROUTE_REFRESH_M = 150
 
 const SOURCE_ID = 'ride-overlay'
 const LINE_LAYER_ID = 'ride-overlay-line'
 const ROUTE_LAYER_ID = 'ride-overlay-route'
+const CAR_LINE_LAYER_ID = 'ride-overlay-car-line'
+const CAR_ROUTE_LAYER_ID = 'ride-overlay-car-route'
 const PICKUP_LAYER_ID = 'ride-overlay-pickup'
 const DEST_LAYER_ID = 'ride-overlay-dest'
 const LABEL_LAYER_ID = 'ride-overlay-labels'
 
-/** What the overlay draws: a request selection (dest optional) or a highlighted ride. */
+/** What the overlay draws: a request selection, a highlighted ride or a focused car. */
 export interface OverlayTarget {
   pickup: LatLng
   dest?: LatLng
   /** OSRM geometry in [lng, lat]; when absent a straight dashed line is drawn. */
   route?: [number, number][]
+  /** Route from the car to its next target (the pickup or the destination). */
+  car?: { origin: LatLng; target: LatLng; route?: [number, number][] }
 }
 
 interface OverlayFeature {
@@ -26,7 +35,10 @@ interface OverlayFeature {
   geometry:
     | { type: 'Point'; coordinates: [number, number] }
     | { type: 'LineString'; coordinates: [number, number][] }
-  properties: { kind: 'pickup' | 'dest' | 'line' | 'route'; label: string }
+  properties: {
+    kind: 'pickup' | 'dest' | 'line' | 'route' | 'car-line' | 'car-route'
+    label: string
+  }
 }
 
 interface OverlayCollection {
@@ -47,6 +59,17 @@ export function buildOverlay(target: OverlayTarget | null): OverlayCollection {
         coordinates: route ?? [toLngLat(target.pickup), toLngLat(target.dest)],
       },
       properties: { kind: route ? 'route' : 'line', label: '' },
+    })
+  }
+  if (target.car) {
+    const carRoute = target.car.route && target.car.route.length > 1 ? target.car.route : null
+    features.push({
+      type: 'Feature',
+      geometry: {
+        type: 'LineString',
+        coordinates: carRoute ?? [toLngLat(target.car.origin), toLngLat(target.car.target)],
+      },
+      properties: { kind: carRoute ? 'car-route' : 'car-line', label: '' },
     })
   }
   features.push({
@@ -79,6 +102,23 @@ const routeLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'route'] as never,
   layout: { 'line-cap': 'round', 'line-join': 'round' },
   paint: { 'line-color': '#2563eb', 'line-width': 4, 'line-opacity': 0.85 },
+}
+
+const carLineLayer: LayerSpecification = {
+  id: CAR_LINE_LAYER_ID,
+  type: 'line',
+  source: SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'car-line'] as never,
+  paint: { 'line-color': '#f59e0b', 'line-width': 2, 'line-dasharray': [2, 2] },
+}
+
+const carRouteLayer: LayerSpecification = {
+  id: CAR_ROUTE_LAYER_ID,
+  type: 'line',
+  source: SOURCE_ID,
+  filter: ['==', ['get', 'kind'], 'car-route'] as never,
+  layout: { 'line-cap': 'round', 'line-join': 'round' },
+  paint: { 'line-color': '#f97316', 'line-width': 4, 'line-opacity': 0.9 },
 }
 
 const pickupLayer: LayerSpecification = {
@@ -128,20 +168,120 @@ function installLayers(map: MapLibreMap): boolean {
       data: buildOverlay(null) as never,
     })
   }
-  for (const layer of [lineLayer, routeLayer, pickupLayer, destLayer, labelLayer]) {
+  for (const layer of [
+    lineLayer,
+    routeLayer,
+    carLineLayer,
+    carRouteLayer,
+    pickupLayer,
+    destLayer,
+    labelLayer,
+  ]) {
     if (!map.getLayer(layer.id)) map.addLayer(layer)
   }
   return true
 }
 
-/** Draws the active selection (or highlighted ride) and fits the map to it. */
+/** Draws the active selection, highlighted ride or focused car; owns their OSRM previews. */
 export function MapOverlay() {
   const map = useMapInstance()
   const selection = useRidesFeatureStore((state) => state.selection)
   const rideId = useRidesFeatureStore((state) => state.highlightedRideId)
+  const focusedCar = useRidesFeatureStore((state) => state.focusedCar)
+  const focusedRideId = focusedCar?.rideId ?? null
+  const beginCarRoute = useRidesFeatureStore((state) => state.beginCarRoute)
+  const setCarRoute = useRidesFeatureStore((state) => state.setCarRoute)
+  const setRideRoute = useRidesFeatureStore((state) => state.setRideRoute)
+  const setCarRouteError = useRidesFeatureStore((state) => state.setCarRouteError)
+  const rideRouteRequest = useRef(0)
+
   const ride = usePanelStore((state) =>
     rideId ? (state.rides[rideId] ?? state.finished.find((r) => r.id === rideId)) : undefined,
   )
+  const focusedRide = usePanelStore((state) =>
+    focusedRideId
+      ? (state.rides[focusedRideId] ?? state.finished.find((r) => r.id === focusedRideId))
+      : undefined,
+  )
+  const car = usePanelStore((state) =>
+    focusedCar ? state.positions[`driver:${focusedCar.driverId}`] : undefined,
+  )
+  // The position carries the live phase (pickup → trip), so the target follows it.
+  const focusedPhase = car?.phase ?? focusedCar?.phase ?? null
+
+  // A finished ride no longer has a car to follow.
+  const focusedRideStatus = focusedRide?.status
+  useEffect(() => {
+    if (focusedRideStatus && isTerminal(focusedRideStatus)) {
+      useRidesFeatureStore.getState().clearCarFocus()
+    }
+  }, [focusedRideStatus])
+
+  // Whole-ride route (pickup → destination): refetched when the ride changes.
+  const focusedRideVersion = focusedRide?.version ?? null
+  useEffect(() => {
+    if (!focusedRideId) return
+    const panel = usePanelStore.getState()
+    const detail = panel.rides[focusedRideId] ?? panel.finished.find((r) => r.id === focusedRideId)
+    if (!detail) return
+    const request = ++rideRouteRequest.current
+    void getRoute({ data: { from: detail.pickup, to: detail.dest } })
+      .then((result) => {
+        if (rideRouteRequest.current !== request) return
+        if (result.ok) setRideRoute(focusedRideId, result.data)
+        else setCarRouteError(focusedRideId, `${result.error}: ${result.message}`)
+      })
+      .catch((error: unknown) => {
+        if (rideRouteRequest.current === request) {
+          setCarRouteError(focusedRideId, error instanceof Error ? error.message : 'network')
+        }
+      })
+  }, [focusedRideId, focusedRideVersion, setRideRoute, setCarRouteError])
+
+  // Car route (car → next target): throttled by distance so the 1 s position
+  // pushes do not hammer OSRM.
+  const carLat = car?.lat
+  const carLng = car?.lng
+  useEffect(() => {
+    if (!focusedRideId || !focusedPhase || carLat === undefined || carLng === undefined) return
+    const panel = usePanelStore.getState()
+    const detail = panel.rides[focusedRideId] ?? panel.finished.find((r) => r.id === focusedRideId)
+    if (!detail) return
+    const origin: LatLng = { lat: carLat, lng: carLng }
+    const target = focusedPhase === 'trip' ? detail.dest : detail.pickup
+    const current = useRidesFeatureStore.getState().focusedCar
+    if (!current || current.rideId !== focusedRideId) return
+    const sameTarget =
+      current.routeTarget?.lat === target.lat && current.routeTarget?.lng === target.lng
+    if (current.routeOrigin && sameTarget && haversine(current.routeOrigin, origin) < ROUTE_REFRESH_M) {
+      return
+    }
+    beginCarRoute(focusedRideId, origin, target)
+    void getRoute({ data: { from: origin, to: target } })
+      .then((result) => {
+        const now = useRidesFeatureStore.getState().focusedCar
+        // A newer focus or a newer request for this car wins.
+        if (!now || now.rideId !== focusedRideId || !now.routeOrigin) return
+        if (haversine(now.routeOrigin, origin) > 1) return
+        if (now.routeTarget?.lat !== target.lat || now.routeTarget?.lng !== target.lng) return
+        if (result.ok) setCarRoute(focusedRideId, origin, target, result.data)
+        else setCarRouteError(focusedRideId, `${result.error}: ${result.message}`)
+      })
+      .catch((error: unknown) => {
+        const now = useRidesFeatureStore.getState().focusedCar
+        if (now?.rideId !== focusedRideId) return
+        setCarRouteError(focusedRideId, error instanceof Error ? error.message : 'network')
+      })
+  }, [
+    focusedRideId,
+    focusedRideVersion,
+    focusedPhase,
+    carLat,
+    carLng,
+    beginCarRoute,
+    setCarRoute,
+    setCarRouteError,
+  ])
 
   const target = useMemo<OverlayTarget | null>(() => {
     if (selection) {
@@ -151,9 +291,23 @@ export function MapOverlay() {
         route: selection.route?.coordinates,
       }
     }
+    if (focusedCar && focusedRide) {
+      const origin = car ? { lat: car.lat, lng: car.lng } : focusedCar.routeOrigin
+      if (!origin) return null
+      return {
+        pickup: focusedRide.pickup,
+        dest: focusedRide.dest,
+        route: focusedCar.rideRoute?.coordinates,
+        car: {
+          origin,
+          target: focusedPhase === 'trip' ? focusedRide.dest : focusedRide.pickup,
+          route: focusedCar.carRoute?.coordinates,
+        },
+      }
+    }
     if (ride) return { pickup: ride.pickup, dest: ride.dest }
     return null
-  }, [selection, ride])
+  }, [selection, focusedCar, focusedPhase, focusedRide, car, ride])
 
   useEffect(() => {
     if (!map) return
@@ -189,8 +343,8 @@ export function MapOverlay() {
   useEffect(() => {
     if (!map) return
     if (selectionKey && selection) {
-      // A new selection takes over the camera; stop following the driver.
-      useRidesFeatureStore.getState().stopFollowing()
+      // A new selection takes over the camera; drop the car focus.
+      useRidesFeatureStore.getState().clearCarFocus()
       const a = toLngLat(selection.pickup)
       if (!selection.dest) {
         map.easeTo({ center: a, zoom: Math.max(map.getZoom(), 14), duration: 400 })
@@ -205,8 +359,8 @@ export function MapOverlay() {
       return
     }
     if (!ride) return
-    // Highlighting a ride refits the map; a driver follow would fight it.
-    useRidesFeatureStore.getState().stopFollowing()
+    // Highlighting a ride refits the map; drop the car focus.
+    useRidesFeatureStore.getState().clearCarFocus()
     const a = toLngLat(ride.pickup)
     const b = toLngLat(ride.dest)
     const bounds: [[number, number], [number, number]] = [

@@ -3,7 +3,6 @@ import { Plus } from 'lucide-react'
 import { Button } from '~/components/ui/button'
 import { Separator } from '~/components/ui/separator'
 import { usePanelStore } from '~/lib/store'
-import { MapOverlay } from './map-overlay'
 import { RequestRide } from './request-ride'
 import { RideRow } from './ride-row'
 import { useRidesFeatureStore } from './store'
@@ -26,7 +25,6 @@ export function RidesTab() {
 
   return (
     <div className="flex flex-col gap-3">
-      <MapOverlay />
       <RequestRide />
 
       <div className="flex flex-wrap items-center justify-between gap-2">

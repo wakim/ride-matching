@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { LatLng, RideMode } from '~/lib/contracts'
+import type { LatLng, Phase, RideMode } from '~/lib/contracts'
 import { haversine } from '~/lib/geo'
 import type { RoutePreview } from '~/lib/route'
 
@@ -21,6 +21,23 @@ export interface RideSelection {
   phase: SelectionPhase
 }
 
+/** Car clicked on the map: the overlay draws its ride and the routes. */
+export interface CarFocus {
+  driverId: number
+  rideId: string
+  phase: Phase
+  /** Car position used for the current car route (throttles refetches). */
+  routeOrigin?: LatLng
+  /** Target of the current car route; a phase change invalidates it. */
+  routeTarget?: LatLng
+  /** OSRM route from the car to the next target (pickup or destination). */
+  carRoute?: RoutePreview
+  /** OSRM route of the whole ride (pickup → destination). */
+  rideRoute?: RoutePreview
+  /** Last OSRM failure, shown in the follow chip. */
+  routeError?: string
+}
+
 export interface RidesFeatureState {
   /** True after "Request ride": waiting for a passenger click on the map. */
   requesting: boolean
@@ -33,6 +50,8 @@ export interface RidesFeatureState {
   highlightedDriverId: number | null
   /** Driver the map camera follows (offer card button or a click on the car). */
   followDriverId: number | null
+  /** Ride detail shown after clicking a car that is on a ride. */
+  focusedCar: CarFocus | null
   startRequesting: () => void
   stopRequesting: () => void
   selectPassenger: (passengerId: number, pickup: LatLng, key?: string) => void
@@ -48,6 +67,14 @@ export interface RidesFeatureState {
   /** Starts following `driverId`, or stops when it is already the followed driver. */
   toggleFollowDriver: (driverId: number) => void
   stopFollowing: () => void
+  /** Focuses a car on a ride: follows it and shows both routes. */
+  focusCar: (driverId: number, rideId: string, phase: Phase) => void
+  /** Clears the car focus and its follow. */
+  clearCarFocus: () => void
+  beginCarRoute: (rideId: string, origin: LatLng, target: LatLng) => void
+  setCarRoute: (rideId: string, origin: LatLng, target: LatLng, route: RoutePreview) => void
+  setRideRoute: (rideId: string, route: RoutePreview) => void
+  setCarRouteError: (rideId: string, reason: string) => void
 }
 
 const DEFAULT_MODE_KEY = 'rm:panel:default-ride-mode'
@@ -87,10 +114,16 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   highlightedRideId: null,
   highlightedDriverId: null,
   followDriverId: null,
+  focusedCar: null,
 
   startRequesting: () => {
     // A follow would keep moving the camera while the user picks a passenger.
-    set({ requesting: true, followDriverId: null, highlightedDriverId: null })
+    set({
+      requesting: true,
+      followDriverId: null,
+      highlightedDriverId: null,
+      focusedCar: null,
+    })
   },
   stopRequesting: () => set({ requesting: false }),
 
@@ -182,4 +215,57 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   stopFollowing: () => {
     set({ followDriverId: null, highlightedDriverId: null })
   },
+
+  focusCar: (driverId, rideId, phase) => {
+    set({
+      // A ride highlighted in the sidebar would also refit the map.
+      highlightedRideId: null,
+      followDriverId: driverId,
+      highlightedDriverId: driverId,
+      focusedCar: { driverId, rideId, phase },
+    })
+  },
+
+  clearCarFocus: () => {
+    set({ focusedCar: null, followDriverId: null, highlightedDriverId: null })
+  },
+
+  beginCarRoute: (rideId, origin, target) =>
+    set((state) =>
+      state.focusedCar?.rideId === rideId
+        ? {
+            focusedCar: {
+              ...state.focusedCar,
+              routeOrigin: origin,
+              routeTarget: target,
+              routeError: undefined,
+            },
+          }
+        : state,
+    ),
+
+  setCarRoute: (rideId, origin, target, carRoute) =>
+    set((state) =>
+      state.focusedCar?.rideId === rideId
+        ? {
+            focusedCar: {
+              ...state.focusedCar,
+              routeOrigin: origin,
+              routeTarget: target,
+              carRoute,
+              routeError: undefined,
+            },
+          }
+        : state,
+    ),
+
+  setRideRoute: (rideId, rideRoute) =>
+    set((state) =>
+      state.focusedCar?.rideId === rideId ? { focusedCar: { ...state.focusedCar, rideRoute } } : state,
+    ),
+
+  setCarRouteError: (rideId, routeError) =>
+    set((state) =>
+      state.focusedCar?.rideId === rideId ? { focusedCar: { ...state.focusedCar, routeError } } : state,
+    ),
 }))

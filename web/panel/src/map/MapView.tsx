@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { LocateFixed, X } from 'lucide-react'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // MapLibre v6 runs tiles in a worker it resolves next to its own chunk at runtime;
 // Vite does not emit that file, so import it as a worker asset and set it below.
@@ -8,8 +8,11 @@ import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent, Popup } fro
 import { Button } from '~/components/ui/button'
 import { clampBBox, MAP_MAX_BOUNDS, RIO_CENTER } from '~/lib/geo'
 import { useGatewayClient } from '~/lib/gateway-provider'
+import { hydrateRide } from '~/lib/reconcile'
 import { useRidesFeatureStore } from '~/features/rides/store'
 import { usePanelStore } from '~/lib/store'
+import { formatDistance, formatDuration } from '~/lib/route'
+import { getRide } from '~/server/functions'
 import {
   addEntityLayers,
   buildEntities,
@@ -63,7 +66,13 @@ export function MapView() {
   const { setMap, emitEntityClick, emitMapClick } = useMapContext()
   const gateway = useGatewayClient()
   const followDriverId = useRidesFeatureStore((state) => state.followDriverId)
+  const focusedCar = useRidesFeatureStore((state) => state.focusedCar)
+  const focusedCarPhase = usePanelStore((state) =>
+    focusedCar ? state.positions[`driver:${focusedCar.driverId}`]?.phase : undefined,
+  )
   const stopFollowingFromButton = useRidesFeatureStore((state) => state.stopFollowing)
+  const toggleFollowDriver = useRidesFeatureStore((state) => state.toggleFollowDriver)
+  const clearCarFocus = useRidesFeatureStore((state) => state.clearCarFocus)
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -149,10 +158,39 @@ export function MapView() {
           num: props.num,
           lngLat: { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] },
         })
-        if (props.kind === 'driver') {
-          const rides = useRidesFeatureStore.getState()
-          if (!rides.requesting && !rides.selection) rides.toggleFollowDriver(props.num)
+        if (props.kind !== 'driver') return
+        const rides = useRidesFeatureStore.getState()
+        if (rides.requesting || rides.selection) return
+        const phase =
+          props.phase === 'pickup' || props.phase === 'trip' ? props.phase : undefined
+        const rideId = props.ride_id
+        if (!rideId || !phase) {
+          // Not on a ride: plain follow (or stop when it is the current one).
+          const wasFollowing = rides.followDriverId === props.num
+          rides.clearCarFocus()
+          if (!wasFollowing) rides.toggleFollowDriver(props.num)
+          return
         }
+        if (rides.focusedCar?.driverId === props.num && rides.focusedCar.rideId === rideId) {
+          rides.clearCarFocus()
+          return
+        }
+        const panel = usePanelStore.getState()
+        const ride = panel.rides[rideId] ?? panel.finished.find((item) => item.id === rideId)
+        if (ride) {
+          rides.focusCar(props.num, rideId, phase)
+          return
+        }
+        // The ride event may not have arrived yet: follow now, focus after the fetch.
+        if (rides.followDriverId !== props.num) rides.toggleFollowDriver(props.num)
+        void getRide({ data: { id: rideId } }).then((result) => {
+          if (!result.ok) return
+          usePanelStore.setState((state) => hydrateRide(state, result.data))
+          const current = useRidesFeatureStore.getState()
+          if (current.followDriverId === props.num && current.focusedCar === null) {
+            current.focusCar(props.num, rideId, phase)
+          }
+        })
       }
       for (const layer of ENTITY_LAYER_IDS) map.on('click', layer, entityClick)
       map.on('click', (event) => {
@@ -161,7 +199,9 @@ export function MapView() {
           | Array<{ layer?: { id?: string } }>
           | undefined
         if (features?.some((feature) => ENTITY_LAYER_IDS.includes(feature.layer?.id ?? ''))) return
-        if (useRidesFeatureStore.getState().followDriverId !== null) {
+        if (useRidesFeatureStore.getState().focusedCar !== null) {
+          useRidesFeatureStore.getState().clearCarFocus()
+        } else if (useRidesFeatureStore.getState().followDriverId !== null) {
           useRidesFeatureStore.getState().stopFollowing()
         }
         emitMapClick({ lng: event.lngLat.lng, lat: event.lngLat.lat })
@@ -341,7 +381,7 @@ export function MapView() {
     })
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') useRidesFeatureStore.getState().stopFollowing()
+      if (event.key === 'Escape') useRidesFeatureStore.getState().clearCarFocus()
     }
     window.addEventListener('keydown', onKeyDown)
 
@@ -366,12 +406,38 @@ export function MapView() {
           Map error: {error}
         </div>
       )}
-      {followDriverId !== null && (
+      {(focusedCar !== null || followDriverId !== null) && (
         <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-md border bg-background/90 px-3 py-1.5 text-xs shadow-sm">
-          <span>Following driver {followDriverId}</span>
-          <Button size="xs" variant="secondary" onClick={stopFollowingFromButton}>
-            <X /> Stop
-          </Button>
+          {focusedCar ? (
+            <>
+              <span title={focusedCar.routeError}>
+                Driver {focusedCar.driverId} →{' '}
+                {(focusedCarPhase ?? focusedCar.phase) === 'trip' ? 'destination' : 'pickup'}
+                {focusedCar.carRoute
+                  ? ` · ${formatDistance(focusedCar.carRoute.distanceM)} · ${formatDuration(focusedCar.carRoute.durationS)}`
+                  : ' · calculating route…'}
+                {focusedCar.routeError ? ' · route unavailable' : ''}
+              </span>
+              <Button
+                size="xs"
+                variant="secondary"
+                title={followDriverId === focusedCar.driverId ? 'Stop following' : 'Follow the car'}
+                onClick={() => toggleFollowDriver(focusedCar.driverId)}
+              >
+                <LocateFixed />
+              </Button>
+              <Button size="xs" variant="secondary" title="Close" onClick={clearCarFocus}>
+                <X />
+              </Button>
+            </>
+          ) : (
+            <>
+              <span>Following driver {followDriverId}</span>
+              <Button size="xs" variant="secondary" onClick={stopFollowingFromButton}>
+                <X /> Stop
+              </Button>
+            </>
+          )}
         </div>
       )}
       <div
