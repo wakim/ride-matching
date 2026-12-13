@@ -481,20 +481,25 @@ down() {
   kind delete cluster --name "$KIND_CLUSTER"
 }
 
+# Port-forwards for the local access table (deploy/kind/README.md).
+FORWARD_ENTRIES=(
+  "rm-infra redpanda-console 8080 8080"
+  "rm-infra temporal-web 8233 8080"
+  "rm-obs   kps-grafana 3001 80"
+  "rm       osrm        5000 5000"
+  "rm       ingest      18081 8080"
+  "rm       rideapi     18082 8080"
+  "rm       gateway     18083 8080"
+  "rm       simulator   18084 8080"
+  "rm       worker      18085 9090"
+  "rm       panel       3000 3000"
+)
+
+# Port-forwards every local-access entry. Each tunnel is supervised and
+# restarts when its pod is replaced by a rollout (kubectl port-forward dies
+# with the pod it points at). Ctrl+C stops all of them.
 forwards() {
   need kubectl
-  local entries=(
-    "rm-infra redpanda-console 8080 8080"
-    "rm-infra temporal-web 8233 8080"
-    "rm-obs   kps-grafana 3001 80"
-    "rm       osrm        5000 5000"
-    "rm       ingest      18081 8080"
-    "rm       rideapi     18082 8080"
-    "rm       gateway     18083 8080"
-    "rm       simulator   18084 8080"
-    "rm       worker      18085 9090"
-    "rm       panel       3000 3000"
-  )
   local ns svc lport rport entry pids=()
   cleanup() {
     local pid
@@ -503,18 +508,23 @@ forwards() {
     done
   }
   trap cleanup EXIT INT TERM
-  for entry in "${entries[@]}"; do
+  for entry in "${FORWARD_ENTRIES[@]}"; do
     read -r ns svc lport rport <<< "$entry"
     if ! kubectl -n "$ns" get "svc/$svc" >/dev/null 2>&1; then
       printf 'skip  %-12s (Service %s/%s not found)\n' "$svc" "$ns" "$svc"
       continue
     fi
-    if ! kubectl -n "$ns" get endpoints "$svc" -o jsonpath='{.subsets[0].addresses[0].ip}' 2>/dev/null | grep -q .; then
-      printf 'skip  %-12s (no ready endpoints)\n' "$svc"
-      continue
-    fi
     printf 'open  %-12s localhost:%s -> %s/%s:%s\n' "$svc" "$lport" "$ns" "$svc" "$rport"
-    kubectl -n "$ns" port-forward "svc/$svc" "$lport:$rport" >/dev/null 2>&1 &
+    (
+      pf=0
+      trap 'kill "$pf" 2>/dev/null; exit 0' INT TERM
+      while true; do
+        kubectl -n "$ns" port-forward "svc/$svc" "$lport:$rport" >/dev/null 2>&1 &
+        pf=$!
+        wait "$pf"
+        sleep 1
+      done
+    ) &
     pids+=("$!")
   done
   if [ ${#pids[@]} -eq 0 ]; then

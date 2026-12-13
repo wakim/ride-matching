@@ -30,7 +30,7 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 | `make deploy` | Rebuilds (only when something changed) and reloads the images and rolls out the service releases on the running cluster (infra/observability untouched). `SVC=<service>` limits it to one service, `IMAGES=0` reuses the loaded images. |
 | `make images` | Builds the Go service and panel images and loads them into kind. |
 | `make hosts` | Prints the hosts-file line for the Ingress hostnames (`*.rm.local`). |
-| `make forwards` | Starts the fallback port-forwards (Ctrl+C stops them); not needed for the Ingress/NodePort access. |
+| `make forwards` | Starts the fallback port-forwards; each tunnel restarts automatically after a rollout replaces its pod (Ctrl+C stops them). Not needed for the Ingress/NodePort access. |
 | `make osrm-smoke` | Runs `deploy/osrm/smoke.sh` (needs the 5000 port-forward). |
 | `make down` | Uninstalls the releases, deletes the manifests and the kind cluster. |
 | `make cluster-delete` | Deletes only the kind cluster. |
