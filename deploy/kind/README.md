@@ -171,9 +171,10 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is at
 ## Notes and troubleshooting
 
 - The OSRM graph is baked into the `ridematching/osrm-data` image: the first build
-  downloads about 825 MiB and takes around 16 minutes, but the image stays in the
-  container runtime cache, so recreating the cluster only costs a `kind load`. To
-  refresh it: `make osrm-image OSRM_DATA=1` (see `deploy/osrm/README.md`).
+  downloads the Rio extract (~37 MiB, kept in a build cache mount) and processes it.
+  The image stays in the container runtime cache, so recreating the cluster only
+  costs a `kind load`. To refresh it: `make osrm-image OSRM_DATA=1` (see
+  `deploy/osrm/README.md`).
 - The `redpanda-topics` Job is idempotent. To re-run it:
   `kubectl -n rm-infra delete job redpanda-topics --ignore-not-found` and
   `kubectl apply -f deploy/infra/redpanda/topics-job.yaml`.

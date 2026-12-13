@@ -164,11 +164,11 @@ osrm_image() {
   need "$CONTAINER"
   OSRM_IMAGE_CHANGED=0
   if [ "$OSRM_DATA" = 1 ] || ! "$CONTAINER" image inspect "$image" >/dev/null 2>&1; then
-    log "image $image (the first build runs the OSRM preparation, ~16 min)"
-    "$CONTAINER" build -t "$image" \
-      --build-arg OSRM_PBF_URL="${OSRM_PBF_URL:-https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf}" \
-      --build-arg OSRM_BBOX="${OSRM_BBOX:--43.80,-23.08,-43.09,-22.74}" \
-      deploy/osrm
+    local args=()
+    if [ -n "${OSRM_PBF_URL:-}" ]; then args+=(--build-arg "OSRM_PBF_URL=$OSRM_PBF_URL"); fi
+    if [ -n "${OSRM_BBOX:-}" ]; then args+=(--build-arg "OSRM_BBOX=$OSRM_BBOX"); fi
+    log "image $image (the first build runs the OSRM preparation)"
+    "$CONTAINER" build -t "$image" ${args[@]+"${args[@]}"} deploy/osrm
     OSRM_IMAGE_CHANGED=1
   fi
   if ! kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then

@@ -1,10 +1,13 @@
 #!/bin/sh
 # Prepara o grafo do OSRM da imagem ridematching/osrm-data.
-# Roda no build da imagem (deploy/osrm/Dockerfile): baixa o extrato do Geofabrik,
-# recorta pelo bbox do Rio e preprocessa com MLD. Para refazer, reconstrua a
-# imagem com OSRM_DATA=1 (ver README.md).
+# Roda no build da imagem (deploy/osrm/Dockerfile): baixa o extrato, recorta pelo
+# bbox do Rio e preprocessa com MLD.
+# O download fica em OSRM_DOWNLOAD_DIR (um cache mount no build): um build
+# interrompido ou repetido retoma o arquivo em vez de baixar de novo.
 set -eu
 cd /data
+DL=${OSRM_DOWNLOAD_DIR:-/data}
+PBF=$DL/extract.osm.pbf
 
 if [ -f READY ] && grep -q "bbox=" READY; then
   echo "already prepared:"
@@ -27,21 +30,21 @@ case "${1:-}" in
     apt_retry timeout 180 apt-get $APT_OPTS update -qq
     apt_retry timeout 180 apt-get $APT_OPTS install -y -qq osmctools curl ca-certificates >/dev/null
     # baixa para .part e so promove quando terminou (download interrompido nao vira arquivo valido)
-    if [ ! -s sudeste.osm.pbf ]; then
-      # -C -: retoma o .part de uma tentativa anterior (o PVC preserva o arquivo)
-      curl -fL --retry 5 -C - -o sudeste.osm.pbf.part "$OSRM_PBF_URL" || {
+    mkdir -p "$DL"
+    if [ ! -s "$PBF" ]; then
+      # -C -: retoma o .part de uma tentativa anterior
+      curl -fL --retry 5 -C - -o "$PBF.part" "$OSRM_PBF_URL" || {
         rc=$?
-        # 22/33: range nao satisfativel, o .part ja esta completo
+        # 22/33: range nao satisfazivel, o .part ja esta completo
         [ "$rc" = 22 ] || [ "$rc" = 33 ] || exit "$rc"
       }
-      mv sudeste.osm.pbf.part sudeste.osm.pbf
+      mv "$PBF.part" "$PBF"
     fi
-    ls -lh sudeste.osm.pbf
-    # osmium extract aloca um id set denso sobre todo o espaco de IDs do OSM (~1.6 GB)
-    # e e OOMKilled no limite de 2Gi; osmconvert recorta com complete ways em ~1.4 GB.
-    osmconvert sudeste.osm.pbf -b="$OSRM_BBOX" --complete-ways -o=rio.osm.pbf
+    ls -lh "$PBF"
+    osmconvert "$PBF" -b="$OSRM_BBOX" --complete-ways -o=rio.osm.pbf
     ls -lh rio.osm.pbf
-    rm -f sudeste.osm.pbf # libera ~1 GB
+    # sem diretorio de cache o extrato nao pode sobrar na imagem final
+    if [ "$DL" = /data ]; then rm -f "$PBF"; fi
     echo "bbox=$OSRM_BBOX" > CLIPPED
     ;;
   osrm)

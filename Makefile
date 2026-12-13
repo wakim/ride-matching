@@ -12,7 +12,7 @@ IMAGE_TAG    ?= dev
 OSRM         ?= 1
 NO_OSRM      ?=
 # make up OSRM_DATA=1 rebuilds the cached OSRM graph image (the first build
-# runs the ~16 min preparation; later builds reuse the image layers).
+# runs the OSRM preparation; later builds reuse the image layers).
 OSRM_DATA    ?=
 # make up PANEL=0 skips the panel image/release.
 PANEL        ?= 1
