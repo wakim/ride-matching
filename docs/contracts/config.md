@@ -83,6 +83,14 @@ Service-specific:
 | simulator | `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | read-only on restart |
 | panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://localhost:18083/ws` (gateway port-forward; `ws://gateway.rm.local:8000/ws` with the ingress); `OSRM_URL` `http://osrm.rm.svc:5000` | |
 
+### Rate limiting and backpressure (`rideapi`, `gateway`, `ingest`)
+
+| Variable | Default | Use |
+|---|---|---|
+| `RATE_LIMIT_RPS` | `50` | token refill per second and per identity |
+| `RATE_LIMIT_BURST` | `100` | token bucket size |
+| `MAX_INFLIGHT` | `64` | concurrent requests per pod |
+
 ## Scaling (KEDA and HPA)
 
 | Service | Mechanism | Parameters |

@@ -41,6 +41,10 @@ func run() error {
 	}
 	reader := config.NewReader()
 	maxBatch := reader.Int("INGEST_MAX_BATCH", defaultMaxBatch)
+	limits, err := httpx.LoadLimitConfig(reader, []byte(cfg.DevJWTSecret))
+	if err != nil {
+		return err
+	}
 	if err := reader.Err(); err != nil {
 		return err
 	}
@@ -92,7 +96,8 @@ func run() error {
 
 	metrics := ingest.NewMetrics(admin.Registerer)
 	mux := http.NewServeMux()
-	mux.Handle("/v1/locations", ingest.NewHandler(ingest.NewKafkaProducer(cl), maxBatch, metrics, logger))
+	mux.Handle("/v1/locations", httpx.Limit(limits, admin.Registerer,
+		ingest.NewHandler(ingest.NewKafkaProducer(cl), maxBatch, metrics, logger)))
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

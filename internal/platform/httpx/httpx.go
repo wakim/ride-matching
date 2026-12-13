@@ -168,7 +168,6 @@ type patternHolder struct {
 type httpMetrics struct {
 	requests *prometheus.CounterVec
 	duration *prometheus.HistogramVec
-	inflight prometheus.Gauge
 }
 
 func registerOrReuse[C prometheus.Collector](reg prometheus.Registerer, c C) C {
@@ -193,10 +192,6 @@ func newHTTPMetrics(reg prometheus.Registerer) *httpMetrics {
 			Name: "rm_http_request_duration_seconds",
 			Help: "HTTP request duration in seconds.",
 		}, []string{"route", "method"})),
-		inflight: registerOrReuse(reg, prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "rm_http_inflight_requests",
-			Help: "Number of in-flight HTTP requests.",
-		})),
 	}
 	return m
 }
@@ -220,9 +215,6 @@ func Middleware(service string, reg prometheus.Registerer, next http.Handler) ht
 		start := time.Now()
 		holder := &patternHolder{}
 		r = r.WithContext(context.WithValue(r.Context(), patternKey{}, holder))
-
-		m.inflight.Inc()
-		defer m.inflight.Dec()
 
 		rec := newStatusRecorder(w)
 		func() {
