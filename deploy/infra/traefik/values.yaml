@@ -1,0 +1,23 @@
+# Traefik as the local ingress controller (kind, single node).
+# Chart traefik/traefik 43.2.0. The kind node publishes 80/443 through
+# extraPortMappings (deploy/kind/kind-config.yaml); hostPort binds the pod
+# directly on those node ports. Ingress objects: deploy/kind/ingress.yaml;
+# hostnames: make hosts.
+
+ports:
+  web:
+    port: 8000
+    hostPort: 80
+  websecure:
+    port: 8443
+    hostPort: 443
+
+# No cloud load balancer in kind: hostPort is the entry point.
+service:
+  spec:
+    type: ClusterIP
+
+# WebSocket (gateway /ws) is long-lived: do not cut idle/read connections.
+additionalArguments:
+  - --entryPoints.web.transport.respondingTimeouts.readTimeout=0
+  - --entryPoints.web.transport.respondingTimeouts.idleTimeout=0

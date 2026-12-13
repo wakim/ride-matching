@@ -101,7 +101,8 @@ make test            unit tests
 make test-int        integration tests (Docker)
 make up              kind create + Helm install everything (deploy/kind/README.md)
 make down            Helm uninstall + kind delete
-make forwards        port-forwards for local access
+make hosts           hosts entries for the local ingress (*.rm.local)
+make forwards        port-forwards for local access (fallback)
 make e2e             E2E tests against the cluster
 ```
 

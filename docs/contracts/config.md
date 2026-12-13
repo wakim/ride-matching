@@ -2,7 +2,7 @@
 
 ## Services (k8s name = binary name = label `service`)
 
-| Service | HTTP port (`HTTP_ADDR`) | Admin (`ADMIN_ADDR`) | k8s Service | Local port-forward |
+| Service | HTTP port (`HTTP_ADDR`) | Admin (`ADMIN_ADDR`) | k8s Service | Local port-forward (fallback) |
 |---|---|---|---|---|
 | ingest | :8080 | :9090 | `ingest.rm.svc:8080` | 18081 |
 | rideapi | :8080 | :9090 | `rideapi.rm.svc:8080` | 18082 |
@@ -15,9 +15,16 @@
 | osrm | :5000 | — | `osrm.rm.svc:5000` (namespace `rm`) | 5000 |
 | migrate | — (Job) | — | — | — |
 
-Postgres on the host: port-forward 15432. Kafka from the host: `kubectl -n rm-infra exec <redpanda-0> -- rpk topic consume …` (the broker advertises the internal address).
+Local access without port-forwards: the HTTP services are exposed by the Traefik
+Ingress at `<service>.rm.local` (e.g. `http://rideapi.rm.local`,
+`ws://gateway.rm.local/ws`; `deploy/kind/ingress.yaml`, hosts entries from
+`make hosts`), and Postgres at `localhost:15432` (NodePort 30432). The
+port-forward column above is the fallback used by the E2E defaults and
+`make forwards`.
 
-Infrastructure: Redpanda `redpanda.rm-infra.svc:9092`, Valkey `valkey.rm-infra.svc:6379`, Postgres `postgres.rm-infra.svc:5432`, Temporal frontend `temporal-frontend.rm-infra.svc:7233`, Temporal UI port-forward 8233, Grafana port-forward 3001, OTel Collector `otel-collector.rm-obs.svc:4317`.
+Postgres on the host: `localhost:15432` (NodePort; no port-forward needed). Kafka from the host: `kubectl -n rm-infra exec <redpanda-0> -- rpk topic consume …` (the broker advertises the internal address).
+
+Infrastructure: Redpanda `redpanda.rm-infra.svc:9092`, Valkey `valkey.rm-infra.svc:6379`, Postgres `postgres.rm-infra.svc:5432`, Temporal frontend `temporal-frontend.rm-infra.svc:7233`, Temporal UI `http://temporal.rm.local` (or port-forward 8233), Grafana `http://grafana.rm.local` (or port-forward 3001), OTel Collector `otel-collector.rm-obs.svc:4317`.
 
 Admin on every Go service: `GET /healthz` (live), `GET /readyz` (dependencies OK), `GET /metrics` (Prometheus).
 
@@ -74,7 +81,7 @@ Service-specific:
 | simulator | `OSRM_URL` | `http://osrm.rm.svc:5000` | |
 | simulator | `INGEST_URL` | `http://ingest.rm.svc:8080` | |
 | simulator | `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | read-only on restart |
-| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://localhost:18083/ws`; `OSRM_URL` `http://osrm.rm.svc:5000` | |
+| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://gateway.rm.local/ws`; `OSRM_URL` `http://osrm.rm.svc:5000` | |
 
 ## Scaling (KEDA and HPA)
 

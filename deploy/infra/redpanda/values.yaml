@@ -64,7 +64,7 @@ storage:
     size: 5Gi
 
 console:
-  enabled: true                   # Redpanda Console (UI web): make forwards -> localhost:8080
+  enabled: true                   # Redpanda Console (UI web): redpanda.rm.local (Ingress) or make forwards -> localhost:8080
   service:
     targetPort: 8080
   ingress:

@@ -19,7 +19,7 @@ IMAGES       ?=
 export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL IMAGES
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
-.PHONY: images forwards osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
+.PHONY: images forwards hosts osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
 
 lint:
 	golangci-lint run $(PKGS)
@@ -75,6 +75,10 @@ images:
 # Port-forwards from deploy/kind/README.md (Ctrl+C to stop).
 forwards:
 	bash deploy/kind/dev.sh forwards
+
+# Prints the hosts entries for the local ingress (*.rm.local, deploy/kind/README.md).
+hosts:
+	bash deploy/kind/dev.sh hosts
 
 # Smoke test of OSRM; run it with the 5000 port-forward active (make forwards).
 osrm-smoke:

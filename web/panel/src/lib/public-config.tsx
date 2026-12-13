@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 
 export interface PublicConfig {
-  /** Public gateway URL: the browser connects here (port-forward on localhost). */
+  /** Public gateway URL: the browser connects here (local ingress host). */
   gatewayWsUrl: string
 }
 

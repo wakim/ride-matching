@@ -4,8 +4,9 @@ Everything runs on a local [kind](https://kind.sigs.k8s.io/) cluster with plain
 Helm releases and manifests. There is no Tilt: `make up` is a single batch command that
 installs the whole stack, waits for readiness and exits.
 
-- Cluster: `rm` (context `kind-rm`), node `kindest/node:v1.37.0`, no local registry and no
-  extraPortMappings. Images are loaded with `kind load`.
+- Cluster: `rm` (context `kind-rm`), node `kindest/node:v1.37.0`, no local registry.
+  The node publishes 80/443 (Traefik ingress) and 15432 -> 30432 (Postgres
+  NodePort) through `extraPortMappings`; images are loaded with `kind load`.
 - Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
   Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy).
 - Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
@@ -27,7 +28,8 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 | `make up-ci` | Alias of `make up`: batch mode is the only mode now. |
 | `make deploy` | Rebuilds (only when something changed) and reloads the images and rolls out the service releases on the running cluster (infra/observability untouched). `SVC=<service>` limits it to one service, `IMAGES=0` reuses the loaded images. |
 | `make images` | Builds the Go service and panel images and loads them into kind. |
-| `make forwards` | Starts the port-forwards of the table below (Ctrl+C stops them). |
+| `make hosts` | Prints the hosts-file line for the Ingress hostnames (`*.rm.local`). |
+| `make forwards` | Starts the fallback port-forwards (Ctrl+C stops them); not needed for the Ingress/NodePort access. |
 | `make osrm-smoke` | Runs `deploy/osrm/smoke.sh` (needs the 5000 port-forward). |
 | `make down` | Uninstalls the releases, deletes the manifests and the kind cluster. |
 | `make cluster-delete` | Deletes only the kind cluster. |
@@ -48,6 +50,7 @@ service in `make deploy`/`make images`).
 
 ```
 namespaces + rm-dev secret
+  traefik (Helm 43.2.0: ingress hostPort 80/443)
   redpanda (Helm 5.9.15) -> redpanda-topics Job
   cloudnative-pg (0.30.0) -> postgres (CNPG Cluster, PostgreSQL 19) -> migrate Job (Helm hook)
   valkey (plain manifest)
@@ -58,6 +61,7 @@ namespaces + rm-dev secret
   obs extras: monitors/*.yaml, dashboards/*.json as ConfigMaps, rules/*.yaml
   osrm-prep Job -> osrm Deployment          (skipped with OSRM=0)
   services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
+  ingress objects (*.rm.local, deploy/kind/ingress.yaml)
 ```
 
 Only the services whose `cmd/<service>/main.go` exists are installed, plus the panel
@@ -74,6 +78,7 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | postgres | CloudNativePG Cluster | 19.0 | deploy/infra/postgres/postgres.yaml |
 | migrate | deploy/infra/postgres/migrate | local | image ridematching/migrate:dev |
 | temporal | temporal/temporal | 1.9.0 | deploy/infra/temporal/values.yaml |
+| traefik | traefik/traefik | 43.2.0 | deploy/infra/traefik/values.yaml |
 | metrics-server | metrics-server/metrics-server | 3.13.1 | deploy/infra/keda/metrics-server-values.yaml |
 | keda | kedacore/keda | 2.18.3 | deploy/infra/keda/values.yaml |
 | kps | prometheus-community/kube-prometheus-stack | 96.2.1 | deploy/observability/kps-values.yaml |
@@ -83,14 +88,42 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | alloy | grafana/alloy | 1.16.1 | deploy/observability/alloy-values.yaml |
 | <service>, panel | deploy/helm/service | local | deploy/helm/values/<service>.yaml |
 
-## Port-forwards
+## Local access
 
-`make forwards` starts these (a Service that does not exist or has no ready
-endpoints is skipped):
+Host access uses fixed ports published by the kind node (`extraPortMappings`
+in `deploy/kind/kind-config.yaml`). The mappings are fixed when the cluster is
+created: after changing them, run `make down && make up`.
+
+| Access | Host | In the cluster | Namespace |
+|---|---|---|---|
+| Ingress HTTP | `http://<host>.rm.local` | Traefik on node port 80 | - |
+| Ingress HTTPS (reserved) | `https://<host>.rm.local` | Traefik on node port 443; no TLS configured yet | - |
+| Postgres | `localhost:15432` | NodePort 30432 -> `postgres:5432` | rm-infra |
+
+The Ingress hostnames (`deploy/kind/ingress.yaml`) are:
+
+| Host | Service |
+|---|---|
+| panel.rm.local | panel:3000 |
+| ingest.rm.local | ingest:8080 |
+| rideapi.rm.local | rideapi:8080 |
+| gateway.rm.local | gateway:8080 (`/ws`) |
+| simulator.rm.local | simulator:8080 |
+| worker.rm.local | worker:9090 |
+| osrm.rm.local | osrm:5000 |
+| grafana.rm.local (admin/admin) | kps-grafana:80 |
+| temporal.rm.local | temporal-web:8080 |
+| redpanda.rm.local | redpanda-console:8080 |
+
+Add them to the hosts file once with `make hosts` (administrator/sudo). The
+panel is served at `http://panel.rm.local`; its `GATEWAY_WS_URL` is
+`ws://gateway.rm.local/ws`, so the browser also needs the gateway entry.
+
+`make forwards` remains as a fallback (the E2E defaults still use the local
+ports). A Service that does not exist or has no ready endpoints is skipped:
 
 | Service | Local | Remote | Namespace |
 |---|---|---|---|
-| postgres | 15432 | 5432 | rm-infra |
 | redpanda-console | 8080 | 8080 | rm-infra |
 | temporal-web | 8233 | 8080 | rm-infra |
 | kps-grafana (admin/admin) | 3001 | 80 | rm-obs |
@@ -102,9 +135,11 @@ endpoints is skipped):
 | worker | 18085 | 9090 | rm |
 | panel | 3000 | 3000 | rm |
 
-The Kafka broker has no port-forward: it advertises its internal address. To
+Postgres has no port-forward anymore: the NodePort already listens on 15432.
+
+The Kafka broker has no host access: it advertises its internal address. To
 browse topics and messages in the browser use Redpanda Console at
-`http://localhost:8080` (port-forward above); in the terminal use
+`http://redpanda.rm.local` (or the 8080 port-forward); in the terminal use
 `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
 
 ## Temporal
@@ -114,8 +149,8 @@ Temporal server and UI are installed by `infra()` in `deploy/kind/dev.sh`
 `TEMPORAL_TIMEOUT`, default `15m`). It persists to the Postgres from I03
 (`temporal` and `temporal_visibility` databases) and creates the `default`
 namespace. The services that depend on it (`rideapi`, `worker`, `processor`) are
-only installed with `--wait` once `temporal-frontend` exists. The UI is forwarded at
-`http://localhost:8233` by `make forwards`.
+only installed with `--wait` once `temporal-frontend` exists. The UI is at
+`http://temporal.rm.local` (Ingress) or `http://localhost:8233` (`make forwards`).
 
 ## Adding a component
 
@@ -124,7 +159,9 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is forwarde
    `observability()`, `osrm_deploy()` or `services()`), with its pinned version.
 3. Add it to the dependency diagram and the versions table in this README, and to
    `service_deps()` if a service depends on it.
-4. If it is skippable, add a variable and a guard like `OSRM`.
+4. If it needs a hostname, add an Ingress to `deploy/kind/ingress.yaml` (`make hosts`
+   derives the hosts line from it).
+5. If it is skippable, add a variable and a guard like `OSRM`.
 
 ## Notes and troubleshooting
 
@@ -144,6 +181,11 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is forwarde
   `kubectl -n <ns> describe pod <pod>`.
 - kind on Windows uses the Podman machine. Make sure it is running
   (`podman machine start`) and has enough memory.
+- The Ingress hostnames need the hosts entries from `make hosts`; without them,
+  only `curl -H 'Host: panel.rm.local' http://localhost` works. Host ports 80/443
+  must be free when the cluster is created.
+- The node port mappings are fixed at cluster creation: after editing
+  `deploy/kind/kind-config.yaml`, run `make down && make up`.
 - The generic service chart sets `runAsNonRoot: true`, but the distroless Go
   image declares `USER nonroot:nonroot` (a name, not a UID). kubelet rejects it
   with `CreateContainerConfigError`, so the Go services do not become ready

@@ -66,11 +66,14 @@ metadata:
   labels:
     app.kubernetes.io/part-of: ride-matching
 spec:
-  type: ClusterIP
+  # NodePort: the kind node publishes 15432 -> 30432 (deploy/kind/kind-config.yaml),
+  # so the host keeps the documented localhost:15432 without a port-forward.
+  type: NodePort
   ports:
     - name: postgresql
       port: 5432
       targetPort: 5432
+      nodePort: 30432
       protocol: TCP
   selector:
     cnpg.io/cluster: postgres

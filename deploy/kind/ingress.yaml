@@ -1,0 +1,212 @@
+# Local Ingress hostnames (*.rm.local -> 127.0.0.1).
+# Controller: Traefik (deploy/infra/traefik). Applied by deploy/kind/dev.sh
+# (make up / make deploy). Add the hostnames to the hosts file once: make hosts.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: panel
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: panel.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: panel
+                port:
+                  number: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ingest
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: ingest.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ingest
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rideapi
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: rideapi.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rideapi
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gateway
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: gateway.rm.local
+      http:
+        paths:
+          - path: /ws
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: simulator
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: simulator.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: simulator
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: worker
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: worker.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: worker
+                port:
+                  number: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: osrm
+  namespace: rm
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: osrm.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: osrm
+                port:
+                  number: 5000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: rm-obs
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: grafana.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kps-grafana
+                port:
+                  number: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: temporal-web
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: temporal.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: temporal-web
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: redpanda-console
+  namespace: rm-infra
+  labels:
+    app.kubernetes.io/part-of: ride-matching
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: redpanda.rm.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: redpanda-console
+                port:
+                  number: 8080

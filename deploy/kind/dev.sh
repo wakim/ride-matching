@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Helm-only local environment on kind (replaces the old Tilt workflow).
 #
-# Usage: deploy/kind/dev.sh <cluster|up|deploy|down|images|repos|forwards>
+# Usage: deploy/kind/dev.sh <cluster|up|deploy|down|images|repos|forwards|hosts>
 # Normally called through make (see Makefile): make cluster / up / down / ...
 #
 # Environment (set by the Makefile; all optional):
@@ -79,6 +79,7 @@ repos() {
   helm repo add --force-update grafana https://grafana.github.io/helm-charts
   helm repo add --force-update open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts
   helm repo add --force-update temporal https://go.temporal.io/helm-charts
+  helm repo add --force-update traefik https://traefik.github.io/charts
   helm repo add --force-update cnpg https://cloudnative-pg.github.io/charts
   helm repo add --force-update kedacore https://kedacore.github.io/charts
   helm repo add --force-update metrics-server https://kubernetes-sigs.github.io/metrics-server/
@@ -183,6 +184,10 @@ temporal() {
 }
 
 infra() {
+  log "traefik (ingress)"
+  helm_up traefik traefik/traefik rm-infra --version 43.2.0 \
+    -f deploy/infra/traefik/values.yaml --wait --timeout "$HELM_TIMEOUT"
+
   log "redpanda"
   helm_up redpanda redpanda/redpanda rm-infra --version 5.9.15 \
     -f deploy/infra/redpanda/values.yaml --wait --timeout "$HELM_TIMEOUT"
@@ -293,6 +298,13 @@ osrm_deploy() {
   kubectl -n rm rollout status deploy/osrm --timeout=5m
 }
 
+# Applies the local Ingress objects (*.rm.local; hostnames printed by `hosts`).
+ingress() {
+  [ -f deploy/kind/ingress.yaml ] || return 0
+  log "ingress (local hostnames)"
+  kubectl apply -f deploy/kind/ingress.yaml
+}
+
 # A dependency is considered available when its Service (or release) exists.
 dep_available() {
   case "$1" in
@@ -393,6 +405,7 @@ deploy() {
   images
   services
   rollout
+  ingress
   summary
 }
 
@@ -400,9 +413,13 @@ summary() {
   cat <<EOF
 
 Local environment is up (Helm only, no Tilt).
-  make forwards                  port-forwards (table in deploy/kind/README.md)
+  make hosts                     one-time hosts entries for *.rm.local
+  http://panel.rm.local          panel (also ingest/rideapi/gateway/simulator/worker/osrm .rm.local)
+  http://grafana.rm.local        Grafana (admin/admin); also temporal/redpanda .rm.local
+  localhost:15432                Postgres (NodePort)
+  make forwards                  optional port-forwards (table in deploy/kind/README.md)
   kubectl -n rm get pods         services, panel, OSRM
-  kubectl -n rm-infra get pods   Redpanda, Postgres, Valkey, KEDA
+  kubectl -n rm-infra get pods   Redpanda, Postgres, Valkey, KEDA, Traefik
   kubectl -n rm-obs get pods     Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy
 EOF
 }
@@ -430,6 +447,7 @@ up() {
   # On an existing cluster the services were already running: roll them so the
   # pods pick up the images that were just loaded.
   if [ "$existed" = 1 ]; then rollout; fi
+  ingress
   summary
 }
 
@@ -440,7 +458,7 @@ down() {
     for rel in panel simulator processor worker rideapi relay gateway ingest migrate temporal; do
       helm -n rm uninstall "$rel" 2>/dev/null || true
     done
-    for rel in keda redpanda cnpg; do
+    for rel in traefik keda redpanda cnpg; do
       helm -n rm-infra uninstall "$rel" 2>/dev/null || true
     done
     for rel in alloy loki otel-collector tempo kps; do
@@ -456,6 +474,7 @@ down() {
     kubectl -n rm delete configmap osrm-scripts --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/infra/redpanda/topics-job.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/helm/scaling/processor.yaml -f deploy/helm/scaling/worker.yaml --ignore-not-found --wait=false 2>/dev/null || true
+    kubectl delete -f deploy/kind/ingress.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/infra/valkey/valkey.yaml --ignore-not-found --wait=false 2>/dev/null || true
   fi
   log "deleting kind cluster $KIND_CLUSTER"
@@ -465,7 +484,6 @@ down() {
 forwards() {
   need kubectl
   local entries=(
-    "rm-infra postgres    15432 5432"
     "rm-infra redpanda-console 8080 8080"
     "rm-infra temporal-web 8233 8080"
     "rm-obs   kps-grafana 3001 80"
@@ -507,6 +525,26 @@ forwards() {
   wait
 }
 
+# Prints the hosts entries for the Ingress hostnames (deploy/kind/ingress.yaml).
+hosts() {
+  local names line
+  names=$(sed -n 's/^ *- host: *//p' deploy/kind/ingress.yaml | sort -u | tr '\n' ' ' | sed 's/ $//')
+  line="127.0.0.1 $names"
+  cat <<EOF
+Add this line to your hosts file (administrator/sudo needed):
+
+  $line
+
+Windows (PowerShell as Administrator):
+  Add-Content -Path "\$env:SystemRoot\System32\drivers\etc\hosts" -Value "$line"
+
+Linux/macOS:
+  echo "$line" | sudo tee -a /etc/hosts
+
+Then open e.g. http://panel.rm.local or http://grafana.rm.local.
+EOF
+}
+
 case "${1:-}" in
   cluster)  cluster ;;
   up)       up ;;
@@ -515,8 +553,9 @@ case "${1:-}" in
   images)   images ;;
   repos)    repos ;;
   forwards) forwards ;;
+  hosts)    hosts ;;
   *)
-    echo "usage: $0 <cluster|up|deploy|down|images|repos|forwards>" >&2
+    echo "usage: $0 <cluster|up|deploy|down|images|repos|forwards|hosts>" >&2
     exit 2
     ;;
 esac
