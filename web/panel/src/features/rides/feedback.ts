@@ -22,6 +22,11 @@ function persistent(failure: Failure): boolean {
   )
 }
 
+/** Inline text for a failure: the API error code plus its message. */
+export function failureText(failure: Failure): string {
+  return failure.message ? `${failure.error}: ${failure.message}` : failure.error
+}
+
 /** Toast for a command rejection: errorMessage(code) plus context (task §5). */
 export function notifyError(context: string, failure: Failure): void {
   const text = DETAILED[failure.error] ?? errorMessage(failure.error)
