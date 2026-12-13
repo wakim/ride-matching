@@ -165,21 +165,31 @@ function simpleRideAction(route: string) {
     })
 }
 
-function rideFn(label: string, route: string) {
-  return createServerFn({ method: 'POST' })
-    .validator((raw: unknown): RideInput => ({ rideId: text(object(raw).rideId, 'rideId') }))
-    .handler(({ data }): Promise<ApiResult<{ status: string }>> =>
-      action(
-        label,
-        'ride_id',
-        () => simpleRideAction(route)(data.rideId),
-        () => data.rideId,
-      ),
-    )
-}
+// Declared at the top level on purpose: TanStack Start only turns a direct
+// createServerFn call into an RPC stub. Inside a helper factory the handler is
+// bundled into the client and runs in the browser, where the internal URLs and
+// the dev token do not exist.
+export const markArrived = createServerFn({ method: 'POST' })
+  .validator((raw: unknown): RideInput => ({ rideId: text(object(raw).rideId, 'rideId') }))
+  .handler(({ data }): Promise<ApiResult<{ status: string }>> =>
+    action(
+      'markArrived',
+      'ride_id',
+      () => simpleRideAction('arrived')(data.rideId),
+      () => data.rideId,
+    ),
+  )
 
-export const markArrived = rideFn('markArrived', 'arrived')
-export const startRide = rideFn('startRide', 'start')
+export const startRide = createServerFn({ method: 'POST' })
+  .validator((raw: unknown): RideInput => ({ rideId: text(object(raw).rideId, 'rideId') }))
+  .handler(({ data }): Promise<ApiResult<{ status: string }>> =>
+    action(
+      'startRide',
+      'ride_id',
+      () => simpleRideAction('start')(data.rideId),
+      () => data.rideId,
+    ),
+  )
 
 export const completeRide = createServerFn({ method: 'POST' })
   .validator((raw: unknown): RideInput => ({ rideId: text(object(raw).rideId, 'rideId') }))
