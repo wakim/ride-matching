@@ -1,8 +1,9 @@
 # Recommended: Docker/Podman with >= 6 CPUs and >= 12 GB of RAM.
 # Redpanda, Temporal, kube-prometheus-stack and the OSRM preparation are memory hungry.
-# Host access is through extraPortMappings (deploy/kind/README.md): 80/443 for the
-# Traefik ingress and 15432 -> 30432 for the Postgres NodePort. Changing them
-# requires recreating the cluster (make down && make up).
+# Host access is through extraPortMappings (deploy/kind/README.md): 8080 for the
+# Traefik ingress HTTP (rootless podman cannot bind 80) and 15432 -> 30432 for the
+# Postgres NodePort. Changing them requires recreating the cluster
+# (make down && make up).
 # No local registry: images are built locally and loaded with 'kind load'.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -17,10 +18,7 @@ nodes:
         maxPods: 200
     extraPortMappings:
       - containerPort: 80      # Traefik ingress (HTTP)
-        hostPort: 80
-        protocol: TCP
-      - containerPort: 443     # Traefik ingress (HTTPS)
-        hostPort: 443
+        hostPort: 8000         # unprivileged: rootless podman cannot bind port 80; 8080 is used by make forwards
         protocol: TCP
       - containerPort: 30432   # postgres NodePort -> localhost:15432
         hostPort: 15432

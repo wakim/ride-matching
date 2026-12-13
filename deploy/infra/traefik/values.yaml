@@ -1,8 +1,8 @@
 # Traefik as the local ingress controller (kind, single node).
-# Chart traefik/traefik 43.2.0. The kind node publishes 80/443 through
-# extraPortMappings (deploy/kind/kind-config.yaml); hostPort binds the pod
-# directly on those node ports. Ingress objects: deploy/kind/ingress.yaml;
-# hostnames: make hosts.
+# Chart traefik/traefik 43.2.0. The kind node publishes the HTTP entry point
+# through extraPortMappings (deploy/kind/kind-config.yaml; host 8000 by default,
+# since rootless podman cannot bind 80); hostPort binds the pod directly on the
+# node ports. Ingress objects: deploy/kind/ingress.yaml; hostnames: make hosts.
 
 ports:
   web:

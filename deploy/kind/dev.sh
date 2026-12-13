@@ -414,8 +414,8 @@ summary() {
 
 Local environment is up (Helm only, no Tilt).
   make hosts                     one-time hosts entries for *.rm.local
-  http://panel.rm.local          panel (also ingest/rideapi/gateway/simulator/worker/osrm .rm.local)
-  http://grafana.rm.local        Grafana (admin/admin); also temporal/redpanda .rm.local
+  http://panel.rm.local:8000     panel (also ingest/rideapi/gateway/simulator/worker/osrm .rm.local)
+  http://grafana.rm.local:8000   Grafana (admin/admin); also temporal/redpanda .rm.local
   localhost:15432                Postgres (NodePort)
   make forwards                  optional port-forwards (table in deploy/kind/README.md)
   kubectl -n rm get pods         services, panel, OSRM
@@ -541,7 +541,7 @@ Windows (PowerShell as Administrator):
 Linux/macOS:
   echo "$line" | sudo tee -a /etc/hosts
 
-Then open e.g. http://panel.rm.local or http://grafana.rm.local.
+Then open e.g. http://panel.rm.local:8000 or http://grafana.rm.local:8000.
 EOF
 }
 

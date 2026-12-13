@@ -21,7 +21,7 @@ resources:
   limits:   { cpu: "1", memory: 512Mi }
 env:
   RIDEAPI_URL: http://rideapi.rm.svc:8080
-  GATEWAY_WS_URL: ws://localhost:18083/ws  # public URL: the browser via `make forwards` (gateway 18083); with the ingress use ws://gateway.rm.local/ws
+  GATEWAY_WS_URL: ws://localhost:18083/ws  # public URL: the browser via `make forwards` (gateway 18083); with the ingress use ws://gateway.rm.local:8000/ws
   SIMULATOR_URL: http://simulator.rm.svc:8080
   WORKER_ADMIN_URL: http://worker.rm.svc:9090
   OSRM_URL: http://osrm.rm.svc:5000

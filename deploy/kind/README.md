@@ -5,8 +5,9 @@ Helm releases and manifests. There is no Tilt: `make up` is a single batch comma
 installs the whole stack, waits for readiness and exits.
 
 - Cluster: `rm` (context `kind-rm`), node `kindest/node:v1.37.0`, no local registry.
-  The node publishes 80/443 (Traefik ingress) and 15432 -> 30432 (Postgres
-  NodePort) through `extraPortMappings`; images are loaded with `kind load`.
+  The node publishes 8000 (Traefik ingress HTTP; 80 is privileged and rootless
+  podman cannot bind it) and 15432 -> 30432 (Postgres NodePort) through
+  `extraPortMappings`; images are loaded with `kind load`.
 - Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
   Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy).
 - Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
@@ -96,8 +97,8 @@ created: after changing them, run `make down && make up`.
 
 | Access | Host | In the cluster | Namespace |
 |---|---|---|---|
-| Ingress HTTP | `http://<host>.rm.local` | Traefik on node port 80 | - |
-| Ingress HTTPS (reserved) | `https://<host>.rm.local` | Traefik on node port 443; no TLS configured yet | - |
+| Ingress HTTP | `http://<host>.rm.local:8000` | Traefik on node port 80 (host 8000) | - |
+| Ingress HTTPS | not published | Traefik listens on node 443; no TLS configured and no host mapping | - |
 | Postgres | `localhost:15432` | NodePort 30432 -> `postgres:5432` | rm-infra |
 
 The Ingress hostnames (`deploy/kind/ingress.yaml`) are:
@@ -116,10 +117,10 @@ The Ingress hostnames (`deploy/kind/ingress.yaml`) are:
 | redpanda.rm.local | redpanda-console:8080 |
 
 Add them to the hosts file once with `make hosts` (administrator/sudo). The
-panel is served at `http://panel.rm.local`. Its `GATEWAY_WS_URL` is
+panel is served at `http://panel.rm.local:8000`. Its `GATEWAY_WS_URL` is
 `ws://localhost:18083/ws` by default (the gateway port-forward from
 `make forwards`), so the panel also works at `http://localhost:3000` without
-hosts entries; with the Ingress set it to `ws://gateway.rm.local/ws`.
+hosts entries; with the Ingress set it to `ws://gateway.rm.local:8000/ws`.
 
 `make forwards` remains as a fallback (the E2E defaults still use the local
 ports). A Service that does not exist or has no ready endpoints is skipped:
@@ -141,7 +142,7 @@ Postgres has no port-forward anymore: the NodePort already listens on 15432.
 
 The Kafka broker has no host access: it advertises its internal address. To
 browse topics and messages in the browser use Redpanda Console at
-`http://redpanda.rm.local` (or the 8080 port-forward); in the terminal use
+`http://redpanda.rm.local:8000` (or the 8080 port-forward); in the terminal use
 `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
 
 ## Temporal
@@ -152,7 +153,7 @@ Temporal server and UI are installed by `infra()` in `deploy/kind/dev.sh`
 (`temporal` and `temporal_visibility` databases) and creates the `default`
 namespace. The services that depend on it (`rideapi`, `worker`, `processor`) are
 only installed with `--wait` once `temporal-frontend` exists. The UI is at
-`http://temporal.rm.local` (Ingress) or `http://localhost:8233` (`make forwards`).
+`http://temporal.rm.local:8000` (Ingress) or `http://localhost:8233` (`make forwards`).
 
 ## Adding a component
 
@@ -184,8 +185,8 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is at
 - kind on Windows uses the Podman machine. Make sure it is running
   (`podman machine start`) and has enough memory.
 - The Ingress hostnames need the hosts entries from `make hosts`; without them,
-  only `curl -H 'Host: panel.rm.local' http://localhost` works. Host ports 80/443
-  must be free when the cluster is created.
+  only `curl -H 'Host: panel.rm.local' http://localhost:8000` works. Host port
+  8000 must be free when the cluster is created.
 - The node port mappings are fixed at cluster creation: after editing
   `deploy/kind/kind-config.yaml`, run `make down && make up`.
 - The generic service chart sets `runAsNonRoot: true`, but the distroless Go

@@ -16,15 +16,15 @@
 | migrate | — (Job) | — | — | — |
 
 Local access without port-forwards: the HTTP services are exposed by the Traefik
-Ingress at `<service>.rm.local` (e.g. `http://rideapi.rm.local`,
-`ws://gateway.rm.local/ws`; `deploy/kind/ingress.yaml`, hosts entries from
+Ingress at `<service>.rm.local:8000` (e.g. `http://rideapi.rm.local:8000`,
+`ws://gateway.rm.local:8000/ws`; `deploy/kind/ingress.yaml`, hosts entries from
 `make hosts`), and Postgres at `localhost:15432` (NodePort 30432). The
 port-forward column above is the fallback used by the E2E defaults and
 `make forwards`.
 
 Postgres on the host: `localhost:15432` (NodePort; no port-forward needed). Kafka from the host: `kubectl -n rm-infra exec <redpanda-0> -- rpk topic consume …` (the broker advertises the internal address).
 
-Infrastructure: Redpanda `redpanda.rm-infra.svc:9092`, Valkey `valkey.rm-infra.svc:6379`, Postgres `postgres.rm-infra.svc:5432`, Temporal frontend `temporal-frontend.rm-infra.svc:7233`, Temporal UI `http://temporal.rm.local` (or port-forward 8233), Grafana `http://grafana.rm.local` (or port-forward 3001), OTel Collector `otel-collector.rm-obs.svc:4317`.
+Infrastructure: Redpanda `redpanda.rm-infra.svc:9092`, Valkey `valkey.rm-infra.svc:6379`, Postgres `postgres.rm-infra.svc:5432`, Temporal frontend `temporal-frontend.rm-infra.svc:7233`, Temporal UI `http://temporal.rm.local:8000` (or port-forward 8233), Grafana `http://grafana.rm.local:8000` (or port-forward 3001), OTel Collector `otel-collector.rm-obs.svc:4317`.
 
 Admin on every Go service: `GET /healthz` (live), `GET /readyz` (dependencies OK), `GET /metrics` (Prometheus).
 
@@ -81,7 +81,7 @@ Service-specific:
 | simulator | `OSRM_URL` | `http://osrm.rm.svc:5000` | |
 | simulator | `INGEST_URL` | `http://ingest.rm.svc:8080` | |
 | simulator | `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | read-only on restart |
-| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://localhost:18083/ws` (gateway port-forward; `ws://gateway.rm.local/ws` with the ingress); `OSRM_URL` `http://osrm.rm.svc:5000` | |
+| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://localhost:18083/ws` (gateway port-forward; `ws://gateway.rm.local:8000/ws` with the ingress); `OSRM_URL` `http://osrm.rm.svc:5000` | |
 
 ## Scaling (KEDA and HPA)
 
