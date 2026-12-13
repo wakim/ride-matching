@@ -13,6 +13,7 @@ import (
 
 	"ridematching/internal/contracts/api"
 	"ridematching/internal/contracts/events"
+	"ridematching/internal/platform/faults"
 )
 
 // ErrNotFound is returned by Store.GetRide and Store.GetOffer for a missing row.
@@ -77,16 +78,21 @@ const rideColumns = `id, passenger_id, status, mode, driver_id,
 	dist_m, fare_cents, version, created_at, updated_at`
 
 type pgStore struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool   *pgxpool.Pool
+	faults *faults.Registry
+	now    func() time.Time
 }
 
-// NewStore returns the Postgres-backed Store.
-func NewStore(pool *pgxpool.Pool) Store {
-	return &pgStore{pool: pool, now: time.Now}
+// NewStore returns the Postgres-backed Store. Every query waits for any
+// injected pg_latency first (see faults).
+func NewStore(pool *pgxpool.Pool, f *faults.Registry) Store {
+	return &pgStore{pool: pool, faults: f, now: time.Now}
 }
 
 func (s *pgStore) PassengerExists(ctx context.Context, id int) (bool, error) {
+	if err := s.faults.Wait(ctx, faults.PGLatency); err != nil {
+		return false, fmt.Errorf("rideapi: passenger exists: %w", err)
+	}
 	var exists bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM passengers WHERE id = $1)`, id).Scan(&exists)
 	if err != nil {
@@ -96,6 +102,9 @@ func (s *pgStore) PassengerExists(ctx context.Context, id int) (bool, error) {
 }
 
 func (s *pgStore) GetRide(ctx context.Context, id uuid.UUID) (RideRow, error) {
+	if err := s.faults.Wait(ctx, faults.PGLatency); err != nil {
+		return RideRow{}, fmt.Errorf("rideapi: get ride: %w", err)
+	}
 	row, err := scanRide(s.pool.QueryRow(ctx, `SELECT `+rideColumns+` FROM rides WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RideRow{}, ErrNotFound
@@ -107,6 +116,9 @@ func (s *pgStore) GetRide(ctx context.Context, id uuid.UUID) (RideRow, error) {
 }
 
 func (s *pgStore) GetOffer(ctx context.Context, offerID string) (OfferRow, error) {
+	if err := s.faults.Wait(ctx, faults.PGLatency); err != nil {
+		return OfferRow{}, fmt.Errorf("rideapi: get offer: %w", err)
+	}
 	var o OfferRow
 	var rideUUID pgtype.UUID
 	err := s.pool.QueryRow(ctx, `SELECT id, ride_id, driver_id FROM offers WHERE id = $1`, offerID).
@@ -125,6 +137,9 @@ func (s *pgStore) GetOffer(ctx context.Context, offerID string) (OfferRow, error
 // ONLY transaction so rides, offers and drivers are mutually consistent.
 // as_of_ms is the real clock sampled before the first query.
 func (s *pgStore) Snapshot(ctx context.Context) (api.Snapshot, error) {
+	if err := s.faults.Wait(ctx, faults.PGLatency); err != nil {
+		return api.Snapshot{}, fmt.Errorf("rideapi: snapshot: %w", err)
+	}
 	asOfMs := s.now().UnixMilli()
 
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})

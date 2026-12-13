@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { subscribeRideEvents, usePanelStore } from '~/lib/store'
 import { ChaosCards } from './chaos'
+import { FaultsCard } from './faults-card'
 import { InvariantPanel } from './invariant-panel'
 import { ScenarioCard } from './scenario-card'
 import { SCENARIOS } from './scenarios'
@@ -38,6 +39,7 @@ export function TestsTab() {
           />
         ))}
       </div>
+      <FaultsCard />
       <ChaosCards />
     </div>
   )

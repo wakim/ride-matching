@@ -9,6 +9,7 @@ import (
 
 	"ridematching/internal/contracts/events"
 	"ridematching/internal/contracts/ride"
+	"ridematching/internal/platform/faults"
 	"ridematching/internal/platform/valkeyx"
 )
 
@@ -31,12 +32,21 @@ type Positions interface {
 	TripProgress(ctx context.Context, rideID string) (TripProgress, bool, error)
 }
 
-type valkeyPositions struct{ c valkey.Client }
+type valkeyPositions struct {
+	c      valkey.Client
+	faults *faults.Registry
+}
 
-// NewPositions returns the Valkey-backed Positions implementation.
-func NewPositions(c valkey.Client) Positions { return &valkeyPositions{c: c} }
+// NewPositions returns the Valkey-backed Positions implementation. Every call
+// waits for any injected valkey_latency first (see faults).
+func NewPositions(c valkey.Client, f *faults.Registry) Positions {
+	return &valkeyPositions{c: c, faults: f}
+}
 
 func (p *valkeyPositions) DriverPos(ctx context.Context, driverID int) (ride.LatLng, bool, error) {
+	if err := p.faults.Wait(ctx, faults.ValkeyLatency); err != nil {
+		return ride.LatLng{}, false, fmt.Errorf("rideapi: GEOPOS: %w", err)
+	}
 	arr, err := p.c.Do(ctx, p.c.B().Geopos().
 		Key(valkeyx.KeyDriversAll).
 		Member(strconv.Itoa(driverID)).
@@ -65,6 +75,9 @@ func (p *valkeyPositions) DriverPos(ctx context.Context, driverID int) (ride.Lat
 }
 
 func (p *valkeyPositions) TripProgress(ctx context.Context, rideID string) (TripProgress, bool, error) {
+	if err := p.faults.Wait(ctx, faults.ValkeyLatency); err != nil {
+		return TripProgress{}, false, fmt.Errorf("rideapi: HGETALL trip: %w", err)
+	}
 	fields, err := p.c.Do(ctx, p.c.B().Hgetall().Key(valkeyx.KeyTrip(rideID)).Build()).AsStrMap()
 	if err != nil {
 		return TripProgress{}, false, fmt.Errorf("rideapi: HGETALL trip: %w", err)

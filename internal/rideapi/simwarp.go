@@ -12,6 +12,7 @@ import (
 
 	"ridematching/internal/contracts/api"
 	"ridematching/internal/contracts/ride"
+	"ridematching/internal/platform/faults"
 	"ridematching/internal/platform/valkeyx"
 )
 
@@ -36,6 +37,7 @@ type SimWarp interface {
 // warpWarnInterval.
 type SimWarpReader struct {
 	client valkey.Client
+	faults *faults.Registry
 	boot   int
 	log    *slog.Logger
 	now    func() time.Time
@@ -47,20 +49,23 @@ type SimWarpReader struct {
 
 // NewSimWarp returns the sim:config reader. boot is the TIME_WARP the process
 // started with.
-func NewSimWarp(c valkey.Client, boot int, log *slog.Logger) *SimWarpReader {
+func NewSimWarp(c valkey.Client, boot int, log *slog.Logger, f *faults.Registry) *SimWarpReader {
 	if boot < minWarp {
 		boot = minWarp
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &SimWarpReader{client: c, boot: boot, log: log, now: time.Now}
+	return &SimWarpReader{client: c, faults: f, boot: boot, log: log, now: time.Now}
 }
 
 // Warp implements SimWarp.
 func (r *SimWarpReader) Warp(ctx context.Context) int {
 	if r.client == nil {
 		return r.boot
+	}
+	if err := r.faults.Wait(ctx, faults.ValkeyLatency); err != nil {
+		return r.fallback()
 	}
 	raw, err := r.client.Do(ctx, r.client.B().Get().Key(valkeyx.KeySimConfig).Build()).ToString()
 	if errors.Is(err, valkey.Nil) {

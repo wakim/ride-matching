@@ -47,6 +47,26 @@ Generic errors valid on any route: `401 unauthorized` (no token or invalid), `40
   "drivers": [{ "id": 42, "status": "ON_TRIP" }] }   // only drivers not AVAILABLE
 ```
 
+### Dev faults (`rideapi`, `DEV_MODE` only)
+
+Runtime fault injection for the panel tests tab. The routes are admin routes: they require the `ops` role like the rest of the Ride API (except `/v1/dev/token`). The faults affect only the Ride API pod that serves the request; they never reach the workflow, the worker or another service. Each entry has a TTL and expires on its own.
+
+| Method and route | Body | Success | Errors |
+|---|---|---|---|
+| `GET /v1/dev/faults` | — | `200 {"faults":[FaultEntry]}` | 401 |
+| `POST /v1/dev/faults` | `{kind, value_ms, probability?, ttl_s?}` | `200 {"faults":[FaultEntry]}` | 400 `invalid_body` |
+| `DELETE /v1/dev/faults?kind=<kind>` | — (without `kind` clears all) | `200 {"faults":[FaultEntry]}` | 400 `invalid_body` |
+
+```json
+// FaultEntry
+{ "kind": "pg_latency", "value_ms": 500, "probability": 1, "expires_at": "…" }
+```
+
+- Kinds: `pg_latency` (sleep before each Postgres call), `valkey_latency` (sleep before each Valkey call), `kafka_pause` (sleep before a Kafka produce) and `http_error` (rejects the request with `500 injected_fault`). `kafka_pause` has no effect in the Ride API while it has no Kafka produce path.
+- `probability` defaults to `1` (always) and `ttl_s` to `60` (range 1–3600). `POST` replaces the entry of the same kind.
+- `http_error` is not applied to `/v1/dev/faults` or `/v1/dev/token`, so the fault can always be cleared.
+- Metrics: `rm_faults_active{kind}` (gauge, 1 while the entry is active) and `rm_faults_injected_total{kind}`.
+
 ## Location Ingest (`ingest`)
 
 `POST /v1/locations` (without auth, internal network) with `{"items": [LocationItem]}` (up to `INGEST_MAX_BATCH`).
