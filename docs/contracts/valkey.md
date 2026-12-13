@@ -14,7 +14,7 @@ Valkey 9.2, single instance (`valkey.rm-infra.svc:6379`), with no mandatory pers
 | `lock:driver:{driver_id}` | string | worker | worker | `LOCK_TTL_MS` | value = `ride_id` |
 | `trip:{ride_id}` | hash | processor | processor, rideapi | 6 h (renewed on every write) | see below |
 | `ride:{ride_id}:mode` | string | worker (activity `SetMode`) | processor | 24 h | `auto` or `manual`; absent = `auto` |
-| `sim:config` | string (JSON) | simulator (control API) | simulator (all pods, poll 1 s) | — | see `http-api.md#simulator-simulator-control` |
+| `sim:config` | string (JSON) | simulator (control API) | simulator (all pods, poll 1 s), rideapi (per ride creation) | — | see `http-api.md#simulator-simulator-control` |
 | `debug:pause_until_ms` | string (int) | worker (`/debug/pause`) | worker (`ReserveDriver`) | 60 s | Unix timestamp in ms until which reservations remain frozen |
 
 ### Hash `trip:{ride_id}`

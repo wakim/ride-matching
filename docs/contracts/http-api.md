@@ -87,8 +87,11 @@ Server → client:
 ```json
 // SimConfig
 { "paused": false, "speed_kmh": 40, "speed_mode": "fixed", "speed_jitter": 0.15,
-  "stops": false, "gps_noise_m": 4, "active_drivers": 500, "active_passengers": 200 }
+  "stops": false, "gps_noise_m": 4, "active_drivers": 500, "active_passengers": 200,
+  "time_warp": 1 }
 ```
+
+`time_warp` (integer 1–60, default `TIME_WARP`) multiplies the simulated clock at runtime; every pod applies it within ≤ 1 s. `sim_ts_ms` never goes backwards: a change re-anchors the clock at its current value and it advances at the new warp (C34). New rides compute their workflow timers with the warp in effect at creation; rides already in flight keep theirs.
 
 ## Worker (`worker`, admin)
 

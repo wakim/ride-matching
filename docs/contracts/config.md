@@ -46,7 +46,7 @@ Common to all Go services (read by `internal/platform/config`):
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector.rm-obs.svc:4317` | empty disables traces |
 | `DEV_MODE` | `false` | enables dev token and `/debug` endpoints |
 | `DEV_JWT_SECRET` | — (required if `DEV_MODE=true`) | HMAC of dev tokens |
-| `TIME_WARP` | `1` | simulated clock factor (integer ≥ 1) |
+| `TIME_WARP` | `1` | simulated clock factor (integer in [1, 60]); boot default, overridable at runtime through `sim:config.time_warp` |
 | `SIM_EPOCH_MS` | `1767225600000` | simulated clock epoch: `sim_ts_ms = SIM_EPOCH_MS + (now_ms − SIM_EPOCH_MS) × TIME_WARP` |
 | `POD_NAME` | (Downward API, all pods) | simulator ordinal, gateway group, logs |
 

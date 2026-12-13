@@ -32,6 +32,7 @@ type Deps struct {
 	Temporal   Temporal
 	Store      Store
 	Positions  Positions
+	SimWarp    SimWarp
 	Config     Config
 	Logger     *slog.Logger
 	Registerer prometheus.Registerer
@@ -43,6 +44,7 @@ type Server struct {
 	temporal   Temporal
 	store      Store
 	positions  Positions
+	simWarp    SimWarp
 	cfg        Config
 	log        *slog.Logger
 	registerer prometheus.Registerer
@@ -56,6 +58,7 @@ func New(deps Deps) *Server {
 		temporal:   deps.Temporal,
 		store:      deps.Store,
 		positions:  deps.Positions,
+		simWarp:    deps.SimWarp,
 		cfg:        deps.Config,
 		log:        deps.Logger,
 		registerer: deps.Registerer,
@@ -70,8 +73,23 @@ func New(deps Deps) *Server {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	if s.simWarp == nil {
+		// New() must keep working without the sim:config reader: fall back to
+		// the boot TIME_WARP.
+		s.simWarp = staticWarp{warp: s.cfg.TimeWarp}
+	}
 	s.metrics = NewMetrics(s.registerer)
 	return s
+}
+
+// currentWarp returns the warp in effect now, guarded to the contract range
+// minimum so a bad value can never produce a zero or negative duration.
+func (s *Server) currentWarp(ctx context.Context) int {
+	w := s.simWarp.Warp(ctx)
+	if w < minWarp {
+		return minWarp
+	}
+	return w
 }
 
 // Handler returns the complete HTTP handler: W3C propagation (otelhttp), the

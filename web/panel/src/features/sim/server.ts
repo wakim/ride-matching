@@ -63,6 +63,7 @@ const SIM_KEYS = [
   'gps_noise_m',
   'active_drivers',
   'active_passengers',
+  'time_warp',
 ] as const
 type SimKey = (typeof SIM_KEYS)[number]
 
@@ -96,6 +97,7 @@ function simConfigPatch(raw: unknown): Partial<SimConfig> {
   if ('active_passengers' in body) {
     patch.active_passengers = integer(body.active_passengers, 'active_passengers', 0)
   }
+  if ('time_warp' in body) patch.time_warp = integer(body.time_warp, 'time_warp', 1, 60)
   return patch
 }
 

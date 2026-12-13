@@ -10,6 +10,7 @@ type SimConfig struct {
 	GPSNoiseM        float64 `json:"gps_noise_m"`
 	ActiveDrivers    int     `json:"active_drivers"`
 	ActivePassengers int     `json:"active_passengers"`
+	TimeWarp         int     `json:"time_warp"`
 }
 
 // SimConfigPatch is a partial PUT: nil means "do not change".
@@ -22,6 +23,7 @@ type SimConfigPatch struct {
 	GPSNoiseM        *float64 `json:"gps_noise_m,omitempty"`
 	ActiveDrivers    *int     `json:"active_drivers,omitempty"`
 	ActivePassengers *int     `json:"active_passengers,omitempty"`
+	TimeWarp         *int     `json:"time_warp,omitempty"`
 }
 
 // Apply returns c with the non-nil fields of p replaced (merge semantics).
@@ -50,6 +52,9 @@ func (c SimConfig) Apply(p SimConfigPatch) SimConfig {
 	if p.ActivePassengers != nil {
 		c.ActivePassengers = *p.ActivePassengers
 	}
+	if p.TimeWarp != nil {
+		c.TimeWarp = *p.TimeWarp
+	}
 	return c
 }
 
@@ -57,7 +62,7 @@ func (c SimConfig) Apply(p SimConfigPatch) SimConfig {
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Paused: false, SpeedKmh: 40, SpeedMode: "fixed", SpeedJitter: 0.15,
-		Stops: false, GPSNoiseM: 4, ActiveDrivers: 500, ActivePassengers: 200,
+		Stops: false, GPSNoiseM: 4, ActiveDrivers: 500, ActivePassengers: 200, TimeWarp: 1,
 	}
 }
 

@@ -33,7 +33,7 @@ type Timing struct {
 }
 ```
 
-The Ride API builds `Timing` from its environment variables (see `config.md`).
+The Ride API builds `Timing` from its environment variables (see `config.md`) divided by the current `TIME_WARP`: it reads `sim:config.time_warp` at ride creation (falling back to the boot value) and the worker never reads `TIME_WARP` (C34). Rides already in flight keep the `Timing` they started with.
 
 ## States
 

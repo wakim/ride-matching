@@ -14,13 +14,42 @@ type RealClock struct{}
 // Now returns time.Now().
 func (RealClock) Now() time.Time { return time.Now() }
 
-// SimNow maps a real Unix millisecond instant to the simulated clock
-// (config.md, CHANGES.md C23):
+// SegmentClock maps real Unix milliseconds to the simulated clock
+// (config.md, CHANGES.md C23/C34). It is piecewise linear: within a segment
+// the warp is constant and
 //
-//	sim_ts_ms = SIM_EPOCH_MS + (now_ms - SIM_EPOCH_MS) * TIME_WARP
+//	sim_ts_ms = baseSimMs + (now_ms - baseRealMs) * warp
 //
-// With TIME_WARP=1 it is exactly the real clock. TIME_WARP is validated at
-// boot (>= 1), so the slope is always positive.
-func SimNow(realMs, epochMs, warp int64) int64 {
-	return epochMs + (realMs-epochMs)*warp
+// SetWarp re-anchors the clock at its current value before changing the
+// slope, so sim_ts_ms is monotonic across a TIME_WARP change.
+type SegmentClock struct {
+	baseSimMs  int64
+	baseRealMs int64
+	warp       int64
+}
+
+// NewSegmentClock starts a clock anchored at epochMs on both timelines,
+// advancing at warp (TIME_WARP, validated at boot).
+func NewSegmentClock(epochMs int64, warp int) *SegmentClock {
+	return &SegmentClock{baseSimMs: epochMs, baseRealMs: epochMs, warp: int64(warp)}
+}
+
+// Warp returns the warp of the current segment.
+func (c *SegmentClock) Warp() int { return int(c.warp) }
+
+// Now maps realMs to simulated milliseconds.
+func (c *SegmentClock) Now(realMs int64) int64 {
+	return c.baseSimMs + (realMs-c.baseRealMs)*c.warp
+}
+
+// SetWarp changes the warp at realMs. When it differs from the current one,
+// the clock is first anchored at Now(realMs) with the old warp and only then
+// does the new warp start: sim_ts_ms never goes backwards and never jumps.
+func (c *SegmentClock) SetWarp(realMs int64, warp int) {
+	if warp == int(c.warp) {
+		return
+	}
+	c.baseSimMs = c.Now(realMs)
+	c.baseRealMs = realMs
+	c.warp = int64(warp)
 }

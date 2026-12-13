@@ -47,6 +47,7 @@ func (a *API) getConfig(w http.ResponseWriter, r *http.Request) {
 	if !found {
 		cfg = a.defaults
 	}
+	cfg = WithWarpDefault(cfg, a.defaults.TimeWarp)
 	httpx.WriteJSON(w, http.StatusOK, cfg)
 }
 
@@ -68,6 +69,7 @@ func (a *API) putConfig(w http.ResponseWriter, r *http.Request) {
 	if !found {
 		current = a.defaults
 	}
+	current = WithWarpDefault(current, a.defaults.TimeWarp)
 	merged, err := MergeJSON(current, body)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, api.ErrInvalidBody, err.Error())

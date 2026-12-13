@@ -85,8 +85,8 @@ func LoadConfig(common config.Common, r *config.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("config: SIM_PASSENGERS: must be in [0, 1000], got %d", c.Passengers)
 	case c.Replicas < 1:
 		return Config{}, fmt.Errorf("config: SIM_REPLICAS: must be >= 1, got %d", c.Replicas)
-	case c.TimeWarp < 1:
-		return Config{}, fmt.Errorf("config: TIME_WARP: must be >= 1, got %d", c.TimeWarp)
+	case c.TimeWarp < 1 || c.TimeWarp > 60:
+		return Config{}, fmt.Errorf("config: TIME_WARP: must be in [1, 60], got %d", c.TimeWarp)
 	case c.TickMS < 1:
 		return Config{}, fmt.Errorf("config: SIM_TICK_MS: must be >= 1, got %d", c.TickMS)
 	}
@@ -113,7 +113,18 @@ func DefaultSimConfig(c Config) api.SimConfig {
 		GPSNoiseM:        4,
 		ActiveDrivers:    c.Drivers,
 		ActivePassengers: c.Passengers,
+		TimeWarp:         c.TimeWarp,
 	}
+}
+
+// WithWarpDefault fills time_warp when it is absent: values stored before
+// C34 do not have the field, and a zero warp would otherwise invalidate the
+// whole config. Non-zero values are left untouched (Validate decides).
+func WithWarpDefault(cfg api.SimConfig, def int) api.SimConfig {
+	if cfg.TimeWarp == 0 {
+		cfg.TimeWarp = def
+	}
+	return cfg
 }
 
 // Validate checks a SimConfig against the bounds of task B11 §12.
@@ -136,6 +147,9 @@ func Validate(c api.SimConfig, lim Limits) error {
 	}
 	if c.ActivePassengers < 0 || c.ActivePassengers > lim.Passengers {
 		problems = append(problems, fmt.Sprintf("active_passengers: must be in [0, %d], got %d", lim.Passengers, c.ActivePassengers))
+	}
+	if c.TimeWarp < 1 || c.TimeWarp > 60 {
+		problems = append(problems, fmt.Sprintf("time_warp: must be in [1, 60], got %d", c.TimeWarp))
 	}
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "; "))
@@ -178,6 +192,8 @@ func MergeJSON(current api.SimConfig, body []byte) (api.SimConfig, error) {
 			err = json.Unmarshal(v, &current.ActiveDrivers)
 		case "active_passengers":
 			err = json.Unmarshal(v, &current.ActivePassengers)
+		case "time_warp":
+			err = json.Unmarshal(v, &current.TimeWarp)
 		default:
 			err = errors.New("unknown field")
 		}
@@ -269,6 +285,7 @@ func (p *Poller) Run(ctx context.Context) {
 			}
 			continue
 		}
+		cfg = WithWarpDefault(cfg, p.engine.Config().TimeWarp)
 		if !found || cfg == last {
 			continue
 		}
@@ -311,6 +328,9 @@ func changedFields(a, b api.SimConfig) []string {
 	}
 	if a.ActivePassengers != b.ActivePassengers {
 		out = append(out, "active_passengers")
+	}
+	if a.TimeWarp != b.TimeWarp {
+		out = append(out, "time_warp")
 	}
 	return out
 }

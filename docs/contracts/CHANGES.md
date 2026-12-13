@@ -54,3 +54,9 @@ Record of the decisions made after the first version of the contracts. Each item
 | # | Decision | Contracts |
 |---|---|---|
 | C33 | The panel gains `OSRM_URL` (default `http://osrm.rm.svc:5000`) to preview the route of a ride request. It only calls OSRM's read-only `GET /route/v1/driving`; no new OSRM contract. | config |
+
+## Round 6 (runtime time warp)
+
+| # | Decision | Contracts |
+|---|---|---|
+| C34 | **Runtime time warp**: `SimConfig` gains `time_warp` (integer [1, 60], default `TIME_WARP`). The simulated clock is monotonic: a change re-anchors `sim_ts_ms` at its current value and it advances at the new warp (the C23 formula holds between changes). The Ride API reads `sim:config` at ride creation and divides `Timing` by the current warp; rides in flight keep theirs. C24's "env only" is superseded for the simulator and the Ride API; the panel now edits it. | http-api, config, events, temporal, valkey |

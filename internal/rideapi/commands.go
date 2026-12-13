@@ -102,7 +102,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request) {
 		// simulated duration since updated_at.
 		distM = geo.Haversine(api.LatLng{Lat: row.PickupLat, Lng: row.PickupLng},
 			api.LatLng{Lat: row.DestLat, Lng: row.DestLng})
-		durS = float64(s.now().Sub(row.UpdatedAt)) * float64(s.cfg.TimeWarp) / 1e9
+		durS = float64(s.now().Sub(row.UpdatedAt)) * float64(s.currentWarp(r.Context())) / 1e9
 		if durS < 0 {
 			durS = 0
 		}

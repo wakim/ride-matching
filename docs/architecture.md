@@ -103,4 +103,4 @@ The Relay publishes each outbox event to `ride-events` (key `ride_id`, header `e
 
 ## Simulated time
 
-`TIME_WARP` (default 1) speeds up the simulator: each 2 real-second tick advances `2 s × TIME_WARP` on the simulated clock. Ride speed and duration use `sim_ts_ms`. Temporal timers are real: the workflow timeouts are divided by `TIME_WARP` (configured in the workflow input).
+`TIME_WARP` (default 1, integer 1–60) speeds up the simulator: each 2 real-second tick advances `2 s × TIME_WARP` on the simulated clock. It is the boot default; the panel changes it at runtime through `SimConfig.time_warp` (`sim:config`, applied by every pod within 1 s). The simulated clock is monotonic: a change re-anchors it at the current `sim_ts_ms` instead of going backwards. Ride speed and duration use `sim_ts_ms`. Temporal timers are real: the workflow timeouts are divided by the `TIME_WARP` in effect when the ride is created (the Ride API reads `sim:config`); rides already in flight keep their `Timing`.

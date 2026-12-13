@@ -191,6 +191,7 @@ export interface SimConfig {
   gps_noise_m: number
   active_drivers: number
   active_passengers: number
+  time_warp: number
 }
 
 export interface SimStats {

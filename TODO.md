@@ -22,7 +22,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | 2 | F01 ready | F02, I01, W01 |
 | 3 | F02 and I01 ready | I02, I03, I04, I06, I07, I08, I09, B01, B02, B04, B05, B06, B08, B09, B10, B11 |
 | 4 | dependencies of each one | I05, I10, B03, B07, B12, W02, W03, Q02, Q03 |
-| 5 | milestone M4 | Q01 |
+| 5 | milestone M4 | Q01, B13 |
 
 ## Milestones
 
@@ -33,7 +33,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | M2 GPS on the map | cars driving around Rio in the panel | B01, B02, B10, B11, W01 (+ M1) |
 | M3 Matching | request a ride, receive an offer, accept | B04–B09, W02 |
 | M4 Full cycle | ride ends on its own via GPS and is charged | B03, B12 |
-| M5 Quality | E2E, load, dashboards, test controls | Q01–Q03, W03 |
+| M5 Quality | E2E, load, dashboards, test controls | Q01–Q03, W03, B13 |
 
 ## Tasks
 
@@ -63,6 +63,7 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | [B10](tasks/B10-gateway.md) | Realtime Gateway (WebSocket) | backend | F02 | `cmd/gateway/**`, `internal/gateway/**` |
 | [B11](tasks/B11-simulator-engine.md) | Simulator: engine, OSRM, sharding, batches, control API | backend | F02 | `cmd/simulator/**`, `internal/simulator/**` (except `rides*`) |
 | [B12](tasks/B12-simulator-rides.md) | Simulator: follow rides and recovery on restart | backend | B11 | `internal/simulator/rides*` |
+| [B13](tasks/B13-sim-time-warp.md) | Runtime time warp: SimConfig.time_warp, monotonic clock, ride timers, panel | backend | B08, B11, W03 | `internal/simulator/**` (clock, engine, simconfig), `internal/rideapi/**`, `cmd/rideapi/**`, `web/panel/src/features/sim/**`, `web/panel/src/lib/contracts.ts` |
 | [W01](tasks/W01-panel-map.md) | Panel: scaffold, server-side API, live map | web | F01 | `web/panel/**` (base, map, WS client) |
 | [W02](tasks/W02-panel-rides.md) | Panel: request ride, offers, cycle, mode | web | W01 | `web/panel/src/features/rides/**` |
 | [W03](tasks/W03-panel-sim-tests.md) | Panel: simulator controls and tests tab | web | W01 | `web/panel/src/features/sim/**` |

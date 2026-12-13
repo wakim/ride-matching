@@ -43,6 +43,7 @@ type Engine struct {
 	onTrip     atomic.Int64
 
 	lastSimNow int64
+	simClock   *SegmentClock
 }
 
 // NewEngine creates an engine with an empty world and the default SimConfig.
@@ -61,12 +62,13 @@ func NewEngine(cfg Config, deps Deps, tracker RideTracker) *Engine {
 		tracker = NoopTracker{}
 	}
 	e := &Engine{
-		cfg:     cfg,
-		deps:    deps,
-		tracker: tracker,
-		world:   NewWorld(cfg.Drivers, cfg.Passengers),
-		seq:     NewSequencer(deps.Clock.Now().UnixMilli()),
-		spawner: NewSpawner(deps.Router, osrmMaxConcurrent, 2*(cfg.Drivers+cfg.Passengers)+1),
+		cfg:      cfg,
+		deps:     deps,
+		tracker:  tracker,
+		world:    NewWorld(cfg.Drivers, cfg.Passengers),
+		seq:      NewSequencer(deps.Clock.Now().UnixMilli()),
+		spawner:  NewSpawner(deps.Router, osrmMaxConcurrent, 2*(cfg.Drivers+cfg.Passengers)+1),
+		simClock: NewSegmentClock(cfg.SimEpochMS, cfg.TimeWarp),
 	}
 	def := DefaultSimConfig(cfg)
 	e.current.Store(&def)
@@ -114,8 +116,12 @@ func (e *Engine) Run(ctx context.Context) error {
 func (e *Engine) tick(ctx context.Context) {
 	start := time.Now()
 	realNowMs := e.deps.Clock.Now().UnixMilli()
-	simNow := SimNow(realNowMs, e.cfg.SimEpochMS, int64(e.cfg.TimeWarp))
 	cfg := *e.current.Load()
+	// Re-anchor with the old warp before switching (C34): sim_ts_ms must
+	// never go backwards, or the Processor discards every reading until
+	// the clock catches up.
+	e.simClock.SetWarp(realNowMs, cfg.TimeWarp)
+	simNow := e.simClock.Now(realNowMs)
 
 	e.applySpawnResults()
 	e.applyLimits(cfg)
@@ -155,10 +161,10 @@ func (e *Engine) tick(ctx context.Context) {
 }
 
 // simDt returns the simulated seconds since the previous tick, capped at
-// 3 x SIM_TICK_MS x TIME_WARP to avoid teleporting after an outage. The first
-// tick after boot or after unpausing uses the nominal value.
+// 3 x SIM_TICK_MS x warp (the current TIME_WARP) to avoid teleporting after an
+// outage. The first tick after boot or after unpausing uses the nominal value.
 func (e *Engine) simDt(simNow int64) float64 {
-	nominal := float64(e.cfg.TickMS) * float64(e.cfg.TimeWarp) / 1000
+	nominal := float64(e.cfg.TickMS) * float64(e.simClock.Warp()) / 1000
 	if e.lastSimNow == 0 {
 		return nominal
 	}

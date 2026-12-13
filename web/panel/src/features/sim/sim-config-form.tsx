@@ -11,6 +11,8 @@ const FULL_FLEET_KEY = 'rm:sim:full-fleet-drivers'
 const SPEED = { min: 5, max: 120 }
 const JITTER = { min: 0, max: 0.5, step: 0.05 }
 const NOISE = { min: 0, max: 50 }
+const WARP = { min: 1, max: 60 }
+const WARP_PRESETS = [1, 2, 5, 10] as const
 
 /** Client-side limits from the task (the simulator still owns the final word, e.g. SIM_DRIVERS). */
 function validate(config: SimConfig): string[] {
@@ -30,6 +32,9 @@ function validate(config: SimConfig): string[] {
   if (!Number.isInteger(config.active_passengers) || config.active_passengers < 0) {
     errors.push('active_passengers must be an integer ≥ 0')
   }
+  if (!Number.isInteger(config.time_warp) || config.time_warp < WARP.min || config.time_warp > WARP.max) {
+    errors.push('time_warp must be an integer between 1 and 60')
+  }
   return errors
 }
 
@@ -46,6 +51,7 @@ function diff(base: SimConfig, next: SimConfig): Partial<SimConfig> {
   if (base.active_passengers !== next.active_passengers) {
     patch.active_passengers = next.active_passengers
   }
+  if (base.time_warp !== next.time_warp) patch.time_warp = next.time_warp
   return patch
 }
 
@@ -353,6 +359,37 @@ export function SimConfigForm() {
               </Field>
             </div>
 
+            <div className="col-span-2">
+              <Field label="time_warp" hint={WARP.min + '–' + WARP.max + '×'}>
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {WARP_PRESETS.map((preset) => (
+                      <Button
+                        key={preset}
+                        size="sm"
+                        variant={form.time_warp === preset ? 'default' : 'outline'}
+                        disabled={applying}
+                        onClick={() => void apply({ time_warp: preset })}
+                      >
+                        {preset}×
+                      </Button>
+                    ))}
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      presets apply instantly
+                    </span>
+                  </div>
+                  <Range
+                    value={form.time_warp}
+                    min={WARP.min}
+                    max={WARP.max}
+                    step={1}
+                    onChange={(value) => update({ time_warp: value })}
+                    format={(value) => `${value}×`}
+                  />
+                </div>
+              </Field>
+            </div>
+
             <Field label="active_drivers" hint="max SIM_DRIVERS, checked by the API">
               <NumberInput
                 value={form.active_drivers}
@@ -374,8 +411,9 @@ export function SimConfigForm() {
       <div className="flex items-start gap-2 rounded-md border border-dashed px-3 py-2 text-[11px] text-muted-foreground">
         <TimerReset className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <span className="font-medium text-foreground">TIME_WARP</span> is set in the deploy
-          (Tilt/Helm) and requires a restart.
+          <span className="font-medium text-foreground">TIME_WARP</span> in the deploy (Tilt/Helm) is
+          the boot default; the runtime value is controlled here through sim:config and applies to
+          every pod within ≤ 1 s.
         </span>
       </div>
     </div>

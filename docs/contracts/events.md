@@ -36,7 +36,7 @@ One Kafka record per item. Ingest receives batches (see `http-api.md`) and produ
 | `lat`, `lng` | float64 | inside the Rio bounding box (`config.md`), otherwise Ingest rejects the item |
 | `speed_kmh` | float64 | ≥ 0, reported simulated speed |
 | `heading` | float64 | 0–360 |
-| `sim_ts_ms` | int64 | simulated clock: `SIM_EPOCH_MS + (now_ms − SIM_EPOCH_MS) × TIME_WARP` (`config.md`) |
+| `sim_ts_ms` | int64 | simulated clock: `SIM_EPOCH_MS + (now_ms − SIM_EPOCH_MS) × TIME_WARP` (`config.md`); monotonic: a runtime warp change re-anchors it at the current value (C34) |
 | `sent_at_ms` | int64 | real clock at send time |
 | `ride_id` | string? | present only for a driver on a ride (phases `pickup` and `trip`) and a passenger in `trip` |
 | `phase` | string? | `pickup` or `trip`; present if and only if `ride_id` is present |

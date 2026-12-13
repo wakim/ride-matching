@@ -69,12 +69,14 @@ func (s *Server) createRide(w http.ResponseWriter, r *http.Request) {
 	rideID := uuid.NewSHA1(s.cfg.RideIDNamespace, []byte(key)).String()
 	addLogField(r, "ride_id", rideID)
 
+	// The warp is read once per ride: in-flight rides keep their Timing (C34).
+	warp := s.currentWarp(r.Context())
 	alreadyStarted, err := s.temporal.StartRide(r.Context(), ride.RideInput{
 		RideID:      rideID,
 		PassengerID: body.PassengerID,
 		Pickup:      *body.Pickup,
 		Dest:        *body.Dest,
-		Timing:      s.cfg.Timing,
+		Timing:      timingForWarp(s.cfg.Timing, s.cfg.TimeWarp, warp),
 	})
 	if err != nil {
 		s.metrics.observeStart("error")

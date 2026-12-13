@@ -122,6 +122,7 @@ func run() error {
 		Temporal:  rideapi.NewTemporal(tc),
 		Store:     rideapi.NewStore(pool),
 		Positions: rideapi.NewPositions(vk),
+		SimWarp:   rideapi.NewSimWarp(vk, cfg.TimeWarp, logger),
 		Config: rideapi.Config{
 			ServiceName:     cfg.ServiceName,
 			Timing:          timing,
