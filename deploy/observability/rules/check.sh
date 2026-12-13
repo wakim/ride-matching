@@ -23,7 +23,13 @@ trap 'rm -f "$rules_tmp" "$test_tmp"' EXIT
 yq '.spec' ride-matching.yaml > "$rules_tmp"
 promtool check rules "$rules_tmp"
 
-sed "s|^rule_files:.*|rule_files: ['$rules_tmp']|" tests/ride-matching.test.yaml > "$test_tmp"
+# The rule_files entry of the test is a multi-line list: replace the key and
+# drop its items.
+awk -v rf="rule_files: ['$rules_tmp']" '
+  /^rule_files:/ { print rf; skip = 1; next }
+  skip && /^[[:space:]]+- / { next }
+  { skip = 0; print }
+' tests/ride-matching.test.yaml > "$test_tmp"
 promtool test rules "$test_tmp"
 
 echo "rules OK"

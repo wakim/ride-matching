@@ -23,6 +23,7 @@ export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM OSRM_DATA PANEL IMAGES
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
 .PHONY: images osrm-image forwards hosts osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
+.PHONY: dlq-image dlq-list dlq-replay
 
 lint:
 	golangci-lint run $(PKGS)
@@ -129,6 +130,32 @@ chaos-relay:
 	test -n "$$leader" || { echo "chaos-relay: no relay leader found"; exit 1; }; \
 	echo "chaos-relay: deleting leader $$leader"; \
 	kubectl -n rm delete pod "$$leader" --wait=false
+
+# --- DLQ tool (E02) ---
+# Kafka is not reachable from the host (the broker advertises its internal
+# address), so the tool runs as a one-off pod in the cluster. LIMIT caps the
+# records read from ride-events.dlq; DRY_RUN=1 only prints what dlq-replay
+# would send.
+DLQ_IMAGE ?= ridematching/dlq:$(IMAGE_TAG)
+LIMIT     ?= 20
+
+dlq-image:
+	$(CONTAINER) build --build-arg SERVICE=dlq -t $(DLQ_IMAGE) .
+	@if [ "$(CONTAINER)" = podman ]; then \
+	  dir=$$(mktemp -d); tar="$$dir/image.tar"; \
+	  $(CONTAINER) tag $(DLQ_IMAGE) docker.io/$(DLQ_IMAGE); \
+	  $(CONTAINER) save -o "$$tar" docker.io/$(DLQ_IMAGE); \
+	  KIND_EXPERIMENTAL_PROVIDER=podman kind load image-archive "$$tar" --name $(KIND_CLUSTER); \
+	  rm -rf "$$dir"; \
+	else \
+	  kind load docker-image $(DLQ_IMAGE) --name $(KIND_CLUSTER); \
+	fi
+
+dlq-list: dlq-image
+	kubectl -n rm run --rm -i --restart=Never --image=$(DLQ_IMAGE) dlq-list-$$$$ -- --list --limit $(LIMIT)
+
+dlq-replay: dlq-image
+	kubectl -n rm run --rm -i --restart=Never --image=$(DLQ_IMAGE) dlq-replay-$$$$ -- --replay --limit $(LIMIT) $(if $(DRY_RUN),--dry-run,)
 
 # --- Load tests (k6, task Q02) ---
 PROFILE ?= smoke
