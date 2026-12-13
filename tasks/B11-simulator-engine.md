@@ -214,7 +214,7 @@ Reporting `speed_kmh < GEOFENCE_MAX_SPEED_KMH` on 2 readings is what makes the P
 ### 9. Position sampling
 
 - Hotspots and weights from `config.md` (Centro 5, Copacabana 4, Barra 3, Galeão 2, Maracanã 2), dispersion radius 1.5 km: pick a hotspot by weight, draw distance `r = 1500 × sqrt(U(0,1))` and a uniform angle, convert with `geo` (offset by bearing/distance).
-- Boot: passengers and cars without a recovered position (see `RideTracker.Start`) get a point near a hotspot and snapping to a road with `Nearest` (concurrency 8). `Nearest` failure → use the drawn point.
+- Boot: passengers and cars without a recovered position (see `RideTracker.Start`) get a point near a hotspot and snapping to a road with `Nearest` (concurrency 8). When `Nearest` fails or the snap is more than 100 m away (water, forest or another off-road area), the point is discarded and the engine draws another one on a later tick: an entity never enters the batch at the drawn point.
 - Roaming destination: 60% point near a hotspot; 40% point at `U(1000, 4000)` m in a random direction from the current position. Always clamp to the Rio bounding box with a 0.01° margin (`minLng -43.80, minLat -23.08, maxLng -43.09, maxLat -22.74`).
 - Passengers are **static** (`speed_kmh = 0`, `heading = 0`), except when the tracker sets `Follow` (`trip` phase, B12).
 
@@ -412,6 +412,10 @@ Decisions:
 - Ingest: the body is marshaled once per sub-batch, so a 503/5xx/network resend has identical bytes and therefore identical `seq`. The HTTP transport uses `otelhttp` for W3C propagation.
 - Graceful shutdown: ticks stop being scheduled on SIGTERM; the in-flight send gets 5 s through a context detached from the cancellation (then canceled), and `httpx.Run` shuts the servers down within 20 s.
 - `rm_sim_entities` labels a car by movement state first (`parked`, `waiting_route`, `stopped`, `roaming`) and by `pickup`/`trip` while driving to a ride target.
+
+Post-delivery fix (2026-12-12, "passengers in the sea"):
+- Spawn points are only accepted after a road snap. `Spawner` reports `OK=false` when `Nearest` fails or the snapped point is more than `maxSpawnSnapM` (100 m) from the drawn one; `Engine.applySpawn` then leaves the entity without a position and `applyLimits` draws a new point on the next tick.
+- Why: the old fallback ("`Nearest` failure → use the drawn point") left every entity that spawned while OSRM was still loading at a raw random point. Cars recover by driving, but passengers are static, and their positions persist in `passengers:all` and come back on every restart: many ended up in the sea. Positions created before this fix have to be removed from Valkey once so the passengers respawn.
 
 Deviations / not delivered:
 - No automated tests: per AGENTS.md (no-tests policy) the test items of the acceptance criteria were skipped, so those boxes stay unchecked even though the production behavior is implemented. I verified the behavior locally with a temporary harness (sharding partition, Route/At, movement distances and stops, Sequencer, batch JSON, OSRM URL/parsing, Ingest 503/503/200 with identical bodies, tracker DriveTo -> pickup stamp -> Parked at 0 km/h, active_drivers scaling, SimConfig merge/validation, control API and a 3-tick engine run); the harness was not committed.

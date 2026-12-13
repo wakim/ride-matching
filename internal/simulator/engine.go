@@ -310,6 +310,10 @@ func (e *Engine) applyLimits(cfg api.SimConfig) {
 			if !d.HasPos {
 				e.requestSpawn(events.KindDriver, id)
 			}
+		case want && !d.HasPos && !d.spawnPending:
+			// A previous spawn was dropped (OSRM unavailable or the drawn
+			// point was off-road): draw another point and try again.
+			e.requestSpawn(events.KindDriver, id)
 		case !want && d.Active:
 			if d.RideID != "" {
 				continue // stays active until ReleaseDriver
@@ -334,6 +338,10 @@ func (e *Engine) applyLimits(cfg api.SimConfig) {
 			if !p.HasPos {
 				e.requestSpawn(events.KindPassenger, id)
 			}
+		case want && !p.HasPos && !p.spawnPending:
+			// A previous spawn was dropped (OSRM unavailable or the drawn
+			// point was off-road): draw another point and try again.
+			e.requestSpawn(events.KindPassenger, id)
 		case !want && p.Active:
 			if p.RideID != "" {
 				continue // a passenger in trip is not deactivated
@@ -375,15 +383,21 @@ func (e *Engine) applySpawn(res spawnRes) {
 	switch res.Kind {
 	case events.KindDriver:
 		if d, ok := e.world.Driver(res.ID); ok {
+			d.spawnPending = false
+			if !res.OK {
+				return
+			}
 			d.Pos = res.Pos
 			d.HasPos = true
-			d.spawnPending = false
 		}
 	case events.KindPassenger:
 		if p, ok := e.world.Passenger(res.ID); ok {
+			p.spawnPending = false
+			if !res.OK {
+				return
+			}
 			p.Pos = res.Pos
 			p.HasPos = true
-			p.spawnPending = false
 		}
 	}
 }

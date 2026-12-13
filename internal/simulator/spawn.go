@@ -13,6 +13,10 @@ import (
 const (
 	metersPerDegreeLat = 111320.0
 	spawnMarginDeg     = 0.01
+	// maxSpawnSnapM is how far a drawn spawn point may be from the nearest
+	// road before it is discarded: beyond this it is water, forest or another
+	// off-road area (same idea as maxRoamSnapM in planner.go).
+	maxSpawnSnapM = 100.0
 )
 
 // PickHotspot draws one of geo.Hotspots by relative weight.
@@ -78,6 +82,9 @@ type spawnRes struct {
 	Kind events.EntityKind
 	ID   int
 	Pos  geo.LatLng
+	// OK is false when the drawn point could not be snapped to a road or was
+	// too far from one; the engine then draws another point on a later tick.
+	OK bool
 }
 
 // Spawner snaps drawn points to the road network with a bounded number of
@@ -112,14 +119,15 @@ func (s *Spawner) Start(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case req := <-s.reqs:
-					pos := req.Pos
+					res := spawnRes{Kind: req.Kind, ID: req.ID, Pos: req.Pos, OK: s.router == nil}
 					if s.router != nil {
-						if snapped, err := s.router.Nearest(ctx, req.Pos); err == nil {
-							pos = snapped
+						if snapped, err := s.router.Nearest(ctx, req.Pos); err == nil &&
+							geo.Haversine(req.Pos, snapped) <= maxSpawnSnapM {
+							res.Pos, res.OK = snapped, true
 						}
 					}
 					select {
-					case s.res <- spawnRes{Kind: req.Kind, ID: req.ID, Pos: pos}:
+					case s.res <- res:
 					case <-ctx.Done():
 						return
 					}
