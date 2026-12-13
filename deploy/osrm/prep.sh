@@ -26,7 +26,12 @@ case "${1:-}" in
     apt_retry timeout 180 apt-get $APT_OPTS install -y -qq osmctools curl ca-certificates >/dev/null
     # baixa para .part e so promove quando terminou (download interrompido nao vira arquivo valido)
     if [ ! -s sudeste.osm.pbf ]; then
-      curl -fL --retry 5 -o sudeste.osm.pbf.part "$OSRM_PBF_URL"
+      # -C -: retoma o .part de uma tentativa anterior (o PVC preserva o arquivo)
+      curl -fL --retry 5 -C - -o sudeste.osm.pbf.part "$OSRM_PBF_URL" || {
+        rc=$?
+        # 22/33: range nao satisfativel, o .part ja esta completo
+        [ "$rc" = 22 ] || [ "$rc" = 33 ] || exit "$rc"
+      }
       mv sudeste.osm.pbf.part sudeste.osm.pbf
     fi
     ls -lh sudeste.osm.pbf
