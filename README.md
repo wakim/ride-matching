@@ -9,7 +9,9 @@ Study project: an Uber-style rideshare system, small enough to fit on a laptop, 
 
 ## Demo
 
-An 81-second walkthrough of the features, with PT/EN subtitles: [docs/demo/ride-matching-demo.mp4](docs/demo/ride-matching-demo.mp4). The subtitles are also available separately: [EN](docs/demo/ride-matching-demo.en.srt), [PT](docs/demo/ride-matching-demo.pt.srt).
+An 81-second walkthrough of the features, with PT/EN subtitles: [full video](docs/demo/ride-matching-demo.mp4) ([EN subtitles](docs/demo/ride-matching-demo.en.srt), [PT subtitles](docs/demo/ride-matching-demo.pt.srt)).
+
+[![Demo preview](docs/demo/preview.gif)](docs/demo/ride-matching-demo.mp4)
 
 | Time | Scene |
 |---|---|
@@ -53,6 +55,7 @@ docs/
     ride-matching-demo.mp4  walkthrough of the features, 81 s, PT/EN subtitles
     ride-matching-demo.en.srt
     ride-matching-demo.pt.srt
+    preview.gif             short animated preview embedded in this README
   contracts/
     config.md             environment variables, ports, service names
     events.md             envelope and payloads of ride-events and locations
