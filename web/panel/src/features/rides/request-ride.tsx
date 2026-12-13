@@ -38,6 +38,8 @@ export function RequestRide() {
   const setDestination = useRidesFeatureStore((state) => state.setDestination)
   const clearSelection = useRidesFeatureStore((state) => state.clearSelection)
   const stopRequesting = useRidesFeatureStore((state) => state.stopRequesting)
+  const markRequestResult = useRidesFeatureStore((state) => state.markRequestResult)
+  const rotateIdempotencyKey = useRidesFeatureStore((state) => state.rotateIdempotencyKey)
   const markRequested = useRidesFeatureStore((state) => state.markRequested)
   const addPending = useRidesFeatureStore((state) => state.addPending)
   const removePending = useRidesFeatureStore((state) => state.removePending)
@@ -198,21 +200,24 @@ export function RequestRide() {
       return // Keep the selection and its idempotency key.
     }
 
-    const rideId = result.data.ride_id
-    const alreadyExisted = useRidesFeatureStore.getState().requestedRideIds.includes(rideId)
+    const { ride_id: rideId, status } = result.data
+    // 201 is a fresh workflow start, 200 is Temporal reporting AlreadyStarted:
+    // the same key resolved to the same ride.
+    const deduplicated = status === 200
+    markRequestResult(rideId, status)
     markRequested(rideId)
-    addPending(rideId, Date.now())
-    clearSelection()
-    stopRequesting()
     highlightRide(rideId)
-    toast.success(alreadyExisted ? 'Request already existed' : 'Ride created')
-    scheduleSnapshotFallback(rideId)
-
-    if (defaultMode === 'manual') {
-      void setRideMode({ data: { rideId, mode: 'manual' } }).then((modeResult) => {
-        if (!modeResult.ok) notifyError(`Ride ${rideId.slice(0, 8)}… mode`, modeResult)
-      })
+    toast.success(deduplicated ? 'Request deduplicated into the same ride' : 'Ride created')
+    if (!deduplicated) {
+      addPending(rideId, Date.now())
+      scheduleSnapshotFallback(rideId)
+      if (defaultMode === 'manual') {
+        void setRideMode({ data: { rideId, mode: 'manual' } }).then((modeResult) => {
+          if (!modeResult.ok) notifyError(`Ride ${rideId.slice(0, 8)}… mode`, modeResult)
+        })
+      }
     }
+    // Keep the selection and its key so the operator can resend the same request.
     submittingRef.current = false
   }
 
@@ -309,7 +314,7 @@ export function RequestRide() {
                   </span>
                 )}
                 <div className="flex items-center gap-2 pt-1">
-                  <Button size="sm" disabled={submitting} onClick={() => void submit()}>
+                  <Button size="sm" disabled={submitting || !!selection.lastRequest} onClick={() => void submit()}>
                     {submitting ? 'Sending…' : 'Confirm'}
                   </Button>
                   <Button
@@ -326,6 +331,37 @@ export function RequestRide() {
                     key {selection.idempotencyKey.slice(0, 8)}
                   </Badge>
                 </div>
+                {selection.lastRequest && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1.5">
+                    <Badge
+                      variant={selection.lastRequest.status === 201 ? 'default' : 'secondary'}
+                    >
+                      {selection.lastRequest.status === 201
+                        ? 'created'
+                        : 'deduplicated (same ride)'}
+                    </Badge>
+                    <span className="font-mono text-[10px]">
+                      ride {selection.lastRequest.rideId.slice(0, 8)}…
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="ml-auto"
+                      disabled={submitting}
+                      onClick={() => void submit()}
+                    >
+                      Resend with the same key
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={submitting}
+                      onClick={rotateIdempotencyKey}
+                    >
+                      New request
+                    </Button>
+                  </div>
+                )}
               </>
             )}
           </>

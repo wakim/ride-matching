@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start'
 import type { LatLng, RideMode } from '~/lib/contracts'
-import type { ApiResult } from '~/lib/result'
+import { ok, type ApiResult } from '~/lib/result'
 import { rideApi } from '~/server/rideapi'
 
 export interface RequestRideInput {
@@ -8,6 +8,11 @@ export interface RequestRideInput {
   pickup: LatLng
   dest: LatLng
   idempotencyKey: string
+}
+/** Successful reply of POST /v1/rides: 201 created, 200 deduplicated. */
+export interface RequestRideResult {
+  status: number
+  ride_id: string
 }
 export interface OfferInput {
   offerId: string
@@ -96,7 +101,7 @@ export const requestRide = createServerFn({ method: 'POST' })
       idempotencyKey: text(body.idempotencyKey, 'idempotencyKey'),
     }
   })
-  .handler(({ data }): Promise<ApiResult<{ ride_id: string }>> =>
+  .handler(({ data }): Promise<ApiResult<RequestRideResult>> =>
     action(
       'requestRide',
       'ride_id',
@@ -110,7 +115,11 @@ export const requestRide = createServerFn({ method: 'POST' })
             pickup: data.pickup,
             dest: data.dest,
           },
-        }),
+        }).then((result) =>
+          result.ok
+            ? ok(result.status, { status: result.status, ride_id: result.data.ride_id })
+            : result,
+        ),
       (result) => (result.ok ? result.data.ride_id : ''),
     ),
   )

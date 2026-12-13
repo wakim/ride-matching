@@ -19,6 +19,8 @@ export interface RideSelection {
   /** Created once per selection and reused on every retry of that request. */
   idempotencyKey: string
   phase: SelectionPhase
+  /** Last successful submit for this key, kept so the operator can resend it. */
+  lastRequest?: { rideId: string; status: number }
 }
 
 /** Car clicked on the map: the overlay draws its ride and the routes. */
@@ -59,6 +61,10 @@ export interface RidesFeatureState {
   setRoute: (route: RoutePreview) => void
   setRouteError: (reason?: string) => void
   clearSelection: () => void
+  /** Records the HTTP status of the last submit so the card can label 201 vs 200. */
+  markRequestResult: (rideId: string, status: number) => void
+  /** Rotates the selection key ("New request"): the next submit creates another ride. */
+  rotateIdempotencyKey: () => void
   markRequested: (rideId: string) => void
   addPending: (rideId: string, since: number) => void
   removePending: (rideId: string) => void
@@ -181,6 +187,24 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
     ),
 
   clearSelection: () => set({ selection: null }),
+
+  markRequestResult: (rideId, status) =>
+    set((state) =>
+      state.selection ? { selection: { ...state.selection, lastRequest: { rideId, status } } } : state,
+    ),
+
+  rotateIdempotencyKey: () =>
+    set((state) =>
+      state.selection
+        ? {
+            selection: {
+              ...state.selection,
+              idempotencyKey: crypto.randomUUID(),
+              lastRequest: undefined,
+            },
+          }
+        : state,
+    ),
 
   markRequested: (rideId) =>
     set((state) =>
