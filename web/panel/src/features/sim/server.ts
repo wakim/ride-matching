@@ -1,5 +1,11 @@
 import { createServerFn } from '@tanstack/react-start'
-import type { LatLng, SimConfig, SimStats } from '~/lib/contracts'
+import type {
+  FaultKind,
+  FaultsResponse,
+  LatLng,
+  SimConfig,
+  SimStats,
+} from '~/lib/contracts'
 import type { ApiResult } from '~/lib/result'
 import { internalFetch } from '~/server/internal'
 import { rideApi } from '~/server/rideapi'
@@ -241,3 +247,62 @@ export const scenarioCancel = createServerFn({ method: 'POST' })
       body: { reason: 'cenario de teste' },
     }),
   )
+
+const FAULT_KINDS: FaultKind[] = ['pg_latency', 'valkey_latency', 'kafka_pause', 'http_error']
+
+function faultKind(value: unknown): FaultKind {
+  if (typeof value !== 'string' || !FAULT_KINDS.includes(value as FaultKind)) {
+    throw new Error('unknown fault kind')
+  }
+  return value as FaultKind
+}
+
+/** GET /v1/dev/faults as ops: the active entries of the Ride API pod. */
+export const getFaults = createServerFn({ method: 'GET' }).handler(
+  (): Promise<ApiResult<FaultsResponse>> =>
+    rideApi<FaultsResponse>('/v1/dev/faults', { as: { role: 'ops' } }),
+)
+
+export interface FaultInput {
+  kind: FaultKind
+  value_ms: number
+  probability: number
+  ttl_s: number
+}
+
+/** POST /v1/dev/faults as ops; returns the active list after the change. */
+export const setFault = createServerFn({ method: 'POST' })
+  .validator((raw: unknown): FaultInput => {
+    const body = object(raw)
+    return {
+      kind: faultKind(body.kind),
+      value_ms: integer(body.value_ms, 'value_ms', 0),
+      probability: number(body.probability, 'probability'),
+      ttl_s: integer(body.ttl_s, 'ttl_s', 1, 3600),
+    }
+  })
+  .handler(({ data }): Promise<ApiResult<FaultsResponse>> =>
+    rideApi<FaultsResponse>('/v1/dev/faults', {
+      method: 'POST',
+      as: { role: 'ops' },
+      body: data,
+    }),
+  )
+
+export interface ClearFaultsInput {
+  kind?: FaultKind
+}
+
+/** DELETE /v1/dev/faults as ops: one kind, or all when kind is omitted. */
+export const clearFaults = createServerFn({ method: 'POST' })
+  .validator((raw: unknown): ClearFaultsInput => {
+    const body = object(raw)
+    return body.kind === undefined ? {} : { kind: faultKind(body.kind) }
+  })
+  .handler(({ data }): Promise<ApiResult<FaultsResponse>> => {
+    const query = data.kind ? `?kind=${encodeURIComponent(data.kind)}` : ''
+    return rideApi<FaultsResponse>(`/v1/dev/faults${query}`, {
+      method: 'DELETE',
+      as: { role: 'ops' },
+    })
+  })

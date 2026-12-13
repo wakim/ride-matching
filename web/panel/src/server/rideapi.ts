@@ -4,7 +4,7 @@ import { readEnv } from './env'
 import { getToken, invalidate, type DevIdentity } from './tokens'
 
 export interface RideApiOptions {
-  method?: 'GET' | 'POST' | 'PUT'
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: unknown
   headers?: Record<string, string>
   as: DevIdentity

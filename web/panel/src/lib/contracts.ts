@@ -202,3 +202,18 @@ export interface SimStats {
   ticks: number
   last_tick_ms: number
 }
+
+/** Fault kinds injectable through /v1/dev/faults (DEV_MODE only). */
+export type FaultKind = 'pg_latency' | 'valkey_latency' | 'kafka_pause' | 'http_error'
+
+/** One active fault; expires_at is RFC 3339 UTC. */
+export interface FaultEntry {
+  kind: FaultKind
+  value_ms: number
+  probability: number
+  expires_at: string
+}
+
+export interface FaultsResponse {
+  faults: FaultEntry[]
+}
