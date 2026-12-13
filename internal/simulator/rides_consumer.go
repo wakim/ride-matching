@@ -66,8 +66,13 @@ func (f *RideFollower) startConsumer(ctx context.Context) error {
 		return nil
 	}
 
+	// Only pinning is bounded: consumption must keep running for the whole
+	// life of the simulator, not just the recovery window.
+	pinCtx, cancel := context.WithTimeout(ctx, recoveryTimeout)
+	defer cancel()
+
 	adm := kadm.NewClient(f.deps.Kafka)
-	md, err := adm.Metadata(ctx, events.TopicRideEvents)
+	md, err := adm.Metadata(pinCtx, events.TopicRideEvents)
 	if err != nil {
 		return fmt.Errorf("simulator: ride-events metadata: %w", err)
 	}
@@ -87,7 +92,7 @@ func (f *RideFollower) startConsumer(ctx context.Context) error {
 		return fmt.Errorf("simulator: topic %s has no partitions", events.TopicRideEvents)
 	}
 
-	ends, err := adm.ListEndOffsets(ctx, events.TopicRideEvents)
+	ends, err := adm.ListEndOffsets(pinCtx, events.TopicRideEvents)
 	if err != nil {
 		return fmt.Errorf("simulator: ride-events end offsets: %w", err)
 	}
@@ -135,9 +140,7 @@ func (f *RideFollower) retryConsumer(ctx context.Context) {
 		if done {
 			return
 		}
-		retryCtx, cancel := context.WithTimeout(ctx, recoveryTimeout)
-		err := f.startConsumer(retryCtx)
-		cancel()
+		err := f.startConsumer(ctx)
 		if err != nil {
 			f.log.Warn("ride-events consumer retry failed", "err", err)
 			continue

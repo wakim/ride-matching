@@ -151,9 +151,7 @@ func NewRideFollowerFromConfig(ctx context.Context, cfg Config, vk valkey.Client
 func (f *RideFollower) Start(ctx context.Context, w WorldControl) error {
 	started := f.clock.Now()
 
-	consumeCtx, cancel := context.WithTimeout(ctx, recoveryTimeout)
-	err := f.startConsumer(consumeCtx)
-	cancel()
+	err := f.startConsumer(ctx)
 	if err != nil {
 		f.log.Warn("ride-events consumer unavailable at boot", "err", err)
 		go f.retryConsumer(ctx)
