@@ -2,7 +2,7 @@
 id: E05
 title: Temporal Search Attributes for rides
 track: extras
-status: review
+status: done
 assignee: subagent-E05
 depends_on: []
 contracts: [temporal.md, config.md]

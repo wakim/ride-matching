@@ -2,7 +2,7 @@
 id: E06
 title: Demonstrable idempotency in the panel
 track: extras
-status: review
+status: done
 assignee: subagent-E06
 depends_on: [E01]
 contracts: [http-api.md]

@@ -2,7 +2,7 @@
 id: E07
 title: Rate limiting and backpressure in the HTTP services
 track: extras
-status: review
+status: done
 assignee: subagent-E07
 depends_on: []
 contracts: [config.md, http-api.md]

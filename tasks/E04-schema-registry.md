@@ -2,7 +2,7 @@
 id: E04
 title: Redpanda Schema Registry for the domain topics
 track: extras
-status: review
+status: done
 assignee: subagent-E04
 depends_on: []
 contracts: [kafka.md, events.md]

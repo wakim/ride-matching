@@ -71,6 +71,20 @@ Tasks are designed to run in parallel after the foundation. What makes that poss
 | [Q02](tasks/Q02-load.md) | Load tests with k6 | quality | B01, B08 | `loadtest/**` |
 | [Q03](tasks/Q03-dashboards.md) | Grafana dashboards and alerts | quality | I07 | `deploy/observability/dashboards/**`, `deploy/observability/rules/**` |
 
+## Extras (after M5)
+
+Seven follow-up tasks implemented in parallel on the `extras` track. All are merged.
+
+| ID | Title | PR |
+|---|---|---|
+| [E01](tasks/E01-cancel-dialog.md) | Cancel dialog and reject confirmation in the panel | #43 |
+| [E02](tasks/E02-dlq-replay.md) | DLQ inspection and replay | #49 |
+| [E03](tasks/E03-fault-injection.md) | Fault injection from the panel | #48 |
+| [E04](tasks/E04-schema-registry.md) | Redpanda Schema Registry for the domain topics | #46 |
+| [E05](tasks/E05-search-attributes.md) | Temporal Search Attributes for rides | #45 |
+| [E06](tasks/E06-idempotency-demo.md) | Demonstrable idempotency in the panel | #47 |
+| [E07](tasks/E07-rate-limiting.md) | Rate limiting and backpressure in the HTTP services | #44 |
+
 ## Task file format
 
 ```markdown

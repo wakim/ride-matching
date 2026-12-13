@@ -2,7 +2,7 @@
 id: E01
 title: Cancel dialog and reject confirmation in the panel
 track: extras
-status: review
+status: done
 assignee: subagent-E01
 depends_on: []
 contracts: [http-api.md]

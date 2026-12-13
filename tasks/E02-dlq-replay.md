@@ -2,7 +2,7 @@
 id: E02
 title: DLQ inspection and replay
 track: extras
-status: review
+status: done
 assignee: subagent-E02
 depends_on: [E04]
 contracts: [kafka.md]

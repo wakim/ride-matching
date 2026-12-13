@@ -2,7 +2,7 @@
 id: E03
 title: Fault injection from the panel
 track: extras
-status: review
+status: done
 assignee: subagent-E03
 depends_on: [E07]
 contracts: [http-api.md, config.md]
