@@ -60,3 +60,9 @@ Record of the decisions made after the first version of the contracts. Each item
 | # | Decision | Contracts |
 |---|---|---|
 | C34 | **Runtime time warp**: `SimConfig` gains `time_warp` (integer [1, 60], default `TIME_WARP`). The simulated clock is monotonic: a change re-anchors `sim_ts_ms` at its current value and it advances at the new warp (the C23 formula holds between changes). The Ride API reads `sim:config` at ride creation and divides `Timing` by the current warp; rides in flight keep theirs. C24's "env only" is superseded for the simulator and the Ride API; the panel now edits it. | http-api, config, events, temporal, valkey |
+
+## Round 7 (fault injection)
+
+| # | Decision | Contracts |
+|---|---|---|
+| C35 | **Dev fault injection**: the Ride API exposes `GET/POST/DELETE /v1/dev/faults` under `DEV_MODE` (ops only) backed by a runtime registry (`pg_latency`, `valkey_latency`, `kafka_pause`, `http_error`), with `rm_faults_active{kind}` and `rm_faults_injected_total{kind}`. Entries carry a TTL and only affect the Ride API pod; the `make chaos-*` commands are unchanged. | http-api, config |

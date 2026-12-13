@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"ridematching/internal/platform/config"
+	"ridematching/internal/platform/faults"
 	"ridematching/internal/platform/httpx"
 	"ridematching/internal/platform/logx"
 	"ridematching/internal/platform/otelx"
@@ -123,11 +124,13 @@ func run() error {
 		}},
 	)
 
+	faultRegistry := faults.New(admin.Registerer)
 	apiServer := rideapi.New(rideapi.Deps{
 		Temporal:  rideapi.NewTemporal(tc),
-		Store:     rideapi.NewStore(pool),
-		Positions: rideapi.NewPositions(vk),
-		SimWarp:   rideapi.NewSimWarp(vk, cfg.TimeWarp, logger),
+		Store:     rideapi.NewStore(pool, faultRegistry),
+		Positions: rideapi.NewPositions(vk, faultRegistry),
+		SimWarp:   rideapi.NewSimWarp(vk, cfg.TimeWarp, logger, faultRegistry),
+		Faults:    faultRegistry,
 		Config: rideapi.Config{
 			ServiceName:     cfg.ServiceName,
 			Timing:          timing,

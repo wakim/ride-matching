@@ -15,6 +15,7 @@ import (
 	"ridematching/internal/contracts/api"
 	"ridematching/internal/contracts/ride"
 	"ridematching/internal/platform/devauth"
+	"ridematching/internal/platform/faults"
 )
 
 // Config holds the values assembled once at process start.
@@ -33,6 +34,7 @@ type Deps struct {
 	Store      Store
 	Positions  Positions
 	SimWarp    SimWarp
+	Faults     *faults.Registry
 	Config     Config
 	Logger     *slog.Logger
 	Registerer prometheus.Registerer
@@ -45,6 +47,7 @@ type Server struct {
 	store      Store
 	positions  Positions
 	simWarp    SimWarp
+	faults     *faults.Registry
 	cfg        Config
 	log        *slog.Logger
 	registerer prometheus.Registerer
@@ -59,6 +62,7 @@ func New(deps Deps) *Server {
 		store:      deps.Store,
 		positions:  deps.Positions,
 		simWarp:    deps.SimWarp,
+		faults:     deps.Faults,
 		cfg:        deps.Config,
 		log:        deps.Logger,
 		registerer: deps.Registerer,
@@ -77,6 +81,9 @@ func New(deps Deps) *Server {
 		// New() must keep working without the sim:config reader: fall back to
 		// the boot TIME_WARP.
 		s.simWarp = staticWarp{warp: s.cfg.TimeWarp}
+	}
+	if s.faults == nil {
+		s.faults = faults.New(nil)
 	}
 	s.metrics = NewMetrics(s.registerer)
 	return s
@@ -110,11 +117,17 @@ func (s *Server) Handler() http.Handler {
 	if s.cfg.DevMode {
 		mux.HandleFunc("POST /v1/dev/token", s.devToken)
 		mux.HandleFunc("GET /v1/dev/rides/search", s.searchRides)
+		mux.HandleFunc("GET /v1/dev/faults", s.listFaults)
+		mux.HandleFunc("POST /v1/dev/faults", s.setFault)
+		mux.HandleFunc("DELETE /v1/dev/faults", s.deleteFault)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, api.ErrNotFound, "route not found")
 	})
-	return otelhttp.NewHandler(s.observe(s.authMiddleware(mux)), "rideapi.http")
+	// The fault middleware runs after authentication and outside the control
+	// routes, so an injected HTTP error can never lock the operator out of
+	// clearing it.
+	return otelhttp.NewHandler(s.observe(s.authMiddleware(s.faultMiddleware(mux))), "rideapi.http")
 }
 
 // requestState is installed once by observe and shared across the request.
