@@ -48,6 +48,9 @@ func (t *sdkTemporal) StartRide(ctx context.Context, in ride.RideInput) (bool, e
 		TaskQueue:                ride.TaskQueue,
 		WorkflowIDReusePolicy:    enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
 		WorkflowIDConflictPolicy: enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL,
+		// Without this the SDK swallows WorkflowExecutionAlreadyStarted and
+		// returns a run handle, so the HTTP handler could never answer 200.
+		WorkflowExecutionErrorWhenAlreadyStarted: true,
 	}, ride.WorkflowType, in)
 	var already *serviceerror.WorkflowExecutionAlreadyStarted
 	if errors.As(err, &already) {
