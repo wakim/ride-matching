@@ -15,6 +15,7 @@ import (
 
 	"ridematching/internal/platform/config"
 	"ridematching/internal/platform/httpx"
+	"ridematching/internal/platform/kafkax"
 	"ridematching/internal/platform/logx"
 	"ridematching/internal/platform/otelx"
 	"ridematching/internal/platform/valkeyx"
@@ -36,10 +37,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	cfg, err := simulator.LoadConfig(common, config.NewReader())
+	reader := config.NewReader()
+	cfg, err := simulator.LoadConfig(common, reader)
 	if err != nil {
 		return err
 	}
+	registryURL := reader.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
 
 	log := logx.New("simulator", common.LogLevel, os.Stdout)
 	otelShutdown, err := otelx.Setup(ctx, otelx.Options{
@@ -82,12 +85,18 @@ func run() error {
 		}},
 	)
 
+	schemaMetrics := kafkax.NewSchemaMetrics(admin.Registerer)
+	registry, err := kafkax.NewRegistry(ctx, registryURL, schemaMetrics, log)
+	if err != nil {
+		return err
+	}
+
 	metrics := simulator.NewMetrics(admin.Registerer)
 	store := simulator.NewConfigStore(vk)
 	clock := simulator.RealClock{}
 	router := simulator.NewOSRMClient(cfg.OSRMURL, metrics, log)
 	planner := simulator.NewPlanner(router, 2*cfg.Drivers, 8)
-	ingest := simulator.NewIngestClient(cfg.IngestURL, 5000, metrics, log)
+	ingest := simulator.NewIngestClient(cfg.IngestURL, 5000, metrics, registry, log)
 	deps := simulator.Deps{
 		Router:  router,
 		Planner: planner,
@@ -97,7 +106,7 @@ func run() error {
 		Clock:   clock,
 	}
 
-	var tracker = simulator.NewRideFollowerFromConfig(ctx, cfg, vk, clock, log) // B12:tracker
+	var tracker = simulator.NewRideFollowerFromConfig(ctx, cfg, vk, clock, registry, log) // B12:tracker
 
 	engine := simulator.NewEngine(cfg, deps, tracker)
 	if err := engine.Start(ctx); err != nil {

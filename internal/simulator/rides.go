@@ -47,6 +47,7 @@ type RideFollowerDeps struct {
 	Clock   Clock
 	Logger  *slog.Logger
 	Metrics *RideMetrics
+	Schema  *kafkax.Registry // optional: validates ride-events after decode
 }
 
 // trackedRide is the simulator-side state of a ride (B12 §2). rides is only
@@ -120,7 +121,7 @@ func NewRideFollower(deps RideFollowerDeps) *RideFollower {
 // the marked line of cmd/simulator/main.go. It never fails: a construction
 // error is logged and the returned tracker only records, retrying Kafka in
 // Start.
-func NewRideFollowerFromConfig(ctx context.Context, cfg Config, vk valkey.Client, clock Clock, log *slog.Logger) RideTracker {
+func NewRideFollowerFromConfig(ctx context.Context, cfg Config, vk valkey.Client, clock Clock, schema *kafkax.Registry, log *slog.Logger) RideTracker {
 	if clock == nil {
 		clock = RealClock{}
 	}
@@ -138,6 +139,7 @@ func NewRideFollowerFromConfig(ctx context.Context, cfg Config, vk valkey.Client
 		HTTP:    &http.Client{Timeout: requestTimeout, Transport: otelhttp.NewTransport(http.DefaultTransport)},
 		Clock:   clock,
 		Logger:  log,
+		Schema:  schema,
 	})
 	f.driverIDs = OwnedIDs(cfg.Drivers, cfg.Replicas, cfg.Ordinal)
 	f.passengerIDs = OwnedIDs(cfg.Passengers, cfg.Replicas, cfg.Ordinal)

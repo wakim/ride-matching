@@ -36,6 +36,7 @@ type Options struct {
 	Topic       string     // "locations"
 	ResetOffset kgo.Offset // zero value defaults to kgo.NewOffset().AtEnd()
 	Trip        TripHandler
+	Schema      *kafkax.Registry // optional: validates records after decode
 }
 
 // Processor consumes the locations topic in the processor group and keeps
@@ -47,6 +48,7 @@ type Processor struct {
 	metrics *Metrics
 	log     *slog.Logger
 	trip    TripHandler
+	schema  *kafkax.Registry
 
 	ready      atomic.Bool
 	failures   atomic.Int32
@@ -93,6 +95,7 @@ func New(opts Options, vk valkey.Client, m *Metrics, log *slog.Logger) (*Process
 		metrics:   m,
 		log:       log,
 		trip:      opts.Trip,
+		schema:    opts.Schema,
 		processed: make(map[topicPartition]*kgo.Record),
 		committed: make(map[topicPartition]int64),
 	}

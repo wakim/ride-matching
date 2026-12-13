@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LocationItem",
+  "description": "One record of the locations topic. Mirrors docs/contracts/events.md: both change together.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "entity_id",
+    "kind",
+    "seq",
+    "lat",
+    "lng",
+    "speed_kmh",
+    "heading",
+    "sim_ts_ms",
+    "sent_at_ms"
+  ],
+  "properties": {
+    "entity_id": { "type": "string", "pattern": "^(driver|passenger):[1-9][0-9]*$" },
+    "kind": { "type": "string", "enum": ["driver", "passenger"] },
+    "seq": { "type": "integer", "minimum": 1 },
+    "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+    "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+    "speed_kmh": { "type": "number", "minimum": 0 },
+    "heading": { "type": "number", "minimum": 0, "maximum": 360 },
+    "sim_ts_ms": { "type": "integer" },
+    "sent_at_ms": { "type": "integer" },
+    "ride_id": { "type": "string", "minLength": 1 },
+    "phase": { "type": "string", "enum": ["pickup", "trip"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "driver" } }, "required": ["kind"] },
+      "then": { "properties": { "entity_id": { "pattern": "^driver:[1-9][0-9]*$" } } }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "passenger" } }, "required": ["kind"] },
+      "then": { "properties": { "entity_id": { "pattern": "^passenger:[1-9][0-9]*$" } } }
+    },
+    {
+      "if": { "required": ["ride_id"] },
+      "then": { "required": ["phase"] }
+    },
+    {
+      "if": { "required": ["phase"] },
+      "then": { "required": ["ride_id"] }
+    }
+  ]
+}

@@ -39,7 +39,7 @@ listeners:
   http:
     enabled: false                  # pandaproxy não é usado
   schemaRegistry:
-    enabled: false
+    enabled: true                  # E04: Schema Registry (8081) used by kafkax; see docs/contracts/kafka.md
   rpc:
     port: 33145
 

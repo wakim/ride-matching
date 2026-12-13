@@ -90,6 +90,12 @@ func (p *Processor) processPartition(ctx context.Context, part partitionBatch) e
 
 	items := make([]decodedItem, 0, len(part.records))
 	for _, rec := range part.records {
+		if err := p.schema.ValidateLocation(rec.Value); err != nil {
+			p.metrics.Records.WithLabelValues("bad").Inc()
+			p.metrics.BadMessages.Inc()
+			p.logBadMessage(part.partition, rec.Offset, err)
+			continue
+		}
 		it, err := decode(rec.Value)
 		if err != nil {
 			p.metrics.Records.WithLabelValues("bad").Inc()

@@ -43,6 +43,7 @@ func run() error {
 	reader := config.NewReader()
 	batch := reader.Int("RELAY_BATCH", defaultRelayBatch)
 	pollWait := reader.DurationMS("RELAY_POLL_MS", defaultPollMS*time.Millisecond)
+	registryURL := reader.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
 	if err := reader.Err(); err != nil {
 		return err
 	}
@@ -100,11 +101,17 @@ func run() error {
 		},
 	)
 
+	schemaMetrics := kafkax.NewSchemaMetrics(admin.Registerer)
+	registry, err := kafkax.NewRegistry(ctx, registryURL, schemaMetrics, logger)
+	if err != nil {
+		return err
+	}
+
 	metrics := relay.NewMetrics(admin.Registerer)
 	store := relay.NewStore(pool)
 	r := relay.New(relay.Options{
 		Store:    store,
-		Producer: cl,
+		Producer: kafkax.NewValidatingSyncProducer(cl, registry, logger),
 		Batch:    batch,
 		PollWait: pollWait,
 		Metrics:  metrics,
