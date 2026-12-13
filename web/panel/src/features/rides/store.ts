@@ -31,6 +31,8 @@ export interface RidesFeatureState {
   highlightedRideId: string | null
   /** Driver focused from an offer card; the map draws a highlight ring on it. */
   highlightedDriverId: number | null
+  /** Driver the map camera follows (offer card button or a click on the car). */
+  followDriverId: number | null
   startRequesting: () => void
   stopRequesting: () => void
   selectPassenger: (passengerId: number, pickup: LatLng, key?: string) => void
@@ -43,15 +45,12 @@ export interface RidesFeatureState {
   removePending: (rideId: string) => void
   setDefaultMode: (mode: RideMode) => void
   highlightRide: (rideId: string | null) => void
-  highlightDriver: (driverId: number | null) => void
+  /** Starts following `driverId`, or stops when it is already the followed driver. */
+  toggleFollowDriver: (driverId: number) => void
+  stopFollowing: () => void
 }
 
 const DEFAULT_MODE_KEY = 'rm:panel:default-ride-mode'
-
-/** How long an offer-card driver stays highlighted before the halo clears. */
-export const DRIVER_HIGHLIGHT_MS = 5000
-
-let driverHighlightTimer: ReturnType<typeof setTimeout> | undefined
 
 function readDefaultMode(): RideMode {
   try {
@@ -87,8 +86,12 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   defaultMode: readDefaultMode(),
   highlightedRideId: null,
   highlightedDriverId: null,
+  followDriverId: null,
 
-  startRequesting: () => set({ requesting: true }),
+  startRequesting: () => {
+    // A follow would keep moving the camera while the user picks a passenger.
+    set({ requesting: true, followDriverId: null, highlightedDriverId: null })
+  },
   stopRequesting: () => set({ requesting: false }),
 
   selectPassenger: (passengerId, pickup, key) =>
@@ -168,15 +171,15 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
 
   highlightRide: (highlightedRideId) => set({ highlightedRideId }),
 
-  highlightDriver: (highlightedDriverId) => {
-    clearTimeout(driverHighlightTimer)
-    driverHighlightTimer = undefined
-    if (highlightedDriverId !== null) {
-      driverHighlightTimer = setTimeout(() => {
-        driverHighlightTimer = undefined
-        useRidesFeatureStore.setState({ highlightedDriverId: null })
-      }, DRIVER_HIGHLIGHT_MS)
-    }
-    set({ highlightedDriverId })
+  toggleFollowDriver: (driverId) => {
+    set((state) =>
+      state.followDriverId === driverId
+        ? { followDriverId: null, highlightedDriverId: null }
+        : { followDriverId: driverId, highlightedDriverId: driverId },
+    )
+  },
+
+  stopFollowing: () => {
+    set({ followDriverId: null, highlightedDriverId: null })
   },
 }))

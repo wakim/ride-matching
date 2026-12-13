@@ -189,6 +189,8 @@ export function MapOverlay() {
   useEffect(() => {
     if (!map) return
     if (selectionKey && selection) {
+      // A new selection takes over the camera; stop following the driver.
+      useRidesFeatureStore.getState().stopFollowing()
       const a = toLngLat(selection.pickup)
       if (!selection.dest) {
         map.easeTo({ center: a, zoom: Math.max(map.getZoom(), 14), duration: 400 })
@@ -203,6 +205,8 @@ export function MapOverlay() {
       return
     }
     if (!ride) return
+    // Highlighting a ride refits the map; a driver follow would fight it.
+    useRidesFeatureStore.getState().stopFollowing()
     const a = toLngLat(ride.pickup)
     const b = toLngLat(ride.dest)
     const bounds: [[number, number], [number, number]] = [
@@ -216,32 +220,26 @@ export function MapOverlay() {
 }
 
 /**
- * Centers the map on a gateway entity and highlights a driver (used by the
- * "Driver 42" button in an offer card). Returns false when the position is not
- * available in the current viewport. At zoom 15+ the entity number labels show,
- * so the highlighted car is identifiable.
+ * Toggles the camera follow of a gateway entity (used by the "Driver 42" button
+ * in an offer card). Returns false when the position is not available in the
+ * current viewport. MapView owns the camera: it centers on the driver and keeps
+ * them centered as positions arrive. At zoom 15+ the entity number labels show,
+ * so the followed car is identifiable.
  */
 export function useFocusEntity(): (entityId: string) => boolean {
-  const map = useMapInstance()
-  const highlightedDriverId = useRidesFeatureStore((state) => state.highlightedDriverId)
-  const highlightDriver = useRidesFeatureStore((state) => state.highlightDriver)
+  const toggleFollowDriver = useRidesFeatureStore((state) => state.toggleFollowDriver)
   return useCallback(
     (entityId: string) => {
-      if (!map) return false
-      const position = usePanelStore.getState().positions[entityId]
-      if (!position) return false
-      const center: [number, number] = [position.lng, position.lat]
-      map.easeTo({ center, zoom: Math.max(map.getZoom(), 15), duration: 500 })
+      if (!usePanelStore.getState().positions[entityId]) return false
       try {
         const { kind, num } = parseEntityId(entityId)
-        const next = kind === 'driver' ? num : null
-        // Clicking the already highlighted driver clears the highlight.
-        highlightDriver(next !== null && next === highlightedDriverId ? null : next)
+        if (kind !== 'driver') return false
+        toggleFollowDriver(num)
+        return true
       } catch {
-        highlightDriver(null)
+        return false
       }
-      return true
     },
-    [map, highlightedDriverId, highlightDriver],
+    [toggleFollowDriver],
   )
 }

@@ -20,8 +20,8 @@ export function OfferCard({ offer }: { offer: OfferState }) {
   const [pending, setPending] = useState<'accept' | 'reject' | null>(null)
   const ride = usePanelStore((state) => state.rides[offer.ride_id])
   const car = usePanelStore((state) => state.positions[`driver:${offer.driver_id}`])
-  const isDriverHighlighted = useRidesFeatureStore(
-    (state) => state.highlightedDriverId === offer.driver_id,
+  const isDriverFollowed = useRidesFeatureStore(
+    (state) => state.followDriverId === offer.driver_id,
   )
   const focusEntity = useFocusEntity()
   const countdown = useCountdown(offer.expires_at)
@@ -67,13 +67,13 @@ export function OfferCard({ offer }: { offer: OfferState }) {
       <CardContent className="flex flex-col gap-2 px-4 text-xs">
         <div className="flex items-center justify-between gap-2">
           <Button
-            variant={isDriverHighlighted ? 'default' : 'secondary'}
+            variant={isDriverFollowed ? 'default' : 'secondary'}
             size="xs"
-            aria-pressed={isDriverHighlighted}
+            aria-pressed={isDriverFollowed}
             title={
-              isDriverHighlighted
-                ? 'Remove driver highlight'
-                : 'Center the map on the driver (temporary highlight)'
+              isDriverFollowed
+                ? 'Stop following the driver'
+                : 'Follow the driver on the map'
             }
             onClick={() => {
               if (!focusEntity(`driver:${offer.driver_id}`)) {

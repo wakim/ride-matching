@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // MapLibre v6 runs tiles in a worker it resolves next to its own chunk at runtime;
 // Vite does not emit that file, so import it as a worker asset and set it below.
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { GeoJSONSource, Map as MapLibreMap, MapLayerMouseEvent, Popup } from 'maplibre-gl'
+import { Button } from '~/components/ui/button'
 import { clampBBox, MAP_MAX_BOUNDS, RIO_CENTER } from '~/lib/geo'
 import { useGatewayClient } from '~/lib/gateway-provider'
 import { useRidesFeatureStore } from '~/features/rides/store'
@@ -60,6 +62,8 @@ export function MapView() {
   const [error, setError] = useState<string | null>(null)
   const { setMap, emitEntityClick, emitMapClick } = useMapContext()
   const gateway = useGatewayClient()
+  const followDriverId = useRidesFeatureStore((state) => state.followDriverId)
+  const stopFollowingFromButton = useRidesFeatureStore((state) => state.stopFollowing)
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -69,8 +73,16 @@ export function MapView() {
     let viewportTimer: ReturnType<typeof setTimeout> | undefined
     let popup: Popup | null = null
     let highlightedDriver: number | null = null
+    let followedDriver: number | null = null
+    let followedCenter: [number, number] | null = null
     // Assigned once maplibre-gl is loaded; a no-op before that.
     let syncDriverPopup: (force?: boolean) => void = () => {}
+    let syncFollowCamera: () => void = () => {}
+    // One DOM click reaches every entity layer under the pointer; only the
+    // first delegate may act on it (otherwise a follow toggle would flip N times).
+    // The plain map-click handler also checks it, so an entity click never
+    // doubles as a map click. Keyed by the DOM event, which every delegate shares.
+    const handledEntityClicks = new WeakSet<Event>()
 
     // Feature-state survives setData for the same feature id, but re-apply it
     // after every refresh so the highlight is never lost.
@@ -119,13 +131,17 @@ export function MapView() {
         source?.setData(buildEntities(usePanelStore.getState()))
         syncDriverHighlight(true)
         syncDriverPopup(true)
+        syncFollowCamera()
       })
 
       const entityClick = (event: MapLayerMouseEvent) => {
+        const domEvent = event.originalEvent
+        if (domEvent && handledEntityClicks.has(domEvent)) return
         const feature = event.features?.[0] as
           | { properties: EntityProperties; geometry: { coordinates: [number, number] } }
           | undefined
         if (!feature) return
+        if (domEvent) handledEntityClicks.add(domEvent)
         const props = feature.properties
         emitEntityClick({
           id: props.id,
@@ -133,13 +149,21 @@ export function MapView() {
           num: props.num,
           lngLat: { lng: feature.geometry.coordinates[0], lat: feature.geometry.coordinates[1] },
         })
+        if (props.kind === 'driver') {
+          const rides = useRidesFeatureStore.getState()
+          if (!rides.requesting && !rides.selection) rides.toggleFollowDriver(props.num)
+        }
       }
       for (const layer of ENTITY_LAYER_IDS) map.on('click', layer, entityClick)
       map.on('click', (event) => {
+        if (event.originalEvent && handledEntityClicks.has(event.originalEvent)) return
         const features = (event as MapLayerMouseEvent).features as
           | Array<{ layer?: { id?: string } }>
           | undefined
         if (features?.some((feature) => ENTITY_LAYER_IDS.includes(feature.layer?.id ?? ''))) return
+        if (useRidesFeatureStore.getState().followDriverId !== null) {
+          useRidesFeatureStore.getState().stopFollowing()
+        }
         emitMapClick({ lng: event.lngLat.lng, lat: event.lngLat.lat })
       })
 
@@ -200,6 +224,60 @@ export function MapView() {
         )
       }
 
+      // Keeps the followed driver centered: one ease per position push, short
+      // enough to finish before the next push so `moveend` still refreshes the
+      // gateway viewport. The first ease also zooms to label level.
+      syncFollowCamera = () => {
+        if (!map) return
+        const followId = useRidesFeatureStore.getState().followDriverId
+        if (followId === null) {
+          if (followedDriver !== null) {
+            followedDriver = null
+            followedCenter = null
+            map.stop()
+          }
+          return
+        }
+        const position = usePanelStore.getState().positions[`driver:${followId}`]
+        if (!position) {
+          useRidesFeatureStore.getState().stopFollowing()
+          return
+        }
+        const center: [number, number] = [position.lng, position.lat]
+        const unchanged =
+          followedDriver === followId &&
+          followedCenter?.[0] === center[0] &&
+          followedCenter?.[1] === center[1]
+        if (unchanged) return
+        const started = followedDriver !== followId
+        followedDriver = followId
+        followedCenter = center
+        map.easeTo({
+          center,
+          ...(started ? { zoom: Math.max(map.getZoom(), 15) } : {}),
+          duration: started ? 500 : 900,
+          easing: (t) => t,
+        })
+      }
+
+      // The user takes the camera back: drag is always theirs; zoom/rotate/pitch
+      // also fire for our own eases, so only react when an originalEvent exists.
+      const stopFromGesture = () => {
+        if (useRidesFeatureStore.getState().followDriverId !== null) {
+          useRidesFeatureStore.getState().stopFollowing()
+        }
+      }
+      map.on('dragstart', stopFromGesture)
+      map.on('zoomstart', (event) => {
+        if (event.originalEvent) stopFromGesture()
+      })
+      map.on('rotatestart', (event) => {
+        if (event.originalEvent) stopFromGesture()
+      })
+      map.on('pitchstart', (event) => {
+        if (event.originalEvent) stopFromGesture()
+      })
+
       for (const layer of ENTITY_LAYER_IDS) {
         map.on('mouseenter', layer, () => {
           if (map) map.getCanvas().style.cursor = 'pointer'
@@ -242,6 +320,7 @@ export function MapView() {
     const unsubscribeHighlight = useRidesFeatureStore.subscribe(() => {
       syncDriverHighlight()
       syncDriverPopup()
+      syncFollowCamera()
     })
 
     const unsubscribe = usePanelStore.subscribe((state, previous) => {
@@ -257,11 +336,18 @@ export function MapView() {
         source?.setData(buildEntities(usePanelStore.getState()))
         syncDriverHighlight(true)
         syncDriverPopup(true)
+        syncFollowCamera()
       })
     })
 
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') useRidesFeatureStore.getState().stopFollowing()
+    }
+    window.addEventListener('keydown', onKeyDown)
+
     return () => {
       disposed = true
+      window.removeEventListener('keydown', onKeyDown)
       unsubscribe()
       unsubscribeHighlight()
       clearTimeout(viewportTimer)
@@ -278,6 +364,14 @@ export function MapView() {
       {error && (
         <div className="absolute top-3 right-3 max-w-[60%] rounded-md border border-destructive bg-background/95 px-3 py-2 text-xs break-words text-destructive shadow-sm">
           Map error: {error}
+        </div>
+      )}
+      {followDriverId !== null && (
+        <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-md border bg-background/90 px-3 py-1.5 text-xs shadow-sm">
+          <span>Following driver {followDriverId}</span>
+          <Button size="xs" variant="secondary" onClick={stopFollowingFromButton}>
+            <X /> Stop
+          </Button>
         </div>
       )}
       <div
