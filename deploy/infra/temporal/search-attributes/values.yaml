@@ -1,0 +1,6 @@
+# Frontend of the Temporal release installed from deploy/infra/temporal/values.yaml.
+address: temporal-frontend.rm-infra.svc:7233
+# Same image as the temporal chart's admintools (server 1.32.3).
+image:
+  repository: temporalio/admin-tools
+  tag: "1.32.3"

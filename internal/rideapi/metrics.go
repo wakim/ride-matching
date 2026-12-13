@@ -15,6 +15,7 @@ type Metrics struct {
 	duration *prometheus.HistogramVec
 	starts   *prometheus.CounterVec
 	updates  *prometheus.CounterVec
+	search   *prometheus.CounterVec
 	fallback prometheus.Counter
 }
 
@@ -40,6 +41,10 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "rm_rideapi_updates_total",
 			Help: "Temporal updates by name and result.",
 		}, []string{"update", "result"})),
+		search: registerCollector(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "rm_rideapi_search_total",
+			Help: "Dev ride searches by result.",
+		}, []string{"result"})),
 		fallback: registerCollector(reg, prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "rm_rideapi_trip_fallback_total",
 			Help: "Manual completions that used the haversine/updated_at fallback.",
@@ -70,6 +75,10 @@ func (m *Metrics) observeStart(result string) {
 
 func (m *Metrics) observeUpdate(name, result string) {
 	m.updates.WithLabelValues(name, result).Inc()
+}
+
+func (m *Metrics) observeSearch(result string) {
+	m.search.WithLabelValues(result).Inc()
 }
 
 func (m *Metrics) observeFallback() {

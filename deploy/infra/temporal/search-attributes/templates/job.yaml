@@ -1,0 +1,66 @@
+# Registers the Search Attributes of docs/contracts/temporal.md idempotently.
+# Runs as a Helm hook on every install/upgrade, after the temporal release is
+# ready (dev.sh installs this release right after temporal --wait).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-search-attributes-info
+data:
+  info: "RideStatus, PassengerID, DriverID and RideID are registered by the temporal-search-attributes Job hook"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: temporal-search-attributes
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: search-attributes
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: TEMPORAL_ADDRESS, value: "{{ .Values.address }}" }
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              A="--address ${TEMPORAL_ADDRESS}"
+              until temporal operator cluster health $A >/dev/null 2>&1; do
+                echo "waiting for the temporal frontend"
+                sleep 2
+              done
+
+              # Search attributes are per namespace and per cluster. The dev
+              # server loses them on reset; this Job registers them again.
+              ensure() {  # name type
+                name=$1
+                type=$2
+                if temporal operator search-attribute list $A | grep -qw "$name"; then
+                  echo "search attribute $name already registered"
+                  return 0
+                fi
+                if ! out=$(temporal operator search-attribute create --name "$name" --type "$type" $A 2>&1); then
+                  printf '%s\n' "$out"
+                  case "$out" in
+                    *"already exists"*|*AlreadyExists*) ;;
+                    *) exit 1 ;;
+                  esac
+                fi
+              }
+
+              ensure RideStatus Keyword
+              ensure PassengerID Keyword
+              ensure DriverID Keyword
+              ensure RideID Keyword
+
+              temporal operator search-attribute list $A
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { cpu: 500m, memory: 128Mi }

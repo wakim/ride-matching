@@ -11,12 +11,28 @@ in `rm-infra`, persisting to the Postgres from I03 (`postgres.rm-infra.svc`).
 
 `numHistoryShards` is 64 and cannot change after the first schema setup.
 
+## Search Attributes
+
+`search-attributes/` is a small Helm chart installed right after Temporal
+(release `temporal-search-attributes`, namespace `rm-infra`). Its hook Job
+registers `RideStatus`, `PassengerID`, `DriverID` and `RideID` (all
+`Keyword`) with `temporal operator search-attribute create`; it lists first
+and tolerates "already exists", so it is idempotent and runs on every
+`make up`.
+
+Search Attributes are per namespace and per cluster. A Temporal dev server
+keeps them in memory, so they are lost when it is reset (kind down/up, a wiped
+Postgres volume or a recreated namespace); the next deploy re-registers them.
+Requesting a ride before that fails the workflow task with "no mapping defined
+for search attribute", so re-run the deploy (or the chart) after a reset.
+
 ## Check
 
 ```bash
 A="--address temporal-frontend.rm-infra.svc:7233"
 kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator cluster health $A
 kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator namespace list $A
+kubectl -n rm-infra exec deploy/temporal-admintools -- temporal operator search-attribute list $A
 ```
 
 Without a cluster:

@@ -67,6 +67,44 @@ Handler rules:
 
 `state` → `RideState{Status, Sub, Round, CurrentOffer *Hold, DriverID int, Mode string}` (for debugging).
 
+## Search Attributes
+
+Registered in the `default` namespace by the `temporal-search-attributes`
+Helm hook Job (`deploy/infra/temporal/search-attributes`), idempotent and run on
+every deploy. All four are `Keyword`:
+
+| Name | Set by |
+|---|---|
+| `RideID` | workflow start (`ride-` prefix is not included: the value is the ride UUID) |
+| `PassengerID` | workflow start (decimal string) |
+| `DriverID` | when a driver is assigned (decimal string) |
+| `RideStatus` | every change of `Status`; values are the `Status` constants above |
+
+The workflow uses `workflow.UpsertTypedSearchAttributes` (the untyped
+`UpsertSearchAttributes` is deprecated). Internal transitional statuses
+(`ARRIVING`, `STARTING`, `COMPLETING`, cancel in progress) are never exposed
+as `RideStatus`.
+
+Search Attributes are per namespace and per cluster, and a Temporal dev server
+loses them on reset. The hook Job registers them again; until it runs, a ride
+start fails its workflow task with "no mapping defined for search attribute"
+(Postgres remains the source of truth, but the workflow cannot progress).
+
+Example query (Temporal UI, `temporal workflow list --query`, or the dev
+endpoint below):
+
+```text
+RideStatus = "ASSIGNED" AND PassengerID = "7"
+```
+
+`GET /v1/dev/rides/search?query=...` (only with `DEV_MODE=true`, role `ops`)
+returns `[{workflow_id, run_id, status, attributes}]` using
+`client.ListWorkflow`: `status` is the workflow execution status (`Running`,
+`Completed`, ...) and `attributes` holds the indexed fields (`RideStatus`,
+`PassengerID`, `DriverID`, `RideID` and the Temporal built-ins). It pages
+through visibility and returns at most 1000 executions; an invalid query is
+`400 invalid_query`. Metric: `rm_rideapi_search_total{result}`.
+
 ## Workflow flow (pseudocode)
 
 ```text

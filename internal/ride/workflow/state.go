@@ -1,8 +1,12 @@
 package workflow
 
 import (
-	"ridematching/internal/contracts/ride"
+	"strconv"
 
+	"ridematching/internal/contracts/ride"
+	"ridematching/internal/platform/temporalx"
+
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
@@ -70,12 +74,54 @@ func (s *wfState) snapshot() ride.RideState {
 	}
 }
 
-// setStatus changes the status and logs the transition with ride_id.
+// setStatus changes the status, logs the transition with ride_id and mirrors
+// contract statuses into the RideStatus search attribute.
 func (s *wfState) setStatus(ctx workflow.Context, to ride.Status) {
 	from := s.status
 	s.status = to
 	workflow.GetLogger(ctx).Info("ride status",
 		"ride_id", s.in.RideID, "from", string(from), "to", string(to))
+	if value, ok := searchStatus(to); ok {
+		s.setAttrs(ctx, temporalx.RideStatusKey.ValueSet(value))
+	}
+}
+
+// setStartAttrs sets the attributes known when the workflow starts.
+func (s *wfState) setStartAttrs(ctx workflow.Context) {
+	s.setAttrs(ctx,
+		temporalx.RideIDKey.ValueSet(s.in.RideID),
+		temporalx.PassengerIDKey.ValueSet(strconv.Itoa(s.in.PassengerID)),
+		temporalx.RideStatusKey.ValueSet(string(ride.StatusRequested)),
+	)
+}
+
+// setDriverAttr records the driver that won the offer.
+func (s *wfState) setDriverAttr(ctx workflow.Context, driverID int) {
+	s.setAttrs(ctx, temporalx.DriverIDKey.ValueSet(strconv.Itoa(driverID)))
+}
+
+// searchStatus maps a workflow status to the RideStatus attribute. The internal
+// transitional statuses (arriving, starting, completing, cancel in progress)
+// are not part of the contract and are never exposed.
+func searchStatus(st ride.Status) (string, bool) {
+	switch st {
+	case ride.StatusRequested, ride.StatusMatching, ride.StatusAssigned,
+		ride.StatusArrived, ride.StatusInProgress, ride.StatusCompleted,
+		ride.StatusCancelled, ride.StatusNoShow, ride.StatusNoDriver:
+		return string(st), true
+	default:
+		return "", false
+	}
+}
+
+// setAttrs upserts search attributes and logs a failure instead of failing the
+// workflow. A name that is not registered in the namespace is rejected by the
+// server when the workflow task completes, so the hook Job must have run.
+func (s *wfState) setAttrs(ctx workflow.Context, updates ...temporal.SearchAttributeUpdate) {
+	if err := workflow.UpsertTypedSearchAttributes(ctx, updates...); err != nil {
+		workflow.GetLogger(ctx).Error("upsert search attributes",
+			"ride_id", s.in.RideID, "error", err.Error())
+	}
 }
 
 // logOffer logs one offer outcome. result is one of

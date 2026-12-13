@@ -218,6 +218,12 @@ temporal() {
   log "temporal"
   helm_up temporal temporal/temporal rm-infra --version 1.9.0 \
     -f deploy/infra/temporal/values.yaml --wait --timeout "${TEMPORAL_TIMEOUT:-15m}"
+
+  # Registers RideStatus/PassengerID/DriverID/RideID in the namespace. The Job
+  # is idempotent and runs again on every upgrade (a dev reset loses them).
+  log "temporal search attributes"
+  helm_up temporal-search-attributes deploy/infra/temporal/search-attributes rm-infra \
+    --wait --timeout 5m
 }
 
 infra() {
@@ -505,7 +511,7 @@ down() {
     for rel in panel simulator processor worker rideapi relay gateway ingest migrate temporal; do
       helm -n rm uninstall "$rel" 2>/dev/null || true
     done
-    for rel in traefik keda redpanda cnpg; do
+    for rel in traefik keda redpanda cnpg temporal-search-attributes; do
       helm -n rm-infra uninstall "$rel" 2>/dev/null || true
     done
     for rel in alloy loki otel-collector tempo kps; do
