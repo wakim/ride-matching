@@ -32,6 +32,7 @@ func RideWorkflow(ctx workflow.Context, in ride.RideInput) error {
 	if err := s.register(ctx); err != nil {
 		return err
 	}
+	s.setStartAttrs(ctx)
 	if err := execMust(ctx, ride.ActCreateRide, in, nil); err != nil {
 		return s.fail(ctx, fmt.Errorf("create ride: %w", err))
 	}

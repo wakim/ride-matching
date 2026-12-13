@@ -22,6 +22,7 @@ func (s *wfState) answerOffer(ctx workflow.Context, in ride.AnswerOfferInput) (r
 		switch {
 		case err == nil:
 			s.assigned = &hold
+			s.setDriverAttr(ctx, hold.DriverID)
 			if !s.cancelRequested {
 				s.setStatus(ctx, ride.StatusAssigned)
 			}

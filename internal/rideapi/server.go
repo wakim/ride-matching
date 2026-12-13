@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/offers/{offer_id}/reject", s.rejectOffer)
 	if s.cfg.DevMode {
 		mux.HandleFunc("POST /v1/dev/token", s.devToken)
+		mux.HandleFunc("GET /v1/dev/rides/search", s.searchRides)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, api.ErrNotFound, "route not found")

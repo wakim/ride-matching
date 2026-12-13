@@ -9,6 +9,7 @@ import (
 
 	enums "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
+	workflowservice "go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
@@ -18,6 +19,13 @@ import (
 // updateTimeout bounds every synchronous Update call.
 const updateTimeout = 30 * time.Second
 
+// Dev search limits: one page is 100 executions and the endpoint returns at
+// most 1000, so a broad query cannot flood the panel.
+const (
+	searchPageSize   = 100
+	searchMaxResults = 1000
+)
+
 // Temporal is the slice of the SDK used by the HTTP handlers. Fakes implement
 // it in unit tests.
 type Temporal interface {
@@ -25,6 +33,8 @@ type Temporal interface {
 	StartRide(ctx context.Context, in ride.RideInput) (alreadyStarted bool, err error)
 	// Update sends the Update, waits for Completed and decodes the result into out.
 	Update(ctx context.Context, rideID, name, updateID string, arg, out any) error
+	// SearchRides lists workflow executions matching a visibility query.
+	SearchRides(ctx context.Context, query string) ([]SearchRide, error)
 }
 
 type sdkTemporal struct{ c client.Client }
@@ -61,6 +71,37 @@ func (t *sdkTemporal) Update(ctx context.Context, rideID, name, updateID string,
 		return classify(err)
 	}
 	return classify(h.Get(ctx, out))
+}
+
+// SearchRides pages through visibility until it has searchMaxResults
+// executions or Temporal has no more pages.
+func (t *sdkTemporal) SearchRides(ctx context.Context, query string) ([]SearchRide, error) {
+	out := make([]SearchRide, 0, searchPageSize)
+	var pageToken []byte
+	for {
+		resp, err := t.c.ListWorkflow(ctx, &workflowservice.ListWorkflowExecutionsRequest{
+			Query:         query,
+			PageSize:      searchPageSize,
+			NextPageToken: pageToken,
+		})
+		if err != nil {
+			var invalid *serviceerror.InvalidArgument
+			if errors.As(err, &invalid) {
+				return nil, fmt.Errorf("%w: %w", ErrInvalidSearchQuery, err)
+			}
+			return nil, err
+		}
+		for _, info := range resp.GetExecutions() {
+			out = append(out, searchRide(info))
+			if len(out) >= searchMaxResults {
+				return out, nil
+			}
+		}
+		pageToken = resp.GetNextPageToken()
+		if len(pageToken) == 0 {
+			return out, nil
+		}
+	}
 }
 
 // RejectedError carries a validator rejection code (temporal.md).
