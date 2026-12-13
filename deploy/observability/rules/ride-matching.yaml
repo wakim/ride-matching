@@ -54,6 +54,26 @@ spec:
             summary: "Mensagens inválidas em locations"
             description: "O processor está descartando mensagens de locations que não decodificam ou não validam."
             dashboard: "/d/rm-kafka-lag"
+        - alert: RmGatewayRideEventsDLQ
+          expr: 'sum(increase(rm_gateway_ride_events_total{result="dlq"}[5m])) > 0'
+          for: 0m
+          labels:
+            severity: warning
+            service: gateway
+          annotations:
+            summary: "Evento de corrida inválido na DLQ (gateway)"
+            description: "O gateway enviou ao menos um evento de ride-events para ride-events.dlq nos últimos 5 minutos; inspecione com make dlq-list."
+            dashboard: "/d/rm-gateway"
+        - alert: RmSimulatorRideEventsDLQ
+          expr: 'sum(increase(rm_sim_ride_events_total{result="bad_message"}[5m])) > 0'
+          for: 0m
+          labels:
+            severity: warning
+            service: simulator
+          annotations:
+            summary: "Evento de corrida inválido na DLQ (simulador)"
+            description: "O simulador enviou ao menos um evento de ride-events para ride-events.dlq nos últimos 5 minutos; inspecione com make dlq-list."
+            dashboard: "/d/rm-simulator"
     - name: ride-matching.relay
       rules:
         - alert: RmRelayNoLeader

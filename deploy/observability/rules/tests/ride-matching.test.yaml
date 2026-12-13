@@ -134,3 +134,43 @@ tests:
       - eval_time: 5m
         alertname: RmFenceLostSpike
         exp_alerts: []
+
+  # RmGatewayRideEventsDLQ: one gateway DLQ event in 5 min fires; no increase stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'rm_gateway_ride_events_total{service="gateway", pod="gateway-0", result="dlq"}'
+        values: '0 0 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RmGatewayRideEventsDLQ
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: gateway
+            exp_annotations:
+              summary: "Evento de corrida inválido na DLQ (gateway)"
+              description: "O gateway enviou ao menos um evento de ride-events para ride-events.dlq nos últimos 5 minutos; inspecione com make dlq-list."
+              dashboard: "/d/rm-gateway"
+      - eval_time: 1m
+        alertname: RmGatewayRideEventsDLQ
+        exp_alerts: []
+
+  # RmSimulatorRideEventsDLQ: one simulator bad_message in 5 min fires.
+  - interval: 1m
+    input_series:
+      - series: 'rm_sim_ride_events_total{service="simulator", pod="simulator-0", type="DriverOffered", result="bad_message"}'
+        values: '0 0 0 0 0 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RmSimulatorRideEventsDLQ
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: simulator
+            exp_annotations:
+              summary: "Evento de corrida inválido na DLQ (simulador)"
+              description: "O simulador enviou ao menos um evento de ride-events para ride-events.dlq nos últimos 5 minutos; inspecione com make dlq-list."
+              dashboard: "/d/rm-simulator"
+      - eval_time: 1m
+        alertname: RmSimulatorRideEventsDLQ
+        exp_alerts: []
