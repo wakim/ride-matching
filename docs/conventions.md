@@ -46,7 +46,7 @@ deploy/
   helm/service/                generic chart for the Go services
   helm/values/<servico>.yaml   values per service
   infra/                       values for third-party charts
-  osrm/                        preparation Job and Deployment
+  osrm/                        graph image (Dockerfile) and Deployment
   observability/               dashboards and rules
 web/panel/                     TanStack Start (React, Tailwind, shadcn/ui)
 tests/e2e/                     end-to-end tests against the cluster

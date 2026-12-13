@@ -11,7 +11,7 @@ installs the whole stack, waits for readiness and exits.
 - Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
   Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy).
 - Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
-  preparation alone peaks at several GB.
+  graph build alone peaks at several GB.
 
 ## Prerequisites
 
@@ -29,6 +29,7 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 | `make up-ci` | Alias of `make up`: batch mode is the only mode now. |
 | `make deploy` | Rebuilds (only when something changed) and reloads the images and rolls out the service releases on the running cluster (infra/observability untouched). `SVC=<service>` limits it to one service, `IMAGES=0` reuses the loaded images. |
 | `make images` | Builds the Go service and panel images and loads them into kind. |
+| `make osrm-image` | Builds (and loads, if the cluster is up) the OSRM graph image; `OSRM_DATA=1` forces a rebuild. |
 | `make hosts` | Prints the hosts-file line for the Ingress hostnames (`*.rm.local`). |
 | `make forwards` | Starts the fallback port-forwards; each tunnel restarts automatically after a rollout replaces its pod (Ctrl+C stops them). Not needed for the Ingress/NodePort access. |
 | `make osrm-smoke` | Runs `deploy/osrm/smoke.sh` (needs the 5000 port-forward). |
@@ -38,7 +39,8 @@ provider). On Windows, run `make` from Git Bash: the Makefile uses `SHELL := bas
 Useful variables: `KIND_CLUSTER` (default `rm`), `CONTAINER` (default `docker` if
 present, else `podman`), `IMAGE_TAG` (default `dev`), `OSRM` (default `1`),
 `HELM_TIMEOUT` (default `10m`), `SERVICE_WAIT_TIMEOUT` (default `5m`),
-`TEMPORAL_TIMEOUT` (default `15m`), `OSRM_TIMEOUT` (default `60m`), `PANEL` (default `1`; `PANEL=0` skips the panel
+`TEMPORAL_TIMEOUT` (default `15m`), `OSRM_DATA` (default `auto`: rebuild the OSRM
+graph image only when it is missing; `1` forces it), `PANEL` (default `1`; `PANEL=0` skips the panel
 image and release), `IMAGES` (default `auto`: rebuild only when the git state,
 cluster, tag, panel or SVC changed since the last build; `IMAGES=0` always
 reuses the loaded images, `IMAGES=1` always rebuilds) and `SVC` (only that
@@ -60,7 +62,7 @@ namespaces + rm-dev secret
   kube-prometheus-stack (96.2.1) -> tempo (3.2.2) -> otel-collector (0.184.3)
     -> loki (22.0.1) -> alloy (1.16.1)
   obs extras: monitors/*.yaml, dashboards/*.json as ConfigMaps, rules/*.yaml
-  osrm-prep Job -> osrm Deployment          (skipped with OSRM=0)
+  osrm image -> osrm Deployment             (skipped with OSRM=0)
   services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
   ingress objects (*.rm.local, deploy/kind/ingress.yaml)
 ```
@@ -168,9 +170,10 @@ only installed with `--wait` once `temporal-frontend` exists. The UI is at
 
 ## Notes and troubleshooting
 
-- OSRM preparation downloads about 825 MiB and takes around 16 minutes on the first
-  run. It is idempotent: the Job checks the `READY` marker on the `osrm-data` PVC, so
-  later runs finish in seconds. To force a new preparation, delete the Job and the PVC.
+- The OSRM graph is baked into the `ridematching/osrm-data` image: the first build
+  downloads about 825 MiB and takes around 16 minutes, but the image stays in the
+  container runtime cache, so recreating the cluster only costs a `kind load`. To
+  refresh it: `make osrm-image OSRM_DATA=1` (see `deploy/osrm/README.md`).
 - The `redpanda-topics` Job is idempotent. To re-run it:
   `kubectl -n rm-infra delete job redpanda-topics --ignore-not-found` and
   `kubectl apply -f deploy/infra/redpanda/topics-job.yaml`.

@@ -26,7 +26,7 @@ The rule that organizes everything:
 | Service | k8s type | Responsibility | Scale |
 |---|---|---|---|
 | `simulator` | StatefulSet | Moves cars and passengers through the streets of Rio, sends positions to Ingest, follows `ride-events` to know where to drive | replicas (sharding `driver_id % N`) |
-| `osrm` | Deployment + Job | Routes and "nearest" over the Rio OSM graph | fixed |
+| `osrm` | Deployment | Routes and "nearest" over the Rio OSM graph | fixed |
 | `ingest` | Deployment | Receives batches of positions, validates, produces to `locations` | HPA (CPU) |
 | `processor` | Deployment | Consumes `locations`: GEO of drivers/passengers, `last_seen`, distance and geofence of rides; sends `arrived`/`complete` Updates | KEDA (lag), max. 12 |
 | `rideapi` | Deployment | Panel HTTP API: starts workflows, sends Updates, read snapshots, dev tokens | HPA (CPU) |

@@ -1,6 +1,8 @@
 #!/bin/sh
-# Prepara o grafo do OSRM no PVC osrm-data. Idempotente: se READY existir, nao refaz nada.
-# Para forcar um novo preparo, apague o PVC (ver README.md).
+# Prepara o grafo do OSRM da imagem ridematching/osrm-data.
+# Roda no build da imagem (deploy/osrm/Dockerfile): baixa o extrato do Geofabrik,
+# recorta pelo bbox do Rio e preprocessa com MLD. Para refazer, reconstrua a
+# imagem com OSRM_DATA=1 (ver README.md).
 set -eu
 cd /data
 

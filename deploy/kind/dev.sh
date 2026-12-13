@@ -10,6 +10,8 @@
 #   IMAGE_TAG     image tag (default: dev)
 #   OSRM          1 to deploy OSRM, 0 to skip it (default: 1)
 #   NO_OSRM       legacy alias: 1 means skip OSRM (RM_NO_OSRM is accepted too)
+#   OSRM_DATA     auto (default) builds the OSRM graph image only when it is
+#                 missing; 1 forces a rebuild (the first build is ~16 min)
 #   PANEL         1 to build/deploy the panel, 0 to skip it (default: 1)
 #   IMAGES        auto (default) builds only when the sources changed since the
 #                 last build; 0 reuses the images already in kind; 1 forces a
@@ -25,7 +27,7 @@
 #     -> temporal (I05, not implemented yet: skipped with a warning)
 #     -> metrics-server, keda -> scaling
 #     -> kps -> tempo -> otel-collector -> loki -> alloy, obs-extras
-#     -> osrm-prep -> osrm
+#     -> osrm (graph image -> Deployment)
 #     -> services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
 #        (each one waits only for the dependencies that are actually deployed)
 
@@ -42,12 +44,12 @@ OSRM=${OSRM:-1}
 if [ "${NO_OSRM:-}" = 1 ] || [ "${RM_NO_OSRM:-}" = 1 ]; then
   OSRM=0
 fi
+OSRM_DATA=${OSRM_DATA:-auto}
 PANEL=${PANEL:-1}
 IMAGES=${IMAGES:-auto}
 SVC=${SVC:-}
 HELM_TIMEOUT=${HELM_TIMEOUT:-10m}
 SERVICE_WAIT_TIMEOUT=${SERVICE_WAIT_TIMEOUT:-5m}
-OSRM_TIMEOUT=${OSRM_TIMEOUT:-60m}
 
 if [ -z "${KIND_EXPERIMENTAL_PROVIDER:-}" ]; then
   export KIND_EXPERIMENTAL_PROVIDER=$CONTAINER
@@ -149,6 +151,41 @@ images() {
     load_image "ridematching/panel:$IMAGE_TAG"
   fi
   if [ -n "$fp" ]; then printf '%s\n' "$fp" > "$stamp"; fi
+}
+
+# The OSRM graph is expensive to prepare (~16 min) but deterministic, so it is
+# built into an image once and stays in the container runtime cache. The node
+# id + image id stamp keeps the ~1 GB `kind load` from running again while the
+# cluster and the image are unchanged.
+osrm_stamp() { printf '%s/rm-osrm-image.stamp' "$(git rev-parse --git-dir)"; }
+
+osrm_image() {
+  local image="ridematching/osrm-data:$IMAGE_TAG" node img stamp
+  need "$CONTAINER"
+  OSRM_IMAGE_CHANGED=0
+  if [ "$OSRM_DATA" = 1 ] || ! "$CONTAINER" image inspect "$image" >/dev/null 2>&1; then
+    log "image $image (the first build runs the OSRM preparation, ~16 min)"
+    "$CONTAINER" build -t "$image" \
+      --build-arg OSRM_PBF_URL="${OSRM_PBF_URL:-https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf}" \
+      --build-arg OSRM_BBOX="${OSRM_BBOX:--43.80,-23.08,-43.09,-22.74}" \
+      deploy/osrm
+    OSRM_IMAGE_CHANGED=1
+  fi
+  if ! kind get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+    log "image $image built (cluster $KIND_CLUSTER not running: not loaded)"
+    return
+  fi
+  node=$("$CONTAINER" inspect --format '{{.Id}}' "${KIND_CLUSTER}-control-plane" 2>/dev/null || echo unknown)
+  img=$("$CONTAINER" image inspect --format '{{.Id}}' "$image" 2>/dev/null || echo unknown)
+  stamp=$(osrm_stamp)
+  if [ "$OSRM_IMAGE_CHANGED" = 0 ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$node $img" ]; then
+    log "image $image already loaded in kind"
+    return
+  fi
+  log "loading $image into kind"
+  load_image "$image"
+  printf '%s %s\n' "$node" "$img" > "$stamp"
+  OSRM_IMAGE_CHANGED=1
 }
 
 helm_up() { # name chart namespace [helm flags...]
@@ -289,13 +326,23 @@ osrm_deploy() {
     log "osrm: skipped (OSRM=0)"
     return
   fi
+  osrm_image
   log "osrm"
-  kubectl create configmap osrm-scripts -n rm \
-    --from-file=prep.sh=deploy/osrm/prep.sh --dry-run=client -o yaml | kubectl apply -f -
-  kubectl apply -f deploy/osrm/pvc.yaml
-  apply_job deploy/osrm/prep-job.yaml rm osrm-prep "$OSRM_TIMEOUT"
-  kubectl apply -f deploy/osrm/osrm.yaml
+  # The manifest carries the default tag; render the configured IMAGE_TAG.
+  sed "s|ridematching/osrm-data:dev|ridematching/osrm-data:$IMAGE_TAG|" deploy/osrm/osrm.yaml \
+    | kubectl apply -f -
+  if [ "$OSRM_IMAGE_CHANGED" = 1 ]; then
+    kubectl -n rm rollout restart deploy/osrm
+  fi
   kubectl -n rm rollout status deploy/osrm --timeout=5m
+  # The graph used to be prepared into a PVC by a Job (I09); it now lives in
+  # the image, so drop the leftovers of the old setup.
+  if kubectl -n rm get pvc osrm-data >/dev/null 2>&1; then
+    log "removing the old osrm-prep Job and osrm-data PVC (graph now in the image)"
+    kubectl -n rm delete job osrm-prep --ignore-not-found
+    kubectl -n rm delete pvc osrm-data --wait=false
+    kubectl -n rm delete configmap osrm-scripts --ignore-not-found
+  fi
 }
 
 # Applies the local Ingress objects (*.rm.local; hostnames printed by `hosts`).
@@ -471,7 +518,6 @@ down() {
     log "removing manifests"
     kubectl delete -f deploy/infra/postgres/postgres.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/osrm --ignore-not-found --wait=false 2>/dev/null || true
-    kubectl -n rm delete configmap osrm-scripts --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/infra/redpanda/topics-job.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/helm/scaling/processor.yaml -f deploy/helm/scaling/worker.yaml --ignore-not-found --wait=false 2>/dev/null || true
     kubectl delete -f deploy/kind/ingress.yaml --ignore-not-found --wait=false 2>/dev/null || true
@@ -561,6 +607,13 @@ case "${1:-}" in
   deploy)   deploy ;;
   down)     down ;;
   images)   images ;;
+  osrm-image)
+    osrm_image
+    if [ "$OSRM_IMAGE_CHANGED" = 1 ] && kubectl -n rm get deploy/osrm >/dev/null 2>&1; then
+      kubectl -n rm rollout restart deploy/osrm
+      kubectl -n rm rollout status deploy/osrm --timeout=5m
+    fi
+    ;;
   repos)    repos ;;
   forwards) forwards ;;
   hosts)    hosts ;;

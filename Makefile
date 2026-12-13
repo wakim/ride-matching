@@ -7,19 +7,22 @@ PKGS  ?= ./...
 KIND_CLUSTER ?= rm
 CONTAINER    ?= $(shell command -v docker >/dev/null 2>&1 && echo docker || echo podman)
 IMAGE_TAG    ?= dev
-# make up OSRM=0 skips the heavy OSRM preparation; NO_OSRM=1 (or RM_NO_OSRM=1)
-# is the legacy alias.
+# make up OSRM=0 skips the OSRM image and deployment; NO_OSRM=1 (or
+# RM_NO_OSRM=1) is the legacy alias.
 OSRM         ?= 1
 NO_OSRM      ?=
+# make up OSRM_DATA=1 rebuilds the cached OSRM graph image (the first build
+# runs the ~16 min preparation; later builds reuse the image layers).
+OSRM_DATA    ?=
 # make up PANEL=0 skips the panel image/release.
 PANEL        ?= 1
 # IMAGES=auto (default) rebuilds only when something changed since the last
 # build; IMAGES=0 reuses the images in kind, IMAGES=1 forces a rebuild.
 IMAGES       ?=
-export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM PANEL IMAGES
+export KIND_CLUSTER CONTAINER IMAGE_TAG OSRM NO_OSRM OSRM_DATA PANEL IMAGES
 
 .PHONY: lint test test-int build tidy fmt docker cluster up up-ci deploy down cluster-delete
-.PHONY: images forwards hosts osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
+.PHONY: images osrm-image forwards hosts osrm-smoke e2e chaos-valkey chaos-worker chaos-relay
 
 lint:
 	golangci-lint run $(PKGS)
@@ -71,6 +74,11 @@ cluster-delete:
 # Builds the Go service and panel images and loads them into kind.
 images:
 	bash deploy/kind/dev.sh images
+
+# Builds (and loads, when the cluster is up) the OSRM graph image. The first
+# build runs the ~16 min preparation (deploy/osrm/README.md).
+osrm-image:
+	bash deploy/kind/dev.sh osrm-image
 
 # Port-forwards from deploy/kind/README.md (Ctrl+C to stop).
 forwards:
