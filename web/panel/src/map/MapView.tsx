@@ -240,8 +240,12 @@ export function MapView() {
       // Shows (and keeps following) the popup of the driver highlighted from an
       // offer card. A plain hover popup is never stolen back.
       syncDriverPopup = (force = false) => {
-        const next = useRidesFeatureStore.getState().highlightedDriverId
-        if (!force && next === popupDriverId) return
+        const rides = useRidesFeatureStore.getState()
+        const next = rides.highlightedDriverId
+        // While the driver is followed its popup belongs to the car: keep it
+        // alive on every refresh, even if a hover replaced or dismissed it.
+        const following = next !== null && rides.followDriverId === next
+        if (!force && next === popupDriverId && !following) return
         const changed = next !== popupDriverId
         popupDriverId = next
         if (next === null) {
@@ -250,9 +254,9 @@ export function MapView() {
         }
         // On position refreshes only follow a popup that is still pinned: a
         // hover popup (or one dismissed by mouseleave) must not be resurrected.
-        if (!changed && !popupPinned) return
+        if (!changed && !popupPinned && !following) return
         const id = `driver:${next}`
-        if (!changed && popupEntityId !== null && popupEntityId !== id) return
+        if (!changed && popupEntityId !== null && popupEntityId !== id && !following) return
         const feature = buildEntities(usePanelStore.getState()).features.find(
           (item) => item.id === id,
         )
@@ -323,6 +327,10 @@ export function MapView() {
           if (map) map.getCanvas().style.cursor = 'pointer'
         })
         map.on('mousemove', layer, (event) => {
+          // While following, the pinned popup belongs to the followed car: a
+          // hover must not replace it (the replacement would be unpinned and
+          // vanish on mouseleave).
+          if (useRidesFeatureStore.getState().followDriverId !== null) return
           const feature = event.features?.[0] as
             | { properties: EntityProperties; geometry: { coordinates: [number, number] } }
             | undefined
