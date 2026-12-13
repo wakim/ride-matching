@@ -8,7 +8,8 @@ import type { OfferState } from '~/lib/reconcile'
 import { haversine } from '~/lib/geo'
 import { usePanelStore } from '~/lib/store'
 import { useCountdown } from './countdown'
-import { notifyError, notifyUnexpected } from './feedback'
+import { Dialog } from './dialog'
+import { failureText, notifyError, notifyUnexpected } from './feedback'
 import { useFocusEntity } from './map-overlay'
 import { useRidesFeatureStore } from './store'
 import { acceptOffer, rejectOffer } from './server'
@@ -18,6 +19,8 @@ const BAR_WIDTHS = ['w-full', 'w-3/4', 'w-1/2', 'w-1/4', 'w-0'] as const
 
 export function OfferCard({ offer }: { offer: OfferState }) {
   const [pending, setPending] = useState<'accept' | 'reject' | null>(null)
+  const [rejectOpen, setRejectOpen] = useState(false)
+  const [rejectError, setRejectError] = useState<string | null>(null)
   const ride = usePanelStore((state) => state.rides[offer.ride_id])
   const car = usePanelStore((state) => state.positions[`driver:${offer.driver_id}`])
   const isDriverFollowed = useRidesFeatureStore(
@@ -37,7 +40,8 @@ export function OfferCard({ offer }: { offer: OfferState }) {
     distanceM === undefined ? '—' : `${Math.round(distanceM)} m from pickup`
   const barWidth = BAR_WIDTHS[Math.min(4, Math.floor((1 - countdown.progress) * 5))]
 
-  async function respond(kind: 'accept' | 'reject'): Promise<void> {
+  /** Returns null on success, or the error text to keep visible in the reject dialog. */
+  async function respond(kind: 'accept' | 'reject'): Promise<string | null> {
     const short = `${offer.ride_id.slice(0, 8)}…:${seq}`
     const context = `${kind === 'accept' ? 'Accept' : 'Reject'} offer ${short}`
     setPending(kind)
@@ -49,14 +53,25 @@ export function OfferCard({ offer }: { offer: OfferState }) {
           : await rejectOffer({ data: input })
       if (result.ok) {
         toast.success(`${kind === 'accept' ? 'Accepted' : 'Rejected'} offer ${short}`)
-        return
+        return null
       }
       notifyError(context, result)
+      return failureText(result)
     } catch (error) {
       notifyUnexpected(context, error)
+      return error instanceof Error ? error.message : String(error)
     } finally {
       setPending(null)
     }
+  }
+
+  async function confirmReject(): Promise<void> {
+    const failure = await respond('reject')
+    if (failure === null) {
+      setRejectOpen(false)
+      return
+    }
+    setRejectError(failure)
   }
 
   const busy = pending !== null
@@ -120,11 +135,62 @@ export function OfferCard({ offer }: { offer: OfferState }) {
             className="flex-1"
             disabled={disabled}
             title={countdown.expiring ? 'Offer expired' : undefined}
-            onClick={() => void respond('reject')}
+            onClick={() => {
+              setRejectError(null)
+              setRejectOpen(true)
+            }}
           >
-            <X /> {pending === 'reject' ? 'sending…' : 'Reject'}
+            <X /> Reject
           </Button>
         </div>
+
+        <Dialog
+          open={rejectOpen}
+          onClose={() => {
+            if (pending === null) setRejectOpen(false)
+          }}
+          title="Reject offer"
+          description="The offer leaves this matching round. The ride keeps looking for a driver."
+        >
+          <div className="flex flex-col gap-2 text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5">
+              <span className="text-muted-foreground">Driver</span>
+              <span className="font-mono">driver {offer.driver_id}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5">
+              <span className="text-muted-foreground">Offer</span>
+              <span className="font-mono">{offer.id}</span>
+            </div>
+
+            {rejectError && (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/50 bg-destructive/10 px-2 py-1.5 text-destructive"
+              >
+                {rejectError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={pending !== null}
+                onClick={() => setRejectOpen(false)}
+              >
+                Keep
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={pending !== null}
+                onClick={() => void confirmReject()}
+              >
+                {pending === 'reject' ? 'Rejecting…' : 'Reject offer'}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
       </CardContent>
     </Card>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Copy, ExternalLink, Flag, MapPin, Play, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '~/components/ui/badge'
@@ -10,7 +10,8 @@ import type { RideState } from '~/lib/reconcile'
 import { usePanelStore } from '~/lib/store'
 import { cn } from '~/lib/utils'
 import { isTerminal, validActions, type RideAction } from './actions'
-import { notifyError, notifyUnexpected } from './feedback'
+import { Dialog } from './dialog'
+import { failureText, notifyError, notifyUnexpected } from './feedback'
 import { cancelRide, completeRide, markArrived, setRideMode, startRide } from './server'
 import { useRidesFeatureStore } from './store'
 
@@ -45,6 +46,129 @@ export function formatBRL(cents: number): string {
   )
 }
 
+/** Preset reasons of the cancel dialog; `Other` needs the free-text field. */
+const CANCEL_REASONS = ['Passenger no-show', 'Wrong pickup point', 'Driver requested', 'Other'] as const
+type CancelReason = (typeof CANCEL_REASONS)[number]
+
+function CancelRideDialog({
+  ride,
+  open,
+  onClose,
+}: {
+  ride: RideState
+  open: boolean
+  onClose: () => void
+}) {
+  const [preset, setPreset] = useState<CancelReason | null>(null)
+  const [other, setOther] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Every opening starts from a clean form.
+  useEffect(() => {
+    if (!open) return
+    setPreset(null)
+    setOther('')
+    setPending(false)
+    setError(null)
+  }, [open])
+
+  const shortId = ride.id.slice(0, 8)
+  const context = `Ride ${shortId}…`
+  // The payload reason is the preset label, or the free text for `Other`.
+  const reason = preset === 'Other' ? other.trim() : (preset ?? '')
+  const canSubmit = preset !== null && reason.length > 0 && !pending
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (!canSubmit) return
+    setPending(true)
+    setError(null)
+    try {
+      const response = await cancelRide({ data: { rideId: ride.id, reason } })
+      if (!response.ok) {
+        setError(failureText(response))
+        notifyError(context, response)
+        return
+      }
+      toast.success('Canceled')
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      notifyUnexpected(context, err)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={() => {
+        if (!pending) onClose()
+      }}
+      title="Cancel ride"
+      description={
+        <>
+          Ride <span className="font-mono">{shortId}…</span> · passenger {ride.passenger_id}
+        </>
+      }
+    >
+      <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-3 text-xs">
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1 text-muted-foreground">Reason (required)</legend>
+          {CANCEL_REASONS.map((label) => (
+            <label
+              key={label}
+              className="flex cursor-pointer items-center gap-2 rounded-md border px-2 py-1.5 has-[:checked]:border-primary has-[:checked]:bg-accent"
+            >
+              <input
+                type="radio"
+                name="cancel-reason"
+                value={label}
+                checked={preset === label}
+                onChange={() => setPreset(label)}
+                className="accent-primary"
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+
+        {preset === 'Other' && (
+          <textarea
+            value={other}
+            onChange={(event) => setOther(event.target.value)}
+            rows={3}
+            required
+            autoFocus
+            placeholder="Describe the reason"
+            className="w-full resize-none rounded-md border bg-transparent px-2 py-1.5 text-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+        )}
+
+        {error && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/50 bg-destructive/10 px-2 py-1.5 text-destructive"
+          >
+            {error}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={onClose}>
+            Back
+          </Button>
+          <Button type="submit" variant="destructive" size="sm" disabled={!canSubmit}>
+            {pending ? 'Canceling…' : 'Cancel ride'}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 function useSecondsSince(timestamp: string): number {
   const [now, setNow] = useState(() => serverNow())
   useEffect(() => {
@@ -62,6 +186,7 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
   const isHighlighted = useRidesFeatureStore((state) => state.highlightedRideId === ride.id)
   const ageSeconds = useSecondsSince(ride.created_at)
   const [inflight, setInflight] = useState<RideAction | 'mode' | null>(null)
+  const [cancelOpen, setCancelOpen] = useState(false)
 
   const statusRef = useRef(ride.status)
   useEffect(() => {
@@ -89,14 +214,7 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
   const shortId = ride.id.slice(0, 8)
   const context = `Ride ${shortId}…`
 
-  async function run(action: RideAction): Promise<void> {
-    let reason: string | undefined
-    if (action === 'cancel') {
-      const answer = window.prompt('Reason for cancellation', 'cancelado pelo operador')
-      if (answer === null) return
-      reason = answer
-    }
-
+  async function run(action: Exclude<RideAction, 'cancel'>): Promise<void> {
     setInflight(action)
     try {
       if (action === 'finish') {
@@ -106,17 +224,6 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
           return
         }
         toast.success(`Ride finished: ${formatBRL(response.data.fare_cents)}`)
-        return
-      }
-      if (action === 'cancel') {
-        const response = await cancelRide({
-          data: { rideId: ride.id, reason: reason ?? 'cancelado pelo operador' },
-        })
-        if (!response.ok) {
-          notifyError(context, response)
-          return
-        }
-        toast.success('Canceled')
         return
       }
       const response =
@@ -223,6 +330,10 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
                 title={availability.enabled ? label : (availability.reason ?? label)}
                 onClick={(event) => {
                   event.stopPropagation()
+                  if (key === 'cancel') {
+                    setCancelOpen(true)
+                    return
+                  }
                   void run(key)
                 }}
               >
@@ -232,6 +343,8 @@ export function RideRow({ ride, finished = false }: { ride: RideState; finished?
           })}
         </div>
       )}
+
+      <CancelRideDialog ride={ride} open={cancelOpen} onClose={() => setCancelOpen(false)} />
     </div>
   )
 }
