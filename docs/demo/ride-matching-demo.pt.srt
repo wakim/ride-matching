@@ -1,0 +1,51 @@
+1
+00:00:04,800 --> 00:00:12,250
+Uma frota simulada de motoristas e passageiros circula pelo Rio de Janeiro.
+
+2
+00:00:13,200 --> 00:00:20,650
+Peça uma corrida pelo painel: escolha um passageiro e um destino.
+
+3
+00:00:21,600 --> 00:00:25,450
+A Ride API inicia um workflow no Temporal e busca motoristas próximos.
+
+4
+00:00:26,000 --> 00:00:31,850
+A oferta chega ao painel do motorista em tempo real, com contagem regressiva.
+
+5
+00:00:32,400 --> 00:00:38,250
+O aceite é protegido por fencing no Postgres: só um motorista vence a corrida.
+
+6
+00:00:38,800 --> 00:00:44,650
+Acompanhe a corrida: embarque, viagem em andamento e conclusão.
+
+7
+00:00:45,200 --> 00:00:51,050
+O simulador conduz carros e passageiros pelas ruas do Rio.
+
+8
+00:00:51,600 --> 00:00:56,450
+Invariantes e cenários mantêm o fluxo correto sob falhas.
+
+9
+00:00:57,000 --> 00:00:59,700
+Comandos vão para o Temporal. Fatos vão para o Kafka.
+
+10
+00:00:59,800 --> 00:01:02,900
+Postgres decide, Valkey acelera, o Temporal se lembra.
+
+11
+00:01:03,400 --> 00:01:07,300
+Grafana: cada serviço expõe métricas Prometheus.
+
+12
+00:01:07,800 --> 00:01:11,700
+Redpanda Console: os tópicos de eventos e localizações das corridas.
+
+13
+00:01:12,200 --> 00:01:16,100
+Temporal UI: cada corrida é um workflow com updates, timers e atividades.

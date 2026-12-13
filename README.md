@@ -7,6 +7,27 @@ Study project: an Uber-style rideshare system, small enough to fit on a laptop, 
 - Each ride is a Temporal workflow; Postgres decides who gets the driver (fencing token); Kafka carries positions and events.
 - Everything runs in a local kind cluster, with Helm, HPA, KEDA, Prometheus, Grafana and OpenTelemetry.
 
+## Demo
+
+An 81-second walkthrough of the features, with PT/EN subtitles: [docs/demo/ride-matching-demo.mp4](docs/demo/ride-matching-demo.mp4). The subtitles are also available separately: [EN](docs/demo/ride-matching-demo.en.srt), [PT](docs/demo/ride-matching-demo.pt.srt).
+
+| Time | Scene |
+|---|---|
+| 00:00 | Title |
+| 00:04 | Live map: the simulated fleet moving through Rio |
+| 00:12 | Requesting a ride from the panel |
+| 00:21 | Matching: rounds, candidates and offers |
+| 00:25 | The offer arriving in real time, with countdown |
+| 00:32 | Accepting: fencing token, one driver wins |
+| 00:38 | Ride in progress: pickup, trip, completion |
+| 00:44 | The simulator driving cars and passengers |
+| 00:51 | Scenarios and tests (invariants) |
+| 00:56 | Architecture overview |
+| 01:03 | Metrics in Grafana |
+| 01:07 | Events in Redpanda Console |
+| 01:11 | Workflows in the Temporal UI |
+| 01:16 | Closing |
+
 ## Where to start
 
 | You are… | Read |
@@ -14,6 +35,7 @@ Study project: an Uber-style rideshare system, small enough to fit on a laptop, 
 | A human wanting to understand the system | [docs/architecture.html](docs/architecture.html) (open it in the browser) and [docs/architecture.md](docs/architecture.md) |
 | An agent about to implement something | [AGENTS.md](AGENTS.md), then [TODO.md](TODO.md), then your task file in `tasks/` |
 | Someone who needs an exact format | [docs/contracts/](docs/contracts/) (source of truth for names, payloads, keys and tables) |
+| Someone who just wants to see it | [docs/demo/ride-matching-demo.mp4](docs/demo/ride-matching-demo.mp4) |
 
 ## Documentation structure
 
@@ -27,6 +49,10 @@ docs/
   architecture.md         architecture in text, with the reasoning
   decisions.md            architecture decisions (short ADRs)
   conventions.md          repository layout, Go, tests, observability, Git
+  demo/
+    ride-matching-demo.mp4  walkthrough of the features, 81 s, PT/EN subtitles
+    ride-matching-demo.en.srt
+    ride-matching-demo.pt.srt
   contracts/
     config.md             environment variables, ports, service names
     events.md             envelope and payloads of ride-events and locations
