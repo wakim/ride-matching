@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
-import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
+import type { LayerSpecification, Map as MapLibreMap, PaddingOptions } from 'maplibre-gl'
 import type { LatLng } from '~/lib/contracts'
 import { haversine, parseEntityId, toLngLat } from '~/lib/geo'
 import { usePanelStore } from '~/lib/store'
@@ -10,6 +10,35 @@ import { useRidesFeatureStore } from './store'
 
 /** The car route is refetched only after the car moved this far. */
 const ROUTE_REFRESH_M = 150
+
+/** Padding that leaves the fitted target spanning 80% of the map (10% per side). */
+function fitPadding(map: MapLibreMap): PaddingOptions {
+  const { clientWidth, clientHeight } = map.getContainer()
+  return {
+    top: clientHeight * 0.1,
+    bottom: clientHeight * 0.1,
+    left: clientWidth * 0.1,
+    right: clientWidth * 0.1,
+  }
+}
+
+/** Bounding box of [lng, lat] points, in MapLibre's order. */
+function boundsOf(points: [number, number][]): [[number, number], [number, number]] {
+  let minLng = Infinity
+  let minLat = Infinity
+  let maxLng = -Infinity
+  let maxLat = -Infinity
+  for (const [lng, lat] of points) {
+    if (lng < minLng) minLng = lng
+    if (lat < minLat) minLat = lat
+    if (lng > maxLng) maxLng = lng
+    if (lat > maxLat) maxLat = lat
+  }
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ]
+}
 
 const SOURCE_ID = 'ride-overlay'
 const LINE_LAYER_ID = 'ride-overlay-line'
@@ -336,9 +365,11 @@ export function MapOverlay() {
     }
   }, [map, target])
 
-  // Refit only when the selection target changes, not on every event.
+  // Refit only when the selection target changes, not on every event. Route
+  // readiness is part of the key so the fit wraps the real road geometry once
+  // OSRM answers (the straight line is fitted until then).
   const selectionKey = selection
-    ? `${selection.passengerId}:${selection.dest ? `${selection.dest.lat},${selection.dest.lng}` : 'pickup'}`
+    ? `${selection.passengerId}:${selection.dest ? `${selection.dest.lat},${selection.dest.lng}` : 'pickup'}:${selection.route ? 'route' : 'line'}`
     : null
   useEffect(() => {
     if (!map) return
@@ -347,27 +378,19 @@ export function MapOverlay() {
       useRidesFeatureStore.getState().clearCarFocus()
       const a = toLngLat(selection.pickup)
       if (!selection.dest) {
-        map.easeTo({ center: a, zoom: Math.max(map.getZoom(), 14), duration: 400 })
+        map.easeTo({ center: a, zoom: Math.max(map.getZoom(), 15), duration: 400 })
         return
       }
       const b = toLngLat(selection.dest)
-      const bounds: [[number, number], [number, number]] = [
-        [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
-        [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
-      ]
-      map.fitBounds(bounds, { padding: 90, maxZoom: 14, duration: 500 })
+      const points = selection.route?.coordinates.length ? selection.route.coordinates : [a, b]
+      map.fitBounds(boundsOf(points), { padding: fitPadding(map), duration: 500 })
       return
     }
     if (!ride) return
     // Highlighting a ride refits the map; drop the car focus.
     useRidesFeatureStore.getState().clearCarFocus()
-    const a = toLngLat(ride.pickup)
-    const b = toLngLat(ride.dest)
-    const bounds: [[number, number], [number, number]] = [
-      [Math.min(a[0], b[0]), Math.min(a[1], b[1])],
-      [Math.max(a[0], b[0]), Math.max(a[1], b[1])],
-    ]
-    map.fitBounds(bounds, { padding: 90, maxZoom: 14, duration: 500 })
+    const bounds = boundsOf([toLngLat(ride.pickup), toLngLat(ride.dest)])
+    map.fitBounds(bounds, { padding: fitPadding(map), duration: 500 })
   }, [map, selectionKey, rideId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return null
