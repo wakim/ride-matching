@@ -2,7 +2,7 @@
 
 JSON UTF-8. Errors always as `{"error": "<codigo>", "message": "<texto>"}`. Optional fields omitted when absent. Go types in `internal/contracts/api`.
 
-Generic errors valid on any route: `401 unauthorized` (no token or invalid), `403 forbidden` (wrong role), `400 invalid_query`, `404 not_found`, `503 dependency_unavailable` (Temporal, Postgres or Valkey down).
+Generic errors valid on any route: `401 unauthorized` (no token or invalid), `403 forbidden` (wrong role), `400 invalid_query`, `404 not_found`, `503 dependency_unavailable` (Temporal, Postgres or Valkey down), plus `429 rate_limited` and `503 overloaded` from the rate limiter (see below).
 
 ## Authentication (dev)
 
@@ -96,6 +96,16 @@ Server → client:
 ## Worker (`worker`, admin)
 
 `POST /debug/pause` `{"seconds": 35}` (1–60) → `204` (only `DEV_MODE=true`). Stores `debug:pause_until_ms` in Valkey, so it applies to all pods. See `temporal.md#debug-pause`.
+
+## Rate limiting and backpressure (`rideapi`, `gateway`, `ingest`)
+
+The public HTTP servers apply a token bucket per identity and a bounded number of concurrent requests per pod (knobs and defaults in `config.md`). The identity is the dev token subject (`ops`, `driver:N`, `passenger:N`) when a valid `Authorization: Bearer` is present, otherwise the client IP of `RemoteAddr`. Limits are per pod, not distributed.
+
+- Over the bucket rate: `429` `rate_limited` with `Retry-After: <seconds>`, `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
+- Over the in-flight limit: `503` `overloaded` with `Retry-After: 1`.
+- `/healthz` and `/metrics` are exempt.
+
+Metrics: `rm_http_rate_limited_total{service,route,reason}` (`reason` is `rate` or `inflight`; `route` is the ServeMux pattern, or `unmatched` when the request was rejected before routing) and `rm_http_inflight{service}`.
 
 ## Chaos (outside the APIs)
 

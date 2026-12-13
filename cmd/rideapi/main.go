@@ -51,9 +51,6 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("rideapi: RIDE_ID_NAMESPACE: %w", err)
 	}
-	if err := reader.Err(); err != nil {
-		return err
-	}
 
 	secret := []byte(cfg.DevJWTSecret)
 	if len(secret) == 0 {
@@ -63,6 +60,14 @@ func run() error {
 		if _, err := rand.Read(secret); err != nil {
 			return fmt.Errorf("rideapi: random dev secret: %w", err)
 		}
+	}
+
+	limits, err := httpx.LoadLimitConfig(reader, secret)
+	if err != nil {
+		return err
+	}
+	if err := reader.Err(); err != nil {
+		return err
 	}
 
 	logger := logx.New(cfg.ServiceName, cfg.LogLevel, os.Stdout)
@@ -136,7 +141,7 @@ func run() error {
 	})
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           apiServer.Handler(),
+		Handler:           httpx.Limit(limits, admin.Registerer, apiServer.Handler()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      writeTimeout,

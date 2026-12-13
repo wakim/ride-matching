@@ -42,6 +42,10 @@ func run() error {
 	reader := config.NewReader()
 	maxBatch := reader.Int("INGEST_MAX_BATCH", defaultMaxBatch)
 	registryURL := reader.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
+	limits, err := httpx.LoadLimitConfig(reader, []byte(cfg.DevJWTSecret))
+	if err != nil {
+		return err
+	}
 	if err := reader.Err(); err != nil {
 		return err
 	}
@@ -100,7 +104,8 @@ func run() error {
 	metrics := ingest.NewMetrics(admin.Registerer)
 	mux := http.NewServeMux()
 	producer := kafkax.NewValidatingBatchProducer(ingest.NewKafkaProducer(cl), registry, logger)
-	mux.Handle("/v1/locations", ingest.NewHandler(producer, maxBatch, metrics, logger))
+	mux.Handle("/v1/locations", httpx.Limit(limits, admin.Registerer,
+		ingest.NewHandler(producer, maxBatch, metrics, logger)))
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,

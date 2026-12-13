@@ -47,6 +47,10 @@ func run() error {
 	}
 	allowedOrigins := r.String("GATEWAY_ALLOWED_ORIGINS", originsDefault)
 	registryURL := r.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
+	limits, err := httpx.LoadLimitConfig(r, []byte(cfg.DevJWTSecret))
+	if err != nil {
+		return err
+	}
 	if err := r.Err(); err != nil {
 		return err
 	}
@@ -125,7 +129,7 @@ func run() error {
 		Log:            logger,
 	})
 	mux := http.NewServeMux()
-	mux.Handle("GET /ws", http.HandlerFunc(ws.ServeWS))
+	mux.Handle("GET /ws", httpx.Limit(limits, admin.Registerer, http.HandlerFunc(ws.ServeWS)))
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           httpx.Middleware(cfg.ServiceName, admin.Registerer, mux),
