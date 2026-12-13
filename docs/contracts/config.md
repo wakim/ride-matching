@@ -81,7 +81,7 @@ Service-specific:
 | simulator | `OSRM_URL` | `http://osrm.rm.svc:5000` | |
 | simulator | `INGEST_URL` | `http://ingest.rm.svc:8080` | |
 | simulator | `RIDEAPI_URL` | `http://rideapi.rm.svc:8080` | read-only on restart |
-| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://gateway.rm.local/ws`; `OSRM_URL` `http://osrm.rm.svc:5000` | |
+| panel | `RIDEAPI_URL`, `GATEWAY_WS_URL`, `SIMULATOR_URL`, `WORKER_ADMIN_URL`, `OSRM_URL` | internal URLs above; public `GATEWAY_WS_URL` `ws://localhost:18083/ws` (gateway port-forward; `ws://gateway.rm.local/ws` with the ingress); `OSRM_URL` `http://osrm.rm.svc:5000` | |
 
 ## Scaling (KEDA and HPA)
 

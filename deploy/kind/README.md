@@ -116,8 +116,10 @@ The Ingress hostnames (`deploy/kind/ingress.yaml`) are:
 | redpanda.rm.local | redpanda-console:8080 |
 
 Add them to the hosts file once with `make hosts` (administrator/sudo). The
-panel is served at `http://panel.rm.local`; its `GATEWAY_WS_URL` is
-`ws://gateway.rm.local/ws`, so the browser also needs the gateway entry.
+panel is served at `http://panel.rm.local`. Its `GATEWAY_WS_URL` is
+`ws://localhost:18083/ws` by default (the gateway port-forward from
+`make forwards`), so the panel also works at `http://localhost:3000` without
+hosts entries; with the Ingress set it to `ws://gateway.rm.local/ws`.
 
 `make forwards` remains as a fallback (the E2E defaults still use the local
 ports). A Service that does not exist or has no ready endpoints is skipped:
