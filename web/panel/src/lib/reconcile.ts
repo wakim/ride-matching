@@ -3,6 +3,7 @@ import type {
   Envelope,
   LatLng,
   OfferView,
+  Phase,
   PositionItem,
   Positions,
   RideStatus,
@@ -402,4 +403,33 @@ export function applyPositions(state: PanelState, message: Positions): PanelStat
 /** True while a passenger is waiting for a car (for the map's red colour). */
 export function isWaiting(status: RideStatus): boolean {
   return WAITING.includes(status)
+}
+
+/**
+ * Phase of the assigned car implied by the ride status: it drives to the
+ * passenger until the trip starts, then carries them to the destination.
+ */
+export function phaseForRide(status: RideStatus): Phase | undefined {
+  if (status === 'ASSIGNED' || status === 'ARRIVED') return 'pickup'
+  if (status === 'IN_PROGRESS') return 'trip'
+  return undefined
+}
+
+/**
+ * Active ride of a driver, used when a position arrives without ride_id/phase
+ * (e.g. right after the simulator restarts). A driver has at most one active
+ * ride; if the store is inconsistent, the most advanced status wins.
+ */
+export function activeRideForDriver(
+  rides: Record<string, RideState>,
+  driverId: number,
+): { rideId: string; phase: Phase } | undefined {
+  const byPriority: RideStatus[] = ['IN_PROGRESS', 'ARRIVED', 'ASSIGNED']
+  for (const status of byPriority) {
+    const ride = Object.values(rides).find(
+      (candidate) => candidate.driver_id === driverId && candidate.status === status,
+    )
+    if (ride) return { rideId: ride.id, phase: phaseForRide(status) ?? 'pickup' }
+  }
+  return undefined
 }

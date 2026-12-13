@@ -71,6 +71,8 @@ export interface RidesFeatureState {
   focusCar: (driverId: number, rideId: string, phase: Phase) => void
   /** Clears the car focus and its follow. */
   clearCarFocus: () => void
+  /** Updates the focused phase from the ride status (the position may not carry it). */
+  setFocusedPhase: (rideId: string, phase: Phase) => void
   beginCarRoute: (rideId: string, origin: LatLng, target: LatLng) => void
   setCarRoute: (rideId: string, origin: LatLng, target: LatLng, route: RoutePreview) => void
   setRideRoute: (rideId: string, route: RoutePreview) => void
@@ -229,6 +231,13 @@ export const useRidesFeatureStore = create<RidesFeatureState>((set) => ({
   clearCarFocus: () => {
     set({ focusedCar: null, followDriverId: null, highlightedDriverId: null })
   },
+
+  setFocusedPhase: (rideId, phase) =>
+    set((state) =>
+      state.focusedCar?.rideId === rideId && state.focusedCar.phase !== phase
+        ? { focusedCar: { ...state.focusedCar, phase } }
+        : state,
+    ),
 
   beginCarRoute: (rideId, origin, target) =>
     set((state) =>

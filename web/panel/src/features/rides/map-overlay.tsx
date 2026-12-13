@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { LayerSpecification, Map as MapLibreMap, PaddingOptions } from 'maplibre-gl'
 import type { LatLng } from '~/lib/contracts'
 import { haversine, parseEntityId, toLngLat } from '~/lib/geo'
+import { phaseForRide } from '~/lib/reconcile'
 import { usePanelStore } from '~/lib/store'
 import { useMapInstance } from '~/map/map-context'
 import { getRoute } from '~/server/functions'
@@ -245,6 +246,14 @@ export function MapOverlay() {
       useRidesFeatureStore.getState().clearCarFocus()
     }
   }, [focusedRideStatus])
+
+  // The ride status advances the phase (pickup → trip) even when the car
+  // position does not carry it, e.g. right after a simulator restart.
+  useEffect(() => {
+    if (!focusedRideId || !focusedRideStatus) return
+    const phase = phaseForRide(focusedRideStatus)
+    if (phase) useRidesFeatureStore.getState().setFocusedPhase(focusedRideId, phase)
+  }, [focusedRideId, focusedRideStatus])
 
   // Whole-ride route (pickup → destination): refetched when the ride changes.
   const focusedRideVersion = focusedRide?.version ?? null

@@ -1,7 +1,7 @@
 import type { LayerSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import { driverColor, passengerColor } from '~/lib/colors'
 import type { DriverStatus, Phase } from '~/lib/contracts'
-import { isWaiting, type PanelState } from '~/lib/reconcile'
+import { activeRideForDriver, isWaiting, type PanelState } from '~/lib/reconcile'
 import { parseEntityId } from '~/lib/geo'
 
 export const ENTITY_SOURCE_ID = 'entities'
@@ -60,11 +60,20 @@ export function buildEntities(state: PanelState): EntityCollection {
     } catch {
       continue
     }
-    const ride = item.ride_id ? state.rides[item.ride_id] : undefined
-    const status: DriverStatus | undefined =
-      kind === 'driver' ? state.driverStatus[num] : undefined
-    const phase: Phase | undefined = item.phase
     const isDriver = kind === 'driver'
+    // The position may not carry the ride yet (e.g. right after the simulator
+    // restarts): fall back to the active ride the panel knows for this car.
+    let rideId = item.ride_id ?? ''
+    let phase: Phase | undefined = item.phase
+    if (isDriver && (!rideId || !phase)) {
+      const inferred = activeRideForDriver(state.rides, num)
+      if (inferred) {
+        rideId = inferred.rideId
+        phase = inferred.phase
+      }
+    }
+    const ride = rideId ? state.rides[rideId] : undefined
+    const status: DriverStatus | undefined = isDriver ? state.driverStatus[num] : undefined
     const waiting = !isDriver && Object.values(state.rides).some(
       (candidate) => candidate.passenger_id === num && isWaiting(candidate.status),
     )
@@ -84,7 +93,7 @@ export function buildEntities(state: PanelState): EntityCollection {
         heading: item.heading,
         speed_kmh: item.speed_kmh,
         status: status ?? (waiting ? 'REQUESTED' : 'AVAILABLE'),
-        ride_id: item.ride_id ?? '',
+        ride_id: rideId,
         phase: phase ?? '',
       },
     })
