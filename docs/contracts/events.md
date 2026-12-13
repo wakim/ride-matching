@@ -2,6 +2,8 @@
 
 Go types in `internal/contracts/events`. Optional fields are **omitted** when absent (`omitempty`), never `null`. Timestamps in Unix milliseconds (`*_ms`) or RFC 3339 UTC (`*_at`). Coordinates in WGS84 decimal degrees.
 
+The JSON Schemas `schemas/locations-value.json` and `schemas/ride-events-value.json` mirror this document field by field and are registered in the Redpanda Schema Registry (`kafka.md`). Change this document and the schema files together.
+
 ## `LatLng`
 
 ```json

@@ -1,6 +1,6 @@
 # Contract: Kafka
 
-Broker: Redpanda (Kafka API). Go client: `franz-go`. Encoding: JSON UTF-8 (no schema registry).
+Broker: Redpanda (Kafka API). Go client: `franz-go`. Encoding: JSON UTF-8, validated against the Redpanda Schema Registry ([Schemas](#schemas)).
 
 ## Topics
 
@@ -11,6 +11,22 @@ Broker: Redpanda (Kafka API). Go client: `franz-go`. Encoding: JSON UTF-8 (no sc
 | `ride-events.dlq` | 1 | `ride_id` | 7 days | any consumer of `ride-events` | manual inspection |
 
 Creation: Helm Job/hook with `rpk topic create` (task I02). No service creates topics automatically (`auto_create_topics_enabled=false`).
+
+## Schemas
+
+Redpanda Schema Registry (Confluent-compatible API, port 8081) validates the JSON values of both domain topics.
+
+| Subject | Schema file | Topic |
+|---|---|---|
+| `locations-value` | `schemas/locations-value.json` | `locations` |
+| `ride-events-value` | `schemas/ride-events-value.json` | `ride-events` |
+
+- Both files are JSON Schema 2020-12 and mirror `events.md` field by field. **The schema files and `events.md` must change together**; the contracts remain the source of truth.
+- `SCHEMA_REGISTRY_URL` (default `http://redpanda.rm-infra.svc:8081`) points at the registry. An empty value disables validation; the documented default is enabled.
+- At boot every producer/consumer service compiles the embedded schemas and registers both subjects with compatibility `BACKWARD`: `POST /subjects/<subject>/versions` (idempotent: a 409 means the schema already exists) followed by `GET /subjects/<subject>/versions/latest` for the id. Restarts re-register the same content.
+- Before producing, `ingest`, `relay` and `simulator` validate the record. An invalid `locations` record is counted and dropped; an invalid `ride-events` record is sent to `ride-events.dlq` with an `error` header.
+- After decoding, `processor`, `gateway` and `simulator` validate the record. An invalid `ride-events` record follows the bad-message path (DLQ with an `error` header); an invalid `locations` record is counted and dropped, exactly like a record that does not decode.
+- Metrics: `rm_kafka_schema_invalid_total{service,topic}` and `rm_kafka_schema_registered{subject}` (the `service` label is added by the admin registry).
 
 ## Headers
 
@@ -37,5 +53,5 @@ Creation: Helm Job/hook with `rpk topic create` (task I02). No service creates t
 Rules:
 
 - Every consumer of `ride-events` deduplicates by `event_id` (an in-memory LRU of 10,000 ids is enough) and ignores events with `version` ≤ the last seen for that `ride_id`.
-- Message that does not decode: consumers of `ride-events` send to `ride-events.dlq` with header `error`; the processor only logs and increments `rm_processor_bad_messages_total` (no DLQ for `locations`).
+- Message that does not decode or does not match the value schema: consumers of `ride-events` send to `ride-events.dlq` with header `error`; the processor only logs and increments `rm_processor_bad_messages_total` (no DLQ for `locations`).
 - KEDA: `maxReplicaCount` of any consumer in a shared group = 12.

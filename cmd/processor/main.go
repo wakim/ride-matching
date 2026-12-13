@@ -15,6 +15,7 @@ import (
 	"ridematching/internal/location"
 	"ridematching/internal/platform/config"
 	"ridematching/internal/platform/httpx"
+	"ridematching/internal/platform/kafkax"
 	"ridematching/internal/platform/logx"
 	"ridematching/internal/platform/otelx"
 	"ridematching/internal/platform/valkeyx"
@@ -30,6 +31,11 @@ func main() {
 func run() error {
 	cfg, err := config.Load("processor")
 	if err != nil {
+		return err
+	}
+	reader := config.NewReader()
+	registryURL := reader.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
+	if err := reader.Err(); err != nil {
 		return err
 	}
 
@@ -71,6 +77,12 @@ func run() error {
 		return fmt.Errorf("processor: trip handler: %w", err)
 	}
 
+	schemaMetrics := kafkax.NewSchemaMetrics(admin.Registerer)
+	registry, err := kafkax.NewRegistry(sigCtx, registryURL, schemaMetrics, log)
+	if err != nil {
+		return err
+	}
+
 	metrics := location.NewMetrics(admin.Registerer)
 	p, err := location.New(location.Options{
 		Brokers:     cfg.KafkaBrokers,
@@ -78,6 +90,7 @@ func run() error {
 		Topic:       events.TopicLocations,
 		ResetOffset: kgo.NewOffset().AtEnd(),
 		Trip:        tripHandler,
+		Schema:      registry,
 	}, vk, metrics, log)
 	if err != nil {
 		return err

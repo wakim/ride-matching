@@ -46,6 +46,7 @@ func run() error {
 		originsDefault = "*"
 	}
 	allowedOrigins := r.String("GATEWAY_ALLOWED_ORIGINS", originsDefault)
+	registryURL := r.String("SCHEMA_REGISTRY_URL", kafkax.DefaultSchemaRegistryURL)
 	if err := r.Err(); err != nil {
 		return err
 	}
@@ -97,10 +98,16 @@ func run() error {
 		},
 	})
 
+	schemaMetrics := kafkax.NewSchemaMetrics(admin.Registerer)
+	registry, err := kafkax.NewRegistry(ctx, registryURL, schemaMetrics, logger)
+	if err != nil {
+		return err
+	}
+
 	metrics := gateway.NewMetrics(admin.Registerer)
 	store := gateway.NewStore(staleAfter)
 	hub := gateway.NewHub(store, pushEvery, metrics, logger)
-	consumer := gateway.NewConsumer(cl, store, gateway.NewDedup(dedupSize), hub, metrics, logger)
+	consumer := gateway.NewConsumer(cl, store, gateway.NewDedup(dedupSize), hub, metrics, registry, logger)
 
 	go hub.Run(ctx)
 

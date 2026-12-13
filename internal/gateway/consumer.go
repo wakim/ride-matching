@@ -22,12 +22,13 @@ type Consumer struct {
 	dedup   *Dedup
 	hub     *Hub
 	metrics *Metrics
+	schema  *kafkax.Registry
 	log     *slog.Logger
 }
 
-// NewConsumer creates the Kafka consumer loop.
-func NewConsumer(cl *kgo.Client, store *Store, dedup *Dedup, hub *Hub, metrics *Metrics, log *slog.Logger) *Consumer {
-	return &Consumer{cl: cl, store: store, dedup: dedup, hub: hub, metrics: metrics, log: log}
+// NewConsumer creates the Kafka consumer loop. schema may be nil.
+func NewConsumer(cl *kgo.Client, store *Store, dedup *Dedup, hub *Hub, metrics *Metrics, schema *kafkax.Registry, log *slog.Logger) *Consumer {
+	return &Consumer{cl: cl, store: store, dedup: dedup, hub: hub, metrics: metrics, schema: schema, log: log}
 }
 
 // Run polls until ctx is canceled or the client is closed.
@@ -64,6 +65,11 @@ func (c *Consumer) handleLocation(rec *kgo.Record) {
 		c.log.Warn("bad location record", "error", err)
 		return
 	}
+	if err := c.schema.ValidateLocation(rec.Value); err != nil {
+		c.metrics.BadMessages.WithLabelValues(rec.Topic).Inc()
+		c.log.Warn("location record does not match the schema", "error", err)
+		return
+	}
 	c.store.Upsert(it, time.Now())
 	c.metrics.LocationRecords.Inc()
 }
@@ -71,6 +77,11 @@ func (c *Consumer) handleLocation(rec *kgo.Record) {
 func (c *Consumer) handleRideEvent(rec *kgo.Record) {
 	var env events.Envelope
 	if err := json.Unmarshal(rec.Value, &env); err != nil {
+		c.metrics.RideEvents.WithLabelValues("dlq").Inc()
+		c.sendDLQ(rec, err)
+		return
+	}
+	if err := c.schema.ValidateRideEvent(rec.Value); err != nil {
 		c.metrics.RideEvents.WithLabelValues("dlq").Inc()
 		c.sendDLQ(rec, err)
 		return

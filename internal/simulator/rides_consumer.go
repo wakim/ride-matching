@@ -178,6 +178,11 @@ func (f *RideFollower) enqueueRecord(ctx context.Context, rec *kgo.Record) {
 		f.countEvent(events.EventType("unknown"), "bad_message")
 		return
 	}
+	if err := f.deps.Schema.ValidateRideEvent(rec.Value); err != nil {
+		f.deadLetter(ctx, rec, err)
+		f.countEvent(env.Type, "bad_message")
+		return
+	}
 
 	id, _ := kafkax.Header(rec, events.HeaderEventID)
 	if id == "" {

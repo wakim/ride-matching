@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Envelope",
+  "description": "One record of the ride-events topic. Mirrors docs/contracts/events.md: both change together.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "type", "ride_id", "version", "occurred_at", "payload"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "type": {
+      "type": "string",
+      "enum": [
+        "RideCreated",
+        "DriverOffered",
+        "OfferExpired",
+        "OfferRejected",
+        "DriverAssigned",
+        "DriverArrived",
+        "TripStarted",
+        "TripCompleted",
+        "RideCancelled",
+        "RideModeChanged",
+        "PassengerNoShow",
+        "NoDriverFound",
+        "PaymentCaptured"
+      ]
+    },
+    "ride_id": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "occurred_at": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    { "if": { "properties": { "type": { "const": "RideCreated" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/rideCreated" } } } },
+    { "if": { "properties": { "type": { "const": "DriverOffered" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/driverOffered" } } } },
+    { "if": { "properties": { "type": { "const": "OfferExpired" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/offerExpired" } } } },
+    { "if": { "properties": { "type": { "const": "OfferRejected" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/offerRejected" } } } },
+    { "if": { "properties": { "type": { "const": "DriverAssigned" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/driverAssigned" } } } },
+    { "if": { "properties": { "type": { "const": "DriverArrived" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/driverArrived" } } } },
+    { "if": { "properties": { "type": { "const": "TripStarted" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/tripStarted" } } } },
+    { "if": { "properties": { "type": { "const": "TripCompleted" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/tripCompleted" } } } },
+    { "if": { "properties": { "type": { "const": "RideCancelled" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/rideCancelled" } } } },
+    { "if": { "properties": { "type": { "const": "RideModeChanged" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/rideModeChanged" } } } },
+    { "if": { "properties": { "type": { "const": "PassengerNoShow" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/passengerNoShow" } } } },
+    { "if": { "properties": { "type": { "const": "NoDriverFound" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/noDriverFound" } } } },
+    { "if": { "properties": { "type": { "const": "PaymentCaptured" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/paymentCaptured" } } } }
+  ],
+  "$defs": {
+    "latLng": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lat", "lng"],
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+      }
+    },
+    "rideCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passenger_id", "pickup", "dest"],
+      "properties": {
+        "passenger_id": { "type": "integer", "minimum": 1 },
+        "pickup": { "$ref": "#/$defs/latLng" },
+        "dest": { "$ref": "#/$defs/latLng" }
+      }
+    },
+    "driverOffered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offer_id", "driver_id", "seq", "round", "expires_at", "distance_m"],
+      "properties": {
+        "offer_id": { "type": "string", "minLength": 1 },
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "seq": { "type": "integer", "minimum": 1 },
+        "round": { "type": "integer", "minimum": 1 },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "distance_m": { "type": "number", "minimum": 0 }
+      }
+    },
+    "offerExpired": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offer_id", "driver_id"],
+      "properties": {
+        "offer_id": { "type": "string", "minLength": 1 },
+        "driver_id": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "offerRejected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offer_id", "driver_id"],
+      "properties": {
+        "offer_id": { "type": "string", "minLength": 1 },
+        "driver_id": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "driverAssigned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offer_id", "driver_id", "pickup", "dest"],
+      "properties": {
+        "offer_id": { "type": "string", "minLength": 1 },
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "pickup": { "$ref": "#/$defs/latLng" },
+        "dest": { "$ref": "#/$defs/latLng" }
+      }
+    },
+    "driverArrived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver_id", "at"],
+      "properties": {
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "at": { "$ref": "#/$defs/latLng" }
+      }
+    },
+    "tripStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver_id", "passenger_id", "dest"],
+      "properties": {
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "passenger_id": { "type": "integer", "minimum": 1 },
+        "dest": { "$ref": "#/$defs/latLng" }
+      }
+    },
+    "tripCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver_id", "dist_m", "dur_s", "fare_cents"],
+      "properties": {
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "dist_m": { "type": "number", "minimum": 0 },
+        "dur_s": { "type": "number", "minimum": 0 },
+        "fare_cents": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "rideCancelled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason"],
+      "properties": {
+        "driver_id": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string" }
+      }
+    },
+    "rideModeChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["auto", "manual"] }
+      }
+    },
+    "passengerNoShow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["driver_id"],
+      "properties": {
+        "driver_id": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "noDriverFound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rounds"],
+      "properties": {
+        "rounds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "paymentCaptured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount_cents"],
+      "properties": {
+        "amount_cents": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

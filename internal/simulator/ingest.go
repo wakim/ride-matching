@@ -16,6 +16,7 @@ import (
 
 	"ridematching/internal/contracts/api"
 	"ridematching/internal/contracts/events"
+	"ridematching/internal/platform/kafkax"
 )
 
 const (
@@ -32,13 +33,15 @@ type IngestClient struct {
 	maxBatch int
 	http     *http.Client
 	metrics  *Metrics
+	schema   *kafkax.Registry
 	log      *slog.Logger
 	sampler  *logSampler
 }
 
 // NewIngestClient creates a client for the Ingest base URL. maxBatch caps the
-// items per request (INGEST_MAX_BATCH, default 5000).
-func NewIngestClient(url string, maxBatch int, metrics *Metrics, log *slog.Logger) *IngestClient {
+// items per request (INGEST_MAX_BATCH, default 5000). schema may be nil: when
+// set, items that do not match the locations schema are counted and dropped.
+func NewIngestClient(url string, maxBatch int, metrics *Metrics, schema *kafkax.Registry, log *slog.Logger) *IngestClient {
 	if maxBatch <= 0 {
 		maxBatch = defaultIngestMaxBatch
 	}
@@ -47,14 +50,31 @@ func NewIngestClient(url string, maxBatch int, metrics *Metrics, log *slog.Logge
 		maxBatch: maxBatch,
 		http:     &http.Client{Timeout: ingestRequestTimeout, Transport: otelhttp.NewTransport(http.DefaultTransport)},
 		metrics:  metrics,
+		schema:   schema,
 		log:      log,
 		sampler:  newLogSampler(10 * time.Second),
 	}
 }
 
 // Send delivers items in sub-batches of maxBatch, each one waiting for the
-// response of the previous one.
+// response of the previous one. Items that do not match the locations schema
+// are counted and dropped before sending.
 func (c *IngestClient) Send(ctx context.Context, items []events.LocationItem) error {
+	if c.schema.Enabled() {
+		valid := make([]events.LocationItem, 0, len(items))
+		for _, it := range items {
+			body, err := json.Marshal(it)
+			if err != nil {
+				return fmt.Errorf("simulator: marshal location: %w", err)
+			}
+			if err := c.schema.ValidateLocation(body); err != nil {
+				c.log.Warn("dropping location that does not match the schema", "entity_id", it.EntityID, "err", err)
+				continue
+			}
+			valid = append(valid, it)
+		}
+		items = valid
+	}
 	for start := 0; start < len(items); start += c.maxBatch {
 		end := start + c.maxBatch
 		if end > len(items) {
