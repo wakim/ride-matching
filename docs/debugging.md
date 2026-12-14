@@ -9,8 +9,11 @@ kind cluster. It assumes the stack is up (`make up`) and the hosts entries from
 > alert rules in `deploy/observability/rules/ride-matching.yaml`, the contracts
 > in `docs/contracts/` and the Go source. They were **not executed against a live
 > cluster** while writing this revision, because `grafana.rm.local` did not
-> resolve in the authoring environment. Treat the syntax as repository-verified
-> and confirm result shapes on the running cluster.
+> resolve in the authoring environment. `promtool` is also not installed in the
+> authoring environment, so the PromQL unit tests in
+> `deploy/observability/rules/tests/ride-matching.test.yaml` were not executed.
+> Treat the syntax as repository-verified and confirm result shapes on the
+> running cluster.
 
 ## 1. Get oriented in 5 minutes
 
@@ -18,26 +21,40 @@ kind cluster. It assumes the stack is up (`make up`) and the hosts entries from
 
 | Signal | Path | Store / retention | Main entry point |
 |---|---|---|---|
-| Metrics | Every Go service admin port `:9090`, `/metrics` (OpenMetrics, `rm_*` prefix, label `service`) -> Prometheus; also Redpanda, Valkey, Temporal, Collector, node-exporter, kube-state-metrics | Prometheus, 7d, **no PVC** | Grafana datasource UID `prometheus`; dashboard UIDs `rm-overview`, `rm-matching`, `rm-kafka-lag`, `rm-locks-fence`, `rm-gateway`, `rm-simulator` |
-| Traces | OTel SDK -> Collector -> Tempo; W3C `traceparent` over HTTP and Kafka headers | Tempo, 7d, **no PVC** | Grafana datasource UID `tempo` |
-| Logs | JSON on stdout (`internal/platform/logx`) -> Alloy -> Loki; only low-cardinality labels are indexed (`namespace`, `pod`, `container`, `service`, `level`); `trace_id`, `ride_id`, `driver_id` are structured metadata | Loki, 7d, **no PVC** | Grafana datasource UID `loki`; parse lines with `| json` |
-| Profiles | Admin port `/debug/pprof/` **only when `DEV_MODE=true`** | Per-pod, on demand | `kubectl -n rm port-forward pod/<pod> 9090:9090` + `go tool pprof` |
-| Alerts | `PrometheusRule` `ride-matching` in `rm-obs` | Prometheus/Grafana only; **Alertmanager is disabled** | `ALERTS{alertstate="firing"}` |
+| Metrics | Every Go service admin port `:9090`, `/metrics` (OpenMetrics, `rm_*` prefix, label `service`) -> Prometheus; also Redpanda, Valkey, Temporal, Collector, node-exporter, kube-state-metrics; Alloy log-derived counters `rm_log_lines_total`/`rm_log_errors_total` remote-written to Prometheus | Prometheus, 7d on a 2Gi `local-path` PVC | Grafana datasource UID `prometheus`; dashboard UIDs `rm-overview`, `rm-matching`, `rm-kafka-lag`, `rm-locks-fence`, `rm-gateway`, `rm-simulator`; SLO recording rules `rm:slo_*` |
+| Traces | OTel SDK -> Collector (tail sampling) -> Tempo; W3C `traceparent` over HTTP and Kafka headers | Tempo, 7d on a 1Gi `local-path` PVC; sampled (see §6) | Grafana datasource UID `tempo` |
+| Logs | JSON on stdout (`internal/platform/logx`) -> Alloy -> Loki; only low-cardinality labels are indexed (`namespace`, `pod`, `container`, `service`, `level`); `trace_id`, `ride_id`, `driver_id` are structured metadata | Loki, 7d on a 2Gi `local-path` PVC | Grafana datasource UID `loki`; parse lines with `| json` |
+| Profiles | Pyroscope 2.5.1 (Alloy scrapes Go pprof from admin `:9090` every 30s; only pods with `DEV_MODE=true` answer, currently `rideapi`); per-pod `/debug/pprof/` on admin `:9090` **only when `DEV_MODE=true`** | Pyroscope, 72h on a 2Gi `local-path` PVC | Grafana datasource UID `pyroscope`; Pyroscope UI `http://localhost:4040` via `make forwards` or port-forward `svc/pyroscope 4040:4040`; `go tool pprof` for on-demand |
+| Alerts | `PrometheusRule` `ride-matching` in `rm-obs` (groups `ride-matching` and `ride-matching.slo`) | Prometheus, Grafana and Alertmanager (null receiver: **no external notifications**); Alertmanager UI `http://localhost:9093` via `make forwards` | `ALERTS{alertstate="firing"}`; Alertmanager UI or `kubectl -n rm-obs port-forward svc/kps-alertmanager 9093:9093` |
 | State | Postgres `rm` on `localhost:15432` (`postgres://rm:rm@localhost:15432/rm?sslmode=disable`); Temporal UI `http://temporal.rm.local:8000`; Redpanda Console `http://redpanda.rm.local:8000`; Valkey `valkey.rm-infra.svc:6379` | Postgres/Temporal/Redpanda are sources of truth | SQL / Temporal UI / `rpk` / WebSocket / Valkey (cache only) |
 
 Access:
 
 - Grafana: `http://grafana.rm.local:8000` (`admin/admin`), datasource UIDs
-  `prometheus`, `tempo`, `loki`. Read-only MCP servers (Grafana + Kubernetes)
-  are documented in [docs/mcp.md](mcp.md); when their tools are present in the
-  session, prefer them for querying and pod inspection. Shell/API fallbacks are
-  in the same document.
-- Temporal UI: `http://temporal.rm.local:8000` (namespace `default`).
+  `prometheus`, `tempo`, `loki`, `pyroscope`. Read-only MCP servers for
+  Grafana, Kubernetes, Postgres and Temporal are documented in
+  [docs/mcp.md](mcp.md); when their tools are present in the session, prefer
+  them for querying, pod inspection, read-only SQL and workflow history/search.
+  Kafka has no host-side MCP server (fallback below). Shell/API/psql/rpk
+  fallbacks are in the same document.
+- Alertmanager: `http://localhost:9093` with `make forwards`
+  (`kubectl -n rm-obs port-forward svc/kps-alertmanager 9093:9093` otherwise).
+  It routes everything to the `null` receiver: alerts are visible there and in
+  Prometheus/Grafana, but no external notification leaves the cluster.
+- Pyroscope: UI `http://localhost:4040` with `make forwards`
+  (`kubectl -n rm-obs port-forward svc/pyroscope 4040:4040` otherwise), or
+  Grafana Explore with the `pyroscope` datasource.
+- Temporal UI: `http://temporal.rm.local:8000` (namespace `default`); the
+  read-only `temporal` MCP server needs
+  `kubectl -n rm-infra port-forward svc/temporal-frontend 7233:7233`, and the
+  `state` query remains UI/Temporal CLI only.
 - Redpanda Console: `http://redpanda.rm.local:8000`. Kafka is not reachable
   from the host; use Console or
   `kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk ...`.
 - Panel: `http://panel.rm.local:8000`.
-- Postgres: NodePort on `localhost:15432`; any SQL client, `psql` in examples.
+- Postgres: NodePort on `localhost:15432`; any SQL client, `psql` in
+  examples, or the read-only `postgres` MCP server (DBHub, role `mcp_ro`;
+  see [docs/mcp.md](mcp.md)).
 
 ### The 5-minute loop
 
@@ -57,13 +74,19 @@ Access:
    { span.ride_id = "<ride_id>" }
    ```
    Widen the time range if needed (Tempo keeps 7d; the MCP search defaults to 1h).
+   Tail sampling keeps 100% of error/slow (`>=2s`)/`ride_id` traces and only
+   20% of the rest, with a 10s `decision_wait`; a trace that just ended may not
+   be stored yet, and a missing trace may simply have been sampled (see §4 and
+   §6).
 4. **Read the logs for the same trace or ride:**
    ```logql
    { namespace="rm" } | json | trace_id="<trace_id>"
    { namespace="rm" } | json | ride_id="<ride_id>"
    ```
-5. **Confirm against the source of truth.** Postgres row(s), Temporal workflow
-   `ride-<ride_id>` (query `state`), outbox and offers. Valkey is a cache, not
+5. **Confirm against the source of truth.** Postgres row(s) (`execute_sql` on
+   the `postgres` MCP server, or psql), Temporal workflow `ride-<ride_id>`
+   (`get_workflows`/`get_workflow_history_summary` on the `temporal` MCP
+   server, query `state` in the UI), outbox and offers. Valkey is a cache, not
    a source of truth.
 
 Correlation path:
@@ -85,6 +108,7 @@ Grafana Loki datasource derives a TraceID link from "trace_id":"<hex>" to Tempo.
 | Symptom | First signal | Exact query / command |
 |---|---|---|
 | Anything, first check | Alerts + pods | PromQL `ALERTS{alertstate="firing"}`; `kubectl -n rm get pods -o wide` |
+| SLO burn-rate alert (`RmSlo*`) | `ALERTS` + SLO recording rule | `ALERTS{alertname=~"RmSlo.*"}`; `rm:slo_http_availability:burn_rate1h{service="<svc>"}` (likewise `http_latency`, `ride_completion`) |
 | Ride stuck in a state | Postgres `rides`, then trace | `SELECT id,status,mode,driver_id,fence,version,updated_at FROM rides WHERE id='<ride_id>';` and `{ span.ride_id = "<ride_id>" }` |
 | Ride rejected / no driver | Postgres `rides`/`offers`, matching metrics | Status `NO_DRIVER`; `sum by (result) (increase(rm_worker_offers_total[5m]))`; `sum by (result) (increase(rm_worker_reserve_total[5m]))` |
 | Double-match suspicion | Fence/conflict metrics, then DB invariants | `sum(increase(rm_worker_fence_lost_total[5m]))`; `sum(increase(rm_sim_ride_conflicts_total[10m]))`; active-rides-per-driver SQL |
@@ -95,7 +119,7 @@ Grafana Loki datasource derives a TraceID link from "trace_id":"<hex>" to Tempo.
 | Gateway not pushing to panel | Gateway metrics + WebSocket logs | `sum by (result) (rate(rm_gateway_ride_events_total[1m]))`; `sum by (pod) (rm_gateway_connections)`; `{ namespace="rm", service="gateway" } \|= "websocket"` |
 | DLQ event | Alert/metric, then DLQ tool | `sum(increase(rm_gateway_ride_events_total{result="dlq"}[5m]))`; `make dlq-list LIMIT=20` |
 | Pod crashloop / OOM | kubectl | `kubectl -n rm get pods -o wide`; `kubectl -n rm describe pod <pod>`; `kubectl -n rm logs <pod> --previous --tail=100` |
-| Latency spike | PromQL histogram + exemplar + pprof | `histogram_quantile(0.95, sum by (le, service, route) (rate(rm_http_request_duration_seconds_bucket[5m])))`; click exemplar -> trace; pprof on admin `:9090` |
+| Latency spike | PromQL histogram + exemplar + pprof/Pyroscope | `histogram_quantile(0.95, sum by (le, service, route) (rate(rm_http_request_duration_seconds_bucket[5m])))`; click exemplar -> trace; pprof on admin `:9090` / Pyroscope (§3.11) |
 | What changed since deploy? | Pod ages/events + rollout history | `kubectl -n rm get pods --sort-by=.metadata.creationTimestamp`; `kubectl -n rm rollout history deployment/<svc>`; `kubectl -n rm get events --sort-by=.lastTimestamp` |
 
 ## 3. Recipes
@@ -106,9 +130,11 @@ All SQL examples use:
 psql "postgres://rm:rm@localhost:15432/rm?sslmode=disable"
 ```
 
-Use `SELECT` only. Simulated-clock seconds come from `sim_ts_ms`; `TIME_WARP`
-changes workflow timers when a ride is created (rides in flight keep their
-`Timing`).
+Use `SELECT` only. When the read-only `postgres` MCP server is connected, send
+the same queries to `execute_sql` (role `mcp_ro`, rows capped at 200) and use
+`search_objects` to discover tables/columns; do not use the `rm` owner through
+the agent. Simulated-clock seconds come from `sim_ts_ms`; `TIME_WARP` changes
+workflow timers when a ride is created (rides in flight keep their `Timing`).
 
 ### 3.1 Ride stuck in a state
 
@@ -129,8 +155,11 @@ SELECT event_id, type, version, traceparent IS NOT NULL AS has_traceparent,
 
 Temporal UI: namespace `default`, WorkflowID `ride-<ride_id>`, workflow type
 `RideWorkflow`, query `state` -> `{Status, Sub, Round, CurrentOffer,
-DriverID, Mode}`. Dev search (only when `DEV_MODE=true` on rideapi) can list
-by search attribute:
+DriverID, Mode}`. With the read-only `temporal` MCP server (port-forward 7233,
+see [docs/mcp.md](mcp.md)), use `get_workflows` (`workflow_id:
+"ride-<ride_id>"`), `get_workflow_history_summary` and `get_task_queues`;
+the `state` query remains UI/CLI only. Dev search (only when `DEV_MODE=true`
+on rideapi) can list by search attribute:
 
 ```bash
 curl -sS -H "Authorization: Bearer <ops-token>" \
@@ -360,6 +389,8 @@ Check replicas (KEDA scales processor on lag, max 12):
 ```bash
 kubectl -n rm get pods -l app.kubernetes.io/name=processor -o wide
 kubectl -n rm get scaledobject -o wide
+# Broker-side group offsets/lag (read-only; Kafka has no host MCP server):
+kubectl -n rm-infra exec redpanda-0 -c redpanda -- rpk group describe processor
 ```
 
 Logs:
@@ -430,10 +461,12 @@ Logs:
 (not set by default in `deploy/helm/values/worker.yaml`); it writes
 `debug:pause_until_ms` in Valkey for 1-60 s. Pause blocks `ReserveDriver`
 between the Valkey lock and the Postgres UPDATE. Also check Temporal UI for
-the workflow's pending activity / retry backoff and task queue `ride`. A
-worker pod can be Running while `rm_worker_ready=0` (not registered, or a
-dependency check failing), so check `/readyz` and `kubectl -n rm describe pod`.
-Inspect the workflow:
+the workflow's pending activity / retry backoff and task queue `ride` (or
+the read-only `temporal` MCP tools `get_workflows`,
+`get_workflow_history_summary` and `get_task_queues`; the `state` query is
+still UI/CLI only). A worker pod can be Running while `rm_worker_ready=0`
+(not registered, or a dependency check failing), so check `/readyz` and
+`kubectl -n rm describe pod`. Inspect the workflow:
 
 ```traceql
 { span.workflow_id = "ride-<ride_id>" }
@@ -610,10 +643,11 @@ etc., per service). In-cluster dependencies: Postgres
 `temporal-frontend.rm-infra.svc:7233`, Collector
 `otel-collector.rm-obs.svc:4317`. Pod status metric checks:
 `up{namespace="rm"}` and `rm_worker_ready` for the worker. For observability
-pods, check `kubectl -n rm-obs get pods -o wide` too: restarting Loki, Tempo
-or Prometheus loses history because there is no PVC.
+pods, check `kubectl -n rm-obs get pods -o wide` too. Prometheus, Tempo, Loki
+and Pyroscope use `local-path` PVCs, so data survives a pod restart (up to
+7d retention, Pyroscope 72h) but is lost if the kind cluster is recreated.
 
-### 3.11 Latency spike (pprof + exemplar)
+### 3.11 Latency spike (exemplar + pprof/Pyroscope)
 
 Find the slow symptom with histograms:
 
@@ -656,6 +690,17 @@ Compare with the service logs by `trace_id`:
 ```logql
 { namespace="rm" } | json | trace_id="<trace_id>"
 ```
+
+Continuous profiles (Pyroscope): Alloy scrapes `/debug/pprof/*` from every
+`rm` pod's admin port `:9090` every 30s and writes to Pyroscope (72h
+retention, 2Gi PVC, Grafana datasource UID `pyroscope`). Open Grafana Explore
+with the `pyroscope` datasource (labels `service_name`, `namespace`) or the
+Pyroscope UI at `http://localhost:4040` via `make forwards` (or
+`kubectl -n rm-obs port-forward svc/pyroscope 4040:4040`), pick the service
+and the CPU, memory or goroutine profile over the incident window. Only pods
+with `DEV_MODE=true` answer pprof; currently only `rideapi` does, so other
+services are discovered by Alloy but return 404 until `DEV_MODE=true` (and
+`DEV_JWT_SECRET`) is added to their values.
 
 Profiling on a pod (only when `DEV_MODE=true`; by default only
 `deploy/helm/values/rideapi.yaml` sets `DEV_MODE: "true"`; other services
@@ -705,8 +750,9 @@ service images and rolls out services, leaving infra/observability alone;
 `make up` re-applies everything, including Jobs and Helm releases. If a
 service restarted, compare the new log stream's startup lines (for example
 `worker started`, `relay starting`, `relay: acquired leadership`) with the
-old pod's logs. If observability pods restarted, earlier metrics/traces/logs
-before the restart are gone (no PVC).
+old pod's logs. Observability stores (Prometheus, Tempo, Loki, Pyroscope) sit
+on `local-path` PVCs, so a pod restart keeps earlier data within retention
+(7d; Pyroscope 72h); a cluster recreate (`make down`/`make up`) erases it.
 
 ## 4. Correlation cheat sheet
 
@@ -747,9 +793,13 @@ before the restart are gone (no PVC).
    { span.ride_id = "<ride_id>" && status = error }
    ```
 
-3. If the trace is missing, check the time window (7d retention, 1h default
-   in MCP/Explore), that Tempo/Collector are running, and that the pod had
-   `OTEL_EXPORTER_OTLP_ENDPOINT` configured (default points to
+3. If the trace is missing, first check the sampling policy: the Collector's
+   tail sampling keeps 100% of traces with an error span, duration `>=2s`, or
+   a `ride_id` attribute, and only 20% of the rest, deciding after
+   `decision_wait: 10s`. A missing trace is not proof of a bug—it may have been
+   sampled out or not stored yet. Also check the time window (7d retention, 1h
+   default in MCP/Explore), that Tempo/Collector are running, and that the pod
+   had `OTEL_EXPORTER_OTLP_ENDPOINT` configured (default points to
    `otel-collector.rm-obs.svc:4317`). A log line only has `trace_id` when
    the call had an active OTel span.
 
@@ -805,12 +855,21 @@ selectors above use only `namespace`, `service`, `pod`, `container`,
 | Relay | `rm_relay_is_leader`, `rm_relay_leader_changes_total` (transition), `rm_relay_pending_rows`, `rm_relay_oldest_pending_seconds`, `rm_relay_published_total` (type), `rm_relay_errors_total` (stage), `rm_relay_publish_duration_seconds_bucket` |
 | Gateway | `rm_gateway_connections`, `rm_gateway_connections_total`, `rm_gateway_messages_sent_total` (t), `rm_gateway_client_messages_total` (t, result), `rm_gateway_ride_events_total` (result), `rm_gateway_location_records_total`, `rm_gateway_bad_messages_total` (topic), `rm_gateway_dropped_total` (kind), `rm_gateway_slow_client_closes_total` (reason), `rm_gateway_entities`, `rm_gateway_push_duration_seconds_bucket`, `rm_gateway_push_items_bucket` |
 | Simulator | `rm_sim_entities` (kind, state), `rm_sim_paused`, `rm_sim_tick_seconds_bucket`, `rm_sim_tick_overruns_total`, `rm_sim_ingest_items_total` (result), `rm_sim_ingest_errors_total` (reason), `rm_sim_osrm_seconds_bucket`/`rm_sim_osrm_seconds_count` (endpoint, result), `rm_sim_ride_events_total` (type, result), `rm_sim_rides_tracked` (phase), `rm_sim_ride_conflicts_total`, `rm_sim_recovered_rides` (phase), `rm_sim_recovery_seconds`, `rm_sim_follow_lookup_errors_total` |
+| Log-derived (Alloy -> Prometheus remote-write) | `rm_log_lines_total` (every tailed line), `rm_log_errors_total` (lines with level `ERROR`/`FATAL`); labels inherited from the stream: `namespace`, `pod`, `container`, `service`, `level` (no `trace_id`/`ride_id` labels) |
 
 Useful non-`rm_*` series already used by the dashboards: `up{namespace="rm"}`,
 `redpanda_kafka_consumer_group_lag_sum{redpanda_group=...}`,
 `kube_deployment_status_replicas{namespace="rm"}`,
 `kube_horizontalpodautoscaler_status_desired_replicas{namespace="rm"}`,
 `kube_statefulset_status_replicas{namespace="rm"}`.
+
+SLO recording rules in group `ride-matching.slo`: `rm:slo_http_availability:error_ratio{5m,30m,1h,6h,3d}` and
+`:burn_rate{5m,30m,1h,6h,3d}`, and the same two families for
+`rm:slo_http_latency:*` and `rm:slo_ride_completion:*`, all labeled by
+`service`. Targets over a 28d window: HTTP availability 99.5% (0.5% budget),
+HTTP latency 99% under 500ms (1% budget), ride completion 95% (5% budget).
+Burn-rate thresholds: fast burn > 14.4 on 5m and 1h (critical), slow burn
+> 6 on 30m and 6h (warning), budget exhausted > 1 on 3d (warning).
 
 ### Alert names (`deploy/observability/rules/ride-matching.yaml`)
 
@@ -828,10 +887,26 @@ Useful non-`rm_*` series already used by the dashboards: `up{namespace="rm"}`,
 | `RmFenceLostSpike` | warning | `increase(rm_worker_fence_lost_total[5m]) > 5` |
 | `RmSimConflicts` | critical | `increase(rm_sim_ride_conflicts_total[10m]) > 0` |
 | `RmSimIngestFailing` | warning | `rate(rm_sim_ingest_errors_total[1m]) > 0` for 2m |
+| `RmSloHttpAvailabilityFastBurn` | critical | Availability (non-5xx) burn rate > 14.4x the 0.5% budget on 5m and 1h, per `service` |
+| `RmSloHttpAvailabilitySlowBurn` | warning | Availability burn rate > 6x on 30m and 6h, per `service` |
+| `RmSloHttpAvailabilityBudgetExhausted` | warning | Availability burn rate > 1x on 3d (ticket-level exhaustion), per `service` |
+| `RmSloHttpLatencyFastBurn` | critical | HTTP latency (>500ms) burn rate > 14.4x the 1% budget on 5m and 1h, per `service` |
+| `RmSloHttpLatencySlowBurn` | warning | HTTP latency burn rate > 6x on 30m and 6h, per `service` |
+| `RmSloHttpLatencyBudgetExhausted` | warning | HTTP latency burn rate > 1x on 3d, per `service` |
+| `RmSloRideCompletionFastBurn` | critical | Ride completion (non-`COMPLETED` share of `rm_rides_finished_total`) burn rate > 14.4x the 5% budget on 5m and 1h, per `service` |
+| `RmSloRideCompletionSlowBurn` | warning | Ride completion burn rate > 6x on 30m and 6h, per `service` |
+| `RmSloRideCompletionBudgetExhausted` | warning | Ride completion burn rate > 1x on 3d, per `service` |
 
 Alert annotations are in Portuguese and include `dashboard` links (for example
-`/d/rm-kafka-lag`). Alertmanager is disabled: alerts exist only in Prometheus
-and Grafana; there are no notifications.
+`/d/rm-kafka-lag`, `/d/rm-service-metrics`, `/d/rm-matching`). The
+`ride-matching.slo` group holds 30 recording rules (`rm:slo_*`) and the 9
+`RmSlo*` alerts. Alertmanager is enabled with a `null` receiver: alerts are
+visible in Prometheus, Grafana and the Alertmanager UI
+(`http://localhost:9093` via `make forwards`, or
+`kubectl -n rm-obs port-forward svc/kps-alertmanager 9093:9093`) but no
+external notification leaves the cluster. The PromQL unit tests in
+`deploy/observability/rules/tests/ride-matching.test.yaml` exist but were not
+run here because `promtool` is not installed.
 
 ### Log fields (`internal/platform/logx` and service logs)
 
@@ -866,12 +941,18 @@ connected/disconnected`, `bad location record`, `failed to produce to the DLQ`.
 
 ## 6. Common false leads and limits
 
-- **No PVC on Prometheus, Loki or Tempo.** A pod restart erases that store's
-  history; 7d retention applies only while the component stays up. Missing old
-  data after an `rm-obs` restart is not necessarily a pipeline bug.
-- **Alertmanager is disabled.** Firing alerts are visible in Prometheus and
-  Grafana only; no Slack/email/page exists. A query such as
-  `ALERTS{alertstate="firing"}` or the Grafana alert list is the source.
+- **PVCs survive pod restarts, not cluster deletion.** Prometheus (2Gi),
+  Tempo (1Gi), Loki (2Gi) and Pyroscope (2Gi) use the default `local-path`
+  StorageClass (local-path-provisioner 0.0.39, installed by `dev.sh`);
+  Prometheus/Tempo/Loki keep 7d, Pyroscope 72h. Data lives on the kind node
+  and is lost with the cluster (`make down`), and volume sizes cap it;
+  missing data older than the retention or from before a cluster recreate is
+  expected.
+- **Alertmanager has a null receiver.** It is enabled and the UI is at
+  `http://localhost:9093` via `make forwards` (or port-forward
+  `svc/kps-alertmanager`), but every alert routes to the `null` receiver:
+  no Slack/email/page exists. Use `ALERTS{alertstate="firing"}`, the Grafana
+  alert list or the Alertmanager UI as the source.
 - **Loki labels are only low-cardinality.** Do not filter by
   `{ride_id="..."}` or `{trace_id="..."}` as stream labels; use
   `{namespace="rm", service="..."} | json | ride_id="..."`.
@@ -882,7 +963,8 @@ connected/disconnected`, `bad location record`, `failed to produce to the DLQ`.
   `locations` records have no consume span.
 - **pprof is dev-only and admin-only.** It is registered on admin `:9090`
   only when `DEV_MODE=true`; by default only rideapi has it enabled. A 404 on
-  the public `:8080` port or on a non-DEV_MODE pod is expected. Never enable
+  the public `:8080` port or on a non-DEV_MODE pod is expected, and Alloy's
+  Pyroscope scrape gets 404 from those pods for the same reason. Never enable
   `DEV_MODE` in a shared environment; profiles can leak process memory.
 - **Two different "pauses".** `rm_sim_paused` / `sim:config.paused` pauses
   the simulator; worker debug pause is `debug:pause_until_ms` (set through
@@ -916,10 +998,25 @@ connected/disconnected`, `bad location record`, `failed to produce to the DLQ`.
   simulated positions and durations use `sim_ts_ms`. A ride created before a
   warp change keeps its `Timing`; do not compare wall durations across a warp
   change.
-- **Traces are always sampled** (`ParentBased(AlwaysSample)`), so high-volume
-  location traffic can fill Tempo and retention is 7d with no PVC; a missing
-  trace may simply be aged out or from before a Tempo restart. Search windows
-  in MCP/Grafana default to 1h.
+- **Traces are tail-sampled in the Collector, not dropped by the SDK.** SDK
+  sampling is still `ParentBased(AlwaysSample)`, but the Collector's
+  `tail_sampling` processor (`deploy/observability/otel-collector-values.yaml`)
+  decides after `decision_wait: 10s` and keeps 100% of traces with an error
+  span, duration `>=2s`, or a non-empty `ride_id` attribute, plus only 20% of
+  the rest. A missing trace is not proof of a bug: it may have been sampled out
+  or not stored yet (decision wait + batch). Search windows in MCP/Grafana
+  default to 1h; retention is 7d on a PVC.
+- **Tempo span metrics and service graph only see sampled traces.** The
+  metrics-generator reads stored traces, so error/slow/`ride_id` traces are
+  over-represented and 80% of other traces are missing; counts undercount real
+  traffic and latency/error distributions are skewed. Do not treat those
+  metrics as exact request counts or SLO numbers.
+- **Log-derived counters are not request metrics.** `rm_log_lines_total` and
+  `rm_log_errors_total` come from Alloy's `loki.process` and inherit the
+  stream labels `namespace`, `pod`, `container`, `service`, `level`;
+  they have no `trace_id`/`ride_id` labels, `rm_log_errors_total` counts
+  only `ERROR`/`FATAL` lines, and both are remote-written to Prometheus from
+  Alloy. They are not yet wired into a dashboard or alert rule.
 - **`trace_id` is absent on logs outside a span.** `logx` only adds
   `trace_id`/`span_id` when the context has a valid OTel span; background
   or startup logs may have neither. Use `ride_id`/`driver_id` or the pod
@@ -936,5 +1033,8 @@ connected/disconnected`, `bad location record`, `failed to produce to the DLQ`.
   use the gateway/outbox for delivery truth.
 - **Queries were not live-validated in this revision.** See the verification
   note at the top; especially confirm TraceQL attribute scoping
-  (`span.*`/`resource.*`), exemplar rendering in Grafana, and LogQL JSON
-  filters on the running cluster before relying on exact result counts.
+  (`span.*`/`resource.*`), exemplar rendering in Grafana, LogQL JSON
+  filters, SLO recording-rule series and alert evaluation, and the PVC-backed
+  stores on the running cluster before relying on exact result counts. The
+  `promtool test` cases for the SLO rules have not been run because
+  `promtool` is not installed here.

@@ -1,6 +1,6 @@
 # Observability roadmap for AI agents
 
-How to make the system easier for an AI agent to debug. Roadmap and status tracker: several Phase 0 items and the MCP config have landed in the working tree, and each item marks what is done and what remains. Grounded in what exists today (metrics with exemplars on admin `:9090`, OTLP traces to Tempo, JSON logs via Alloy to Loki, Grafana with `prometheus`/`tempo`/`loki` datasources, dashboards and alert rules in `deploy/observability/`, dev-only pprof, read-only MCP config in `opencode.json` and `docs/mcp.md`) and in the gaps listed below.
+How to make the system easier for an AI agent to debug. Roadmap and status tracker: several Phase 0 items, the MCP config and observability additions have landed in the working tree, and each item marks what is done and what remains. Grounded in what exists today (metrics with exemplars on admin `:9090` and log-derived counters from Alloy on disk-backed Prometheus, OTLP traces through tail-sampled Collector to Tempo, JSON logs via Alloy to Loki, Prometheus/Tempo/Loki/Pyroscope persisted on `local-path` PVCs, Grafana with `prometheus`/`tempo`/`loki`/`pyroscope` datasources, dashboards, alert rules and SLO burn-rate rules in `deploy/observability/`, Alertmanager with a null receiver, Pyroscope continuous profiling from dev-only pprof, read-only MCP config in `opencode.json` and `docs/mcp.md` for Grafana, Kubernetes, Postgres and Temporal) and in the gaps listed below.
 
 ## Goal and principle
 
@@ -17,11 +17,11 @@ Where we stand:
 
 | Signal | Exists | Gap |
 |---|---|---|
-| Metrics | Prometheus (`rm_*`), 7d retention, alert rules, dashboards, HTTP request-duration exemplars carrying `trace_id`, `/metrics` as OpenMetrics | no Grafana exemplar-to-Tempo datasource link yet, no PVC (data lost on pod restart), no SLOs |
-| Traces | OTel to Collector to Tempo, 7d retention, service graph/span metrics, domain attributes and Kafka offsets on produce/consume spans | `AlwaysSample`, no PVC (data lost on pod restart), no tail sampling |
-| Logs | JSON stdout -> Alloy -> Loki, 7d retention, trace correlation, single log path (Collector logs pipeline and `debug` exporter removed) | Loki has no PVC (data lost on pod restart) |
-| Profiles | dev-only pprof on admin `/debug/pprof/*` when `DEV_MODE=true` | no continuous profiling (Pyroscope); pprof off outside `DEV_MODE` |
-| Access | Grafana, Temporal UI, Redpanda Console, `kubectl`, Postgres NodePort; read-only Grafana and Kubernetes MCP documented in `docs/mcp.md` and registered in `opencode.json` (Grafana connected; Kubernetes needs the documented kubeconfig/TOML/RBAC) | Kubernetes MCP not usable until RBAC/kubeconfig/TOML are applied; no Postgres/Kafka/Temporal MCP access, no runbook, no triage script |
+| Metrics | Prometheus (`rm_*`), 7d retention on a 2Gi `local-path` PVC, alert rules (`ride-matching` and `ride-matching.slo`: 30 recording rules, 21 alerts), dashboards, HTTP request-duration exemplars carrying `trace_id`, `/metrics` as OpenMetrics, Alloy log-derived counters `rm_log_lines_total`/`rm_log_errors_total` remote-written to Prometheus, Alertmanager enabled (null receiver, UI on `localhost:9093` via `make forwards`) | no Grafana exemplar-to-Tempo click-through check yet; no SLO dashboard (attainment/remaining budget) and no live verification of SLO rules; log-derived counters not yet dashboarded/alerted; no live verification of PVC survival across restarts |
+| Traces | OTel to Collector with tail sampling to Tempo, 7d retention on a 1Gi `local-path` PVC, service graph/span metrics, domain attributes and Kafka offsets on produce/consume spans | no live verification of sampled volume or trace completeness; Collector keeps 100% of error/slow/`ride_id` traces and 20% of the rest, so Tempo metrics-generator/span metrics only see sampled traces (counts undercount and latency/error distributions are skewed); tail sampling assumes a single Collector replica |
+| Logs | JSON stdout -> Alloy -> Loki, 7d retention on a 2Gi `local-path` PVC, trace correlation, single log path (Collector logs pipeline and `debug` exporter removed), log-derived counters `rm_log_lines_total`/`rm_log_errors_total` (labels `namespace`, `pod`, `container`, `service`, `level`) | log-derived counters not yet dashboarded/alerted and not live-verified; no external notification path (Alertmanager null receiver) |
+| Profiles | Pyroscope 2.5.1 in `rm-obs` (service port 4040, 2Gi PVC, 72h retention), Grafana datasource UID `pyroscope`, Alloy scrapes Go pprof from service pods' admin `:9090` every 30s; dev-only pprof when `DEV_MODE=true` | only `rideapi` sets `DEV_MODE=true`, so other service pods are discovered but their pprof endpoints return 404 until `DEV_MODE` is enabled; no pod-level label or drill-down verification; no span-to-profile links; no live verification |
+| Access | Grafana, Alertmanager UI (9093), Pyroscope UI (4040), Temporal UI, Redpanda Console, `kubectl`, Postgres NodePort 15432; read-only Grafana, Kubernetes, Postgres (DBHub 2.2.0, role `mcp_ro`) and Temporal (`temporal-mcp` v0.0.8, port-forward 7233) MCP documented in `docs/mcp.md` and registered in `opencode.json` (Grafana connected; Kubernetes needs the documented kubeconfig/TOML/RBAC; Postgres/Temporal need the documented manual setup) | Kubernetes MCP not usable until RBAC/kubeconfig/TOML are applied; Postgres/Temporal MCP not live-verified; no Kafka/Redpanda host-side MCP (fallback only, broker not reachable from host); no triage script |
 
 ## Phase 0: make the data answerable
 
@@ -72,7 +72,7 @@ Where we stand:
 - **Files/areas:** `deploy/observability/tempo-values.yaml`, `loki-values.yaml`, `kps-values.yaml`, `deploy/kind/dev.sh` (storage provisioning and disk notes), `deploy/kind/README.md`.
 - **Payoff:** post-restart and day-over-day debugging; agents can read an incident from last week.
 - **Risk:** disk pressure on the kind node; cap retention and PVC sizes, document cleanup (`make down` removes the cluster).
-- **Status:** retention is raised to 7d for Prometheus, Tempo and Loki. No PVC is provisioned yet, so a pod restart still erases data; PVCs, the extended metric retention and the documented disk budget remain.
+- **Status:** `dev.sh` installs `local-path-provisioner` 0.0.39 as the default `local-path` StorageClass; Prometheus (2Gi), Tempo (1Gi) and Loki (2Gi) now use PVCs with 7d retention. PVC sizes and the "lost with the cluster" caveat are documented in `deploy/kind/README.md`. Not yet live-verified that a component restart preserves earlier data, and the disk budget is capped by the PVC sizes but not yet measured against observed usage; metric retention stays 7d (not extended to 15d).
 - **Acceptance:** restarting Loki/Tempo/Prometheus preserves earlier data; a trace and a log line older than 24h are still returned; documented disk budget matches observed usage.
 
 ## Phase 1: remove access friction
@@ -114,6 +114,7 @@ Where we stand:
 - **Files/areas:** `db/` read-only role migration or bootstrap in `deploy/kind/`, `Makefile` targets, `docs/contracts/config.md` and `database.md` notes, runbook.
 - **Payoff:** an agent checks outbox pending rows, fence values, processor/gateway lag and a ride's workflow history without `kubectl exec` or write risk.
 - **Risk:** write access to fence/outbox tables or destructive Kafka commands; enforce read-only credentials and avoid admin tokens.
+- **Status:** Postgres and Temporal read-only MCP access is documented in `docs/mcp.md` and registered in `opencode.json`: Postgres via DBHub 2.2.0 (`@bytebase/dbhub`, read-only role `mcp_ro`, `MCP_POSTGRES_DSN` on `localhost:15432`), Temporal via `temporal-mcp` v0.0.8 (read-only, requires port-forward `7233`). Kafka/Redpanda has no verified host-side MCP server and is documented as CLI/Console/`make dlq-*` fallback only (broker not reachable from host). Role/config provisioning is manual by the operator, the Temporal `state` query remains UI/CLI, and none of this is live-verified yet; Kafka access stays fallback-only.
 - **Acceptance:** an agent shows pending outbox rows for a ride, lag for the `processor` and `gateway-*` groups, and the workflow event history of a ride, with all writes rejected.
 
 ## Phase 2: deepen signal and automate triage
@@ -125,6 +126,7 @@ Where we stand:
 - **Files/areas:** `deploy/observability/` (Pyroscope values, datasource), `deploy/kind/dev.sh`, service `main`/`otelx` profiling init, `docs/conventions.md`.
 - **Payoff:** see which function or lock causes lag or GC pauses, not just that a pod is hot.
 - **Risk:** CPU/memory overhead on a laptop cluster; use low sample rate and per-service enablement.
+- **Status:** Pyroscope 2.5.1 is deployed in `rm-obs` (`deploy/observability/pyroscope-values.yaml`, service port 4040, 2Gi PVC, 72h retention) with Grafana datasource UID `pyroscope`; Alloy scrapes Go pprof profiles from service pods' admin port `:9090` every 30s. Only `rideapi` currently sets `DEV_MODE=true`, so other services' `/debug/pprof/*` return 404 until `DEV_MODE` (and `DEV_JWT_SECRET`) is enabled in their values; profiles carry `service_name`/`namespace` labels but pod-level drill-down and span-to-profile links are not verified. Acceptance (flame graphs for every Go service, live-verified) is not met yet.
 - **Acceptance:** flame graphs for each Go service over the last hour in Grafana, with labels allowing drill-down to one pod.
 
 ### P2.2 SLOs and error budgets (M)
@@ -134,6 +136,7 @@ Where we stand:
 - **Files/areas:** `deploy/observability/rules/ride-matching.yaml`, new dashboard JSON in `deploy/observability/dashboards/`, `deploy/observability/rules/tests/`.
 - **Payoff:** an agent and a human share one severity scale; "is it broken?" becomes a budget lookup.
 - **Risk:** poorly chosen SLOs create noisy alerts; review thresholds with existing E2E/load results before enabling alerts.
+- **Status:** `deploy/observability/rules/ride-matching.yaml` has the `ride-matching.slo` group with 30 recording rules (`rm:slo_http_availability|http_latency|ride_completion:error_ratio` and `:burn_rate` over 5m/30m/1h/6h/3d) and 9 alerts (`RmSloHttpAvailability|HttpLatency|RideCompletion` x `FastBurn`/`SlowBurn`/`BudgetExhausted`). Targets: HTTP availability 99.5%, HTTP latency 99% under 500ms, ride completion 95%, all over 28d. PromQL unit tests are in `deploy/observability/rules/tests/ride-matching.test.yaml` but were not executed because `promtool` is not installed. Alertmanager is now enabled with a null receiver (UI on `localhost:9093` via `make forwards`; no external notifications). Remaining: an SLO dashboard with attainment/error budget, `promtool test` execution and a simulated live failure check.
 - **Acceptance:** dashboard shows attainment and remaining error budget per SLI; rules pass `promtool test` and fire on a simulated failure.
 
 ### P2.3 Sampling strategy (M)
@@ -143,6 +146,7 @@ Where we stand:
 - **Files/areas:** `internal/platform/otelx/otelx.go`, `deploy/observability/otel-collector-values.yaml`, `tempo-values.yaml`, runbook notes on what is guaranteed kept.
 - **Payoff:** traces stay affordable and searchable for failures instead of degrading Tempo for everything.
 - **Risk:** tail sampling needs correct routing and can drop a trace the agent wanted; never sample errors, slow spans or workflow-boundary traces, and document the policy.
+- **Status:** tail sampling is configured in `deploy/observability/otel-collector-values.yaml` with `decision_wait: 10s` and policies keeping 100% of traces with an error span, trace duration `>=2s`, or a non-empty `ride_id` attribute, plus 20% of the rest (`baseline-20-percent`). SDK sampling is unchanged (`ParentBased(AlwaysSample)`), so this only changes what Tempo stores; it assumes the single Collector replica. Consequences: a missing Tempo trace may simply have been sampled out, and Tempo's metrics-generator/span metrics only see sampled traces. The acceptance measurements (span volume drop, forced-error/slow trace completeness) were not live-verified.
 - **Acceptance:** measured span volume drops to the agreed target while a forced error and a slow request still produce complete traces found by `ride_id`.
 
 ### P2.4 Log-based metrics (S)
@@ -152,6 +156,7 @@ Where we stand:
 - **Files/areas:** service instrumentation for new counters, `deploy/observability/loki-values.yaml` (ruler if used), `rules/ride-matching.yaml`, dashboards.
 - **Payoff:** previously invisible failures become SLO inputs and alertable signals.
 - **Risk:** brittle regexes and label cardinality explosion; prefer code counters over parsing, cap label values.
+- **Status:** Alloy's `loki.process` emits `rm_log_lines_total` (every tailed line) and `rm_log_errors_total` (lines whose level is `ERROR`/`FATAL`) with labels inherited from the stream (`namespace`, `pod`, `container`, `service`, `level`; no `trace_id`/`ride_id`) and remote-writes them to Prometheus at `http://kps-prometheus.rm-obs.svc:9090/api/v1/write`. Remaining: expose at least one of them on a dashboard and alert rule, and live-verify metric names and labels.
 - **Acceptance:** at least one new log-derived or explicit counter appears on a dashboard and alert rule with no high-cardinality labels.
 
 ### P2.5 Cost and retention budget (S)
@@ -161,6 +166,7 @@ Where we stand:
 - **Files/areas:** `deploy/observability/*-values.yaml`, `deploy/kind/README.md`, runbook.
 - **Payoff:** the stack stays usable during long test sessions; agents do not hit timeouts from an overloaded observability namespace.
 - **Risk:** trimming too aggressively loses evidence; budget must follow the success measurements below.
+- **Status:** PVC sizes and retention caps are fixed in the values files (Prometheus 2Gi/7d, Tempo 1Gi/7d, Loki 2Gi/7d, Pyroscope 2Gi/72h) and documented in `deploy/kind/README.md`; no measured resource/disk budget table or usage check yet.
 - **Acceptance:** budget table published; observed memory, CPU and disk stay inside it; retention limits enforced in config.
 
 ### P2.6 Agent triage script (L)

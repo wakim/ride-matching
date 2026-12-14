@@ -68,4 +68,4 @@ docs/
 
 ## Stack
 
-Go 1.27 · Kafka (Redpanda) · Valkey 9 · Temporal · Postgres 19 · TanStack Start (React) · Tailwind CSS · shadcn/ui · MapLibre GL · OSRM · kind · Helm · HPA · KEDA · Prometheus · Grafana · OpenTelemetry · Tempo · Loki · Alloy · k6
+Go 1.27 · Kafka (Redpanda) · Valkey 9 · Temporal · Postgres 19 · TanStack Start (React) · Tailwind CSS · shadcn/ui · MapLibre GL · OSRM · kind · Helm · HPA · KEDA · Prometheus · Grafana · Alertmanager · OpenTelemetry · Tempo · Loki · Pyroscope · Alloy · k6
