@@ -1,0 +1,34 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "grafana": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "mcp-grafana",
+          "--disable-write",
+          "--disable-api",
+          "--usage-stats=disabled"
+        ],
+        "environment": {
+          "GRAFANA_URL": "http://grafana.rm.local:8000",
+          "GRAFANA_SERVICE_ACCOUNT_TOKEN": "{env:GRAFANA_SERVICE_ACCOUNT_TOKEN}"
+        },
+        "protocol": "legacy"
+      },
+      "kubernetes": {
+        "type": "local",
+        "command": [
+          "uvx",
+          "--from",
+          "kubernetes-mcp-server",
+          "kubernetes-mcp-server",
+          "--config",
+          "{env:USERPROFILE}/.config/opencode/mcp/kubernetes-mcp-server.toml"
+        ],
+        "protocol": "legacy"
+      }
+    }
+  }
+}

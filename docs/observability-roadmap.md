@@ -1,0 +1,191 @@
+# Observability roadmap for AI agents
+
+How to make the system easier for an AI agent to debug. Roadmap and status tracker: several Phase 0 items and the MCP config have landed in the working tree, and each item marks what is done and what remains. Grounded in what exists today (metrics with exemplars on admin `:9090`, OTLP traces to Tempo, JSON logs via Alloy to Loki, Grafana with `prometheus`/`tempo`/`loki` datasources, dashboards and alert rules in `deploy/observability/`, dev-only pprof, read-only MCP config in `opencode.json` and `docs/mcp.md`) and in the gaps listed below.
+
+## Goal and principle
+
+**Goal:** an agent that has never seen this cluster can answer "which ride failed, why, on which pod, and which dependency caused it" in a few minutes, using typed tools and the same data humans use.
+
+**Principle:** agents need low-friction, typed access to good data. MCP is access, not data. Wiring an MCP server to spans that lack `ride_id` or to a dead-end pipeline only makes bad data faster to reach. Phase 0 fixes the data before Phase 1 opens the doors.
+
+Two rules follow from this:
+
+- **Data first, access second.** Every work item must make an answer possible without a human reading logs; MCP servers, runbooks and scripts only remove the friction of reaching it.
+- **Read-only by default.** Agents get read access (query, logs, events, histories, read-only SQL). Mutations stay with humans and with the existing `make chaos-*` / `make dlq-replay` targets.
+
+Where we stand:
+
+| Signal | Exists | Gap |
+|---|---|---|
+| Metrics | Prometheus (`rm_*`), 7d retention, alert rules, dashboards, HTTP request-duration exemplars carrying `trace_id`, `/metrics` as OpenMetrics | no Grafana exemplar-to-Tempo datasource link yet, no PVC (data lost on pod restart), no SLOs |
+| Traces | OTel to Collector to Tempo, 7d retention, service graph/span metrics, domain attributes and Kafka offsets on produce/consume spans | `AlwaysSample`, no PVC (data lost on pod restart), no tail sampling |
+| Logs | JSON stdout -> Alloy -> Loki, 7d retention, trace correlation, single log path (Collector logs pipeline and `debug` exporter removed) | Loki has no PVC (data lost on pod restart) |
+| Profiles | dev-only pprof on admin `/debug/pprof/*` when `DEV_MODE=true` | no continuous profiling (Pyroscope); pprof off outside `DEV_MODE` |
+| Access | Grafana, Temporal UI, Redpanda Console, `kubectl`, Postgres NodePort; read-only Grafana and Kubernetes MCP documented in `docs/mcp.md` and registered in `opencode.json` (Grafana connected; Kubernetes needs the documented kubeconfig/TOML/RBAC) | Kubernetes MCP not usable until RBAC/kubeconfig/TOML are applied; no Postgres/Kafka/Temporal MCP access, no runbook, no triage script |
+
+## Phase 0: make the data answerable
+
+### P0.1 Domain attributes on spans (M) — done (working tree)
+
+- **Problem:** traces show service, HTTP route and latency, but not which ride, driver or offer a span belongs to, nor the Kafka partition/offset. An agent cannot start from a `ride_id`.
+- **Change:** add `ride_id`, `driver_id`, `offer_id`, `event_id`, `workflow_id`, `update_id` and Kafka `topic`/`partition`/`offset` to the relevant spans and link errors to the domain IDs. Keep them off Prometheus labels and off high-volume location-tick spans unless sampled.
+- **Files/areas:** `internal/platform/otelx` (attribute helpers), `internal/platform/kafkax` (consume/produce spans with topic/partition/offset), `internal/platform/temporalx`, span creation in `internal/ride`, `internal/location`, `internal/gateway`, `internal/relay`.
+- **Payoff:** Tempo search by `ride_id` returns the whole ride across services; failures carry the entities needed to reproduce.
+- **Risk:** attribute cardinality grows Tempo index size; avoid adding attributes to per-position spans for every driver. The location processor currently emits one `processor.trip.apply` span per location item, so tick traffic increases span volume; see P2.3.
+- **Status:** domain attributes are implemented across ride activities, location processor, Kafka produce/consume, relay, gateway and rideapi; pgx spans carry `db.operation` and `db.namespace`.
+- **Acceptance:** a TraceQL query `{ span.ride_id = "<id>" }` returns spans from Ride API, worker, processor, gateway and relay for one ride, with Kafka offsets on produce/consume spans; processor per-item span volume is checked against the P2.3 sampling target.
+
+### P0.2 Metric exemplars to traces (S) — partially done (working tree)
+
+- **Problem:** a latency spike on a dashboard is a dead end; you cannot click through to the slow request's trace.
+- **Change:** attach the active `trace_id` as an exemplar on `rm_http_request_duration_seconds`, Kafka/batch duration and workflow activity histograms; configure the Prometheus datasource with `exemplarTraceIdDestinations` pointing at Tempo.
+- **Files/areas:** `internal/platform/httpx` middleware, service metric registration in `internal/*`, `deploy/observability/kps-values.yaml` (datasource config).
+- **Payoff:** Grafana histogram spike to exact trace in one click, no manual time-range search.
+- **Risk:** exemplars are dropped if metrics pass through the Collector or remote-write without exemplar support; verify on native scrape.
+- **Status:** HTTP request-duration exemplars carry `trace_id` and `/metrics` is served as OpenMetrics. Remaining: Prometheus datasource `exemplarTraceIdDestinations` link to Tempo, exemplars on Kafka/batch/activity histograms if still needed, and the Grafana click-through check.
+- **Acceptance:** a Grafana panel shows exemplar dots on request latency and clicking one opens the corresponding Tempo trace.
+
+### P0.3 Dev-only pprof on admin port (S) — done (working tree)
+
+- **Problem:** services are distroless and expose only `/healthz`, `/readyz`, `/metrics`, so CPU or goroutine blowups during lag cannot be inspected.
+- **Change:** mount `/debug/pprof/*` on the admin mux only when `DEV_MODE=true`; document the port-forward command. Keep it off the public service port.
+- **Files/areas:** `internal/platform/httpx` (`Admin`), `internal/platform/config`, `docs/contracts/config.md` (note the endpoint), `deploy/kind/README.md` or runbook.
+- **Payoff:** immediate goroutine, heap and CPU profiles for a stuck pod.
+- **Risk:** profile endpoints leak memory contents if `DEV_MODE` is enabled in a shared environment; gate strictly and log at startup.
+- **Status:** `Admin.EnableProfiling` mounts `/debug/pprof/*` on the admin mux only when `DEV_MODE=true` (not on the public port); noted in `docs/contracts/config.md`.
+- **Acceptance:** `curl` to `/debug/pprof/goroutine?debug=1` through a port-forward returns data with `DEV_MODE=true`, and 404 with `DEV_MODE=false`.
+
+### P0.4 Collector logs pipeline cleanup (S) — done (working tree)
+
+- **Problem:** the Collector has a `logs` pipeline `otlp -> debug`, a dead end; logs already flow via Alloy to Loki (ADR-11), and a reader may assume OTLP logs are stored.
+- **Change:** remove the unused logs pipeline and the `debug` exporter from the active config, or route OTLP logs to Loki if a service starts sending them. State the single log path in the runbook.
+- **Files/areas:** `deploy/observability/otel-collector-values.yaml`.
+- **Payoff:** no phantom log path; less noise and CPU in the Collector.
+- **Risk:** low; if an app emits OTLP logs later they are dropped, so document the decision.
+- **Status:** the `logs` pipeline and `debug` exporter are removed from `deploy/observability/otel-collector-values.yaml`; the single path is stdout -> Alloy -> Loki.
+- **Acceptance:** Collector starts clean with no dead-end exporter; logs for a known request are still queryable in Loki by `trace_id`.
+
+### P0.5 Retention and persistence (M) — partially done (working tree)
+
+- **Problem:** Tempo and Loki run on `emptyDir` with 24h retention and Prometheus 2d, so a pod restart erases evidence and yesterday's incident cannot be compared with today's.
+- **Change:** add a storage class or hostPath-backed PVCs for Tempo, Loki and Prometheus; raise retention (for example 7d for traces/logs, 15d for metrics) within a documented laptop disk budget. Keep compaction and retention enabled and set volume sizes.
+- **Files/areas:** `deploy/observability/tempo-values.yaml`, `loki-values.yaml`, `kps-values.yaml`, `deploy/kind/dev.sh` (storage provisioning and disk notes), `deploy/kind/README.md`.
+- **Payoff:** post-restart and day-over-day debugging; agents can read an incident from last week.
+- **Risk:** disk pressure on the kind node; cap retention and PVC sizes, document cleanup (`make down` removes the cluster).
+- **Status:** retention is raised to 7d for Prometheus, Tempo and Loki. No PVC is provisioned yet, so a pod restart still erases data; PVCs, the extended metric retention and the documented disk budget remain.
+- **Acceptance:** restarting Loki/Tempo/Prometheus preserves earlier data; a trace and a log line older than 24h are still returned; documented disk budget matches observed usage.
+
+## Phase 1: remove access friction
+
+### P1.1 Grafana MCP, read-only (M) — partially done (config/docs)
+
+- **Problem:** no observability MCP is connected; an agent must hand-craft PromQL, LogQL and TraceQL and HTTP calls to Grafana.
+- **Change:** run `mcp-grafana` (or equivalent) against Grafana with a read-only service account token (Viewer), exposing query, dashboard, alert and datasource tools, no mutation tools. Document connection in the agent setup and runbook.
+- **Files/areas:** new manifest under `deploy/observability/` (or `deploy/kind/`), Grafana service account provisioning in `kps-values.yaml`, MCP client config, runbook.
+- **Payoff:** typed dashboard search, PromQL, LogQL and Tempo queries without guessing URLs or auth.
+- **Risk:** write tools or admin credentials leaking to an agent; disable write tools, use Viewer token, keep the endpoint cluster-local or behind port-forward.
+- **Status:** read-only `mcp-grafana` is registered in `opencode.json` and documented in `docs/mcp.md` (Viewer token, `--disable-write --disable-api`); Grafana MCP is connected. Service-account provisioning in manifests/values and the acceptance checks remain.
+- **Acceptance:** an agent lists dashboards, runs one PromQL, one LogQL and one TraceQL query successfully, and is denied any dashboard/alert mutation.
+
+### P1.2 Kubernetes MCP, read-only (M) — partially done (config/docs)
+
+- **Problem:** pod status, restart counts, events, `kubectl top` and logs are only reachable through shell and a human-crafted `kubectl` context.
+- **Change:** connect a Kubernetes MCP with a dedicated read-only ServiceAccount/ClusterRole: `get/list/watch` on pods, pods/log, events, deployments, statefulsets, replicasets, nodes, metrics; deny secrets, `exec`, create, update, delete. Point it at `kind-rm`.
+- **Files/areas:** new RBAC and manifest under `deploy/observability/` or `deploy/kind/`, MCP client config, runbook.
+- **Payoff:** "which pod restarted, why, and what did it log" becomes a typed call instead of a sequence of shell commands.
+- **Risk:** secrets or env values exposed through describe/list; restrict resources and never grant secret access.
+- **Status:** read-only `kubernetes-mcp-server` is registered in `opencode.json`; `docs/mcp.md` documents the RBAC, kubeconfig and TOML setup. It connects only after those manual steps are applied.
+- **Acceptance:** an agent reports which pod restarted/OOMKilled with events and recent logs, and calls to delete, exec or read Secrets fail.
+
+### P1.3 Debugging runbook for agents (S) — in progress (separate change)
+
+- **Problem:** each failure mode is diagnosed with different tools (Grafana, Temporal UI, Postgres, `rpk`, DLQ Make target) and that knowledge lives in human heads.
+- **Change:** write `docs/observability-runbook.md`: the 5 standard questions, symptoms, exact clicks/queries/MCP calls, expected values and escalation. Cover dashboard UIDs, Loki `| json` filters by `ride_id`/`trace_id`, Tempo TraceQL, workflow history, outbox/fence SQL, consumer lag, `make dlq-list`.
+- **Files/areas:** new `docs/observability-runbook.md`, linked from `README.md` and this document.
+- **Payoff:** an agent follows a deterministic path instead of rediscovering the stack; runbook gaps surface as failed acceptance runs.
+- **Risk:** drift from the cluster; add a check that referenced dashboards, queries and Make targets still exist.
+- **Status:** being written separately as `docs/debugging.md`.
+- **Acceptance:** a context-free agent answers all 5 standard questions using only the runbook within the target times below.
+
+### P1.4 Postgres, Kafka and Temporal access (M)
+
+- **Problem:** Postgres is a NodePort with the application superuser, Kafka only through `kubectl exec redpanda-0 -- rpk` or Console, Temporal only through the UI; each is a separate manual path and none is safe for agents.
+- **Change:** create a read-only Postgres role (`SELECT` on rides, drivers, outbox, and fence columns) and document connection; wrap Kafka reads (consumer-group lag, topic tail, DLQ list) and Temporal reads (workflow history, describe, list) as documented Make targets or read-only MCP tools. Prefer typed MCP tools where an official read-only server exists.
+- **Files/areas:** `db/` read-only role migration or bootstrap in `deploy/kind/`, `Makefile` targets, `docs/contracts/config.md` and `database.md` notes, runbook.
+- **Payoff:** an agent checks outbox pending rows, fence values, processor/gateway lag and a ride's workflow history without `kubectl exec` or write risk.
+- **Risk:** write access to fence/outbox tables or destructive Kafka commands; enforce read-only credentials and avoid admin tokens.
+- **Acceptance:** an agent shows pending outbox rows for a ride, lag for the `processor` and `gateway-*` groups, and the workflow event history of a ride, with all writes rejected.
+
+## Phase 2: deepen signal and automate triage
+
+### P2.1 Continuous profiling with Pyroscope (L)
+
+- **Problem:** pprof is per-pod and manual; sustained CPU, memory and goroutine trends across pods are invisible.
+- **Change:** deploy Pyroscope in `rm-obs` and ship profiles from Go services (SDK push or Alloy ebpf/pull) labeled by service and pod; add a Grafana Pyroscope datasource and optional span-to-profile links.
+- **Files/areas:** `deploy/observability/` (Pyroscope values, datasource), `deploy/kind/dev.sh`, service `main`/`otelx` profiling init, `docs/conventions.md`.
+- **Payoff:** see which function or lock causes lag or GC pauses, not just that a pod is hot.
+- **Risk:** CPU/memory overhead on a laptop cluster; use low sample rate and per-service enablement.
+- **Acceptance:** flame graphs for each Go service over the last hour in Grafana, with labels allowing drill-down to one pod.
+
+### P2.2 SLOs and error budgets (M)
+
+- **Problem:** dashboards and alerts are metric-centric; there is no agreed definition of "healthy" per journey or a budget for judging whether an incident matters.
+- **Change:** define SLIs from existing `rm_*` metrics (ride request success, match latency, geofence-to-Update latency, ride-event delivery, DLQ rate), add recording rules, an SLO dashboard (attainment and remaining budget) and burn-rate alert rules. Start as review-only since Alertmanager is disabled.
+- **Files/areas:** `deploy/observability/rules/ride-matching.yaml`, new dashboard JSON in `deploy/observability/dashboards/`, `deploy/observability/rules/tests/`.
+- **Payoff:** an agent and a human share one severity scale; "is it broken?" becomes a budget lookup.
+- **Risk:** poorly chosen SLOs create noisy alerts; review thresholds with existing E2E/load results before enabling alerts.
+- **Acceptance:** dashboard shows attainment and remaining error budget per SLI; rules pass `promtool test` and fire on a simulated failure.
+
+### P2.3 Sampling strategy (M)
+
+- **Problem:** every service uses `ParentBased(AlwaysSample)`; per-position Kafka traffic and simulator ticks will exceed a single-node Tempo, and retention growth makes it worse.
+- **Change:** keep head sampling for high-volume location/tick traffic at a low fixed ratio, and add tail sampling at the Collector: keep 100% of traces with errors, slow spans or ride lifecycle events, drop the rest after a decision window. Keep trace context propagation intact.
+- **Files/areas:** `internal/platform/otelx/otelx.go`, `deploy/observability/otel-collector-values.yaml`, `tempo-values.yaml`, runbook notes on what is guaranteed kept.
+- **Payoff:** traces stay affordable and searchable for failures instead of degrading Tempo for everything.
+- **Risk:** tail sampling needs correct routing and can drop a trace the agent wanted; never sample errors, slow spans or workflow-boundary traces, and document the policy.
+- **Acceptance:** measured span volume drops to the agreed target while a forced error and a slow request still produce complete traces found by `ride_id`.
+
+### P2.4 Log-based metrics (S)
+
+- **Problem:** some domain failures exist only as log lines (validation rejects, specific activity errors), so they cannot be alerted on or charted without LogQL.
+- **Change:** where a counter is cheap, add an explicit `rm_*` counter in code; only derive metrics from Loki logs (ruler) for the remaining cases, with low-cardinality labels (`service`, `reason`), never `ride_id`.
+- **Files/areas:** service instrumentation for new counters, `deploy/observability/loki-values.yaml` (ruler if used), `rules/ride-matching.yaml`, dashboards.
+- **Payoff:** previously invisible failures become SLO inputs and alertable signals.
+- **Risk:** brittle regexes and label cardinality explosion; prefer code counters over parsing, cap label values.
+- **Acceptance:** at least one new log-derived or explicit counter appears on a dashboard and alert rule with no high-cardinality labels.
+
+### P2.5 Cost and retention budget (S)
+
+- **Problem:** added retention, exemplars, profiles and sampling can silently exceed the laptop's CPU, memory and disk.
+- **Change:** document a per-signal resource and retention budget (Prometheus, Tempo, Loki, Pyroscope, Collector), set explicit limits and scrape/cardinality filters, and add a small check for disk usage and series count.
+- **Files/areas:** `deploy/observability/*-values.yaml`, `deploy/kind/README.md`, runbook.
+- **Payoff:** the stack stays usable during long test sessions; agents do not hit timeouts from an overloaded observability namespace.
+- **Risk:** trimming too aggressively loses evidence; budget must follow the success measurements below.
+- **Acceptance:** budget table published; observed memory, CPU and disk stay inside it; retention limits enforced in config.
+
+### P2.6 Agent triage script (L)
+
+- **Problem:** even with MCP and runbook, every triage repeats the same evidence gathering across Grafana, Kubernetes, Postgres, Kafka and Temporal.
+- **Change:** add a read-only script (or Make target) that takes a `ride_id` or a symptom and returns a single structured report: recent spans, correlated logs, pod state/events, workflow status, outbox/fence rows, consumer lag, DLQ hits and the suspected failing stage. Build it on the MCP tools and SQL from Phase 1, not on a second query layer.
+- **Files/areas:** new `scripts/` entry and `Makefile` target, runbook section, MCP/tool configuration.
+- **Payoff:** one call produces the evidence bundle; triage time and missed steps drop; output is stable for tests.
+- **Risk:** brittle APIs or duplicated logic; keep queries thin, reuse runbook queries, fail loudly on missing access.
+- **Acceptance:** given a ride stuck in matching, a stuck outbox and a gateway DLQ case, the script identifies the failing stage and evidence in each without manual steps.
+
+## How we measure success
+
+Time an agent with no prior context to answer the 5 standard questions using only the runbook and MCP tools. Baseline today is measured manually once before Phase 1; targets are after Phase 1, tightened after Phase 2.
+
+| # | Question | Today | Target | Evidence it must cite |
+|---|---|---|---|---|
+| 1 | Which rides are failing or stalled right now? | manual dashboards and SQL | < 2 min | PromQL/LogQL result or SQL rows with `ride_id` |
+| 2 | Why did ride X fail or stall? | manual trace and log hunt | < 3 min | trace span with error or stage, matching logs |
+| 3 | Which pod/instance handled it? | `kubectl` and Grafana guesswork | < 1 min | pod name from trace resource or logs |
+| 4 | Which dependency caused it (Postgres, Valkey, Kafka, Temporal, OSRM)? | experience and cross-checking | < 2 min | dependency span, latency, lag or fence/outbox evidence |
+| 5 | Is it new or ongoing since a deploy? | compare by hand | < 2 min | time series or event timeline around rollout |
+
+Secondary measures: number of tool calls and hand-written queries per answer (should fall after Phase 1), share of questions answered without shell access, and count of runbook gaps found per trial. Any trial that exceeds target creates a work item in the relevant phase.
+
+## Out of scope
+
+No code, manifests, contracts or Makefile changes in this document. Each work item should become its own task with its own acceptance check; contract changes (`docs/contracts/config.md`, attribute names, new endpoints) must land in the same PR as the code that needs them.
