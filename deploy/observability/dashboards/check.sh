@@ -6,7 +6,7 @@
 #   - valid JSON;
 #   - uid starts with "rm-" and is unique across the dashboards;
 #   - id is null (no numeric id exported from an instance);
-#   - every datasource uid is prometheus, ${datasource} or tempo (the
+#   - every datasource uid is prometheus, ${datasource}, tempo or loki (the
 #     built-in "-- Grafana --" annotation datasource is ignored);
 #   - every rm_* metric used in an expression is listed in metrics.txt.
 set -euo pipefail
@@ -40,7 +40,7 @@ for f in ./*.json; do
   fi
 
   bad_ds="$(jq -r '.. | objects | select(has("datasource")) | .datasource | select(type == "object" and .type != "grafana") | .uid // empty' "$f" \
-    | sort -u | grep -Ev '^(prometheus|\$\{datasource\}|tempo)$' || true)"
+    | sort -u | grep -Ev '^(prometheus|\$\{datasource\}|tempo|loki)$' || true)"
   if [ -n "$bad_ds" ]; then
     echo "$f: unexpected datasource uid(s):" >&2
     printf '  %s\n' $bad_ds >&2

@@ -11,6 +11,7 @@ rm_gateway_push_items_bucket
 rm_gateway_ride_events_total
 rm_gateway_slow_client_closes_total
 rm_http_request_duration_seconds_bucket
+rm_http_requests_total
 rm_ingest_batch_size_bucket
 rm_ingest_batches_total
 rm_ingest_items_total
