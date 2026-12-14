@@ -169,6 +169,11 @@ func run(ctx context.Context, cfg Config) error {
 	log := logx.New(cfg.Common.ServiceName, cfg.Common.LogLevel, os.Stdout)
 	slog.SetDefault(log)
 
+	opts, err := workerOptions()
+	if err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+
 	shutdownOTel, err := otelx.Setup(ctx, otelx.Options{
 		ServiceName: cfg.Common.ServiceName,
 		Endpoint:    cfg.Common.OTLPEndpoint,
@@ -223,19 +228,13 @@ func run(ctx context.Context, cfg Config) error {
 			WriteTimeout: writeTimeout,
 		}, log, activityMetrics)
 
-		var opts temporalworker.Options
-		opts, err = workerOptions()
+		w, err = startWorker(ctx, tc, acts, opts, log)
 		if err != nil {
 			log.Warn("worker startup interrupted", "error", err)
 		} else {
-			w, err = startWorker(ctx, tc, acts, opts, log)
-			if err != nil {
-				log.Warn("worker startup interrupted", "error", err)
-			} else {
-				ready.setStarted(true)
-				metrics.ready.Set(1)
-				log.Info("worker started", "task_queue", ride.TaskQueue, "options", opts)
-			}
+			ready.setStarted(true)
+			metrics.ready.Set(1)
+			log.Info("worker started", "task_queue", ride.TaskQueue, "options", opts)
 		}
 	}
 

@@ -9,12 +9,11 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"ridematching/internal/contracts/events"
-	"ridematching/internal/platform/kafkax"
 )
 
 // toRecord assembles one Kafka record from an outbox row. occurred_at is the
-// row's created_at in UTC truncated to milliseconds, and traceparent is
-// copied verbatim from the column (the Relay creates no new trace context).
+// row's created_at in UTC truncated to milliseconds. The traceparent header is
+// injected by startPublishSpans from the relay.publish span.
 func toRecord(_ context.Context, row OutboxRow) (*kgo.Record, error) {
 	env := events.Envelope{
 		EventID:    row.EventID,
@@ -36,9 +35,6 @@ func toRecord(_ context.Context, row OutboxRow) (*kgo.Record, error) {
 			{Key: events.HeaderEventID, Value: []byte(row.EventID)},
 			{Key: events.HeaderType, Value: []byte(string(row.Type))},
 		},
-	}
-	if row.Traceparent != nil && *row.Traceparent != "" {
-		kafkax.SetHeader(rec, events.HeaderTraceparent, *row.Traceparent)
 	}
 	return rec, nil
 }

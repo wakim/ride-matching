@@ -36,11 +36,7 @@ func NewValidatingBatchProducer(next BatchProducer, registry *Registry, log *slo
 func (p *ValidatingBatchProducer) ProduceBatch(ctx context.Context, recs []*kgo.Record) error {
 	ctx, span := startProduceBatch(ctx, recs)
 	defer span.End()
-	err := p.produceBatch(ctx, recs)
-	if err != nil {
-		recordSpanError(span, err)
-	}
-	return err
+	return p.produceBatch(ctx, recs)
 }
 
 func (p *ValidatingBatchProducer) produceBatch(ctx context.Context, recs []*kgo.Record) error {
@@ -96,11 +92,16 @@ func (p *ValidatingSyncProducer) ProduceSync(ctx context.Context, recs ...*kgo.R
 			eventID, _ := Header(rec, events.HeaderEventID)
 			p.log.Warn("ride event does not match its schema, sending it to the DLQ",
 				"topic", rec.Topic, "ride_id", string(rec.Key), "event_id", eventID, "error", err)
-			if err := p.next.ProduceSync(ctx, DLQRecord(rec, err)).FirstErr(); err != nil {
-				results = append(results, kgo.ProduceResult{Record: rec, Err: fmt.Errorf("kafkax: DLQ produce: %w", err)})
+			dlqRec := DLQRecord(rec, err)
+			dlqCtx, dlqSpan := StartProduce(ctx, dlqRec.Topic, 1)
+			dlqResults := p.next.ProduceSync(dlqCtx, dlqRec)
+			dlqErr := RecordProduceResults(dlqCtx, dlqResults)
+			dlqSpan.End()
+			if dlqErr != nil {
+				results = append(results, kgo.ProduceResult{Record: rec, Err: fmt.Errorf("kafkax: DLQ produce: %w", dlqErr)})
 				continue
 			}
-			results = append(results, kgo.ProduceResult{Record: rec})
+			results = append(results, dlqResults...)
 			continue
 		}
 		valid = append(valid, rec)

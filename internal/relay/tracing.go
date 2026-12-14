@@ -35,7 +35,7 @@ func startPublishSpans(ctx context.Context, rows []OutboxRow, recs []*kgo.Record
 		if i < len(recs) && recs[i] != nil {
 			topic = recs[i].Topic
 		}
-		_, sp := tracer.Start(parent, "relay.publish",
+		spCtx, sp := tracer.Start(parent, "relay.publish",
 			trace.WithTimestamp(start),
 			trace.WithSpanKind(trace.SpanKindProducer),
 			trace.WithAttributes(
@@ -47,6 +47,9 @@ func startPublishSpans(ctx context.Context, rows []OutboxRow, recs []*kgo.Record
 				semconv.MessagingOperationTypeKey.String("send"),
 			),
 		)
+		if i < len(recs) && recs[i] != nil {
+			kafkax.InjectTrace(spCtx, recs[i])
+		}
 		spans[i] = publishSpan{span: sp}
 	}
 	return spans

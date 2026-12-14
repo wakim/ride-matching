@@ -173,26 +173,16 @@ func RecordProduceResults(ctx context.Context, results kgo.ProduceResults) error
 			r.max = rec.Offset
 		}
 	}
+	if firstErr != nil {
+		span.SetStatus(codes.Error, firstErr.Error())
+	}
 	if len(ranges) == 0 {
 		return firstErr
 	}
 
 	topics := make(map[string]struct{})
-	var overallMin, overallMax int64
-	first := true
-	for key, r := range ranges {
+	for key := range ranges {
 		topics[key.topic] = struct{}{}
-		if first {
-			overallMin, overallMax = r.min, r.max
-			first = false
-			continue
-		}
-		if r.min < overallMin {
-			overallMin = r.min
-		}
-		if r.max > overallMax {
-			overallMax = r.max
-		}
 	}
 
 	var attrs []attribute.KeyValue
@@ -219,10 +209,6 @@ func RecordProduceResults(ctx context.Context, results kgo.ProduceResults) error
 		} else {
 			attrs = append(attrs, semconv.MessagingSystemKey.String("kafka"))
 		}
-		attrs = append(attrs,
-			messageOffsetMinKey.Int64(overallMin),
-			messageOffsetMaxKey.Int64(overallMax),
-		)
 		for key, r := range ranges {
 			eventAttrs := append(TopicAttrs(key.topic, key.partition, ""),
 				messageOffsetMinKey.Int64(r.min),
