@@ -2,4 +2,8 @@ node_modules
 .output
 dist
 .vinxi
+.tanstack
 coverage
+.git
+Dockerfile
+.dockerignore

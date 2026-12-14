@@ -1,7 +1,20 @@
+# Ignored from the build context; the root Dockerfile only copies go.mod/go.sum,
+# cmd/, internal/, db/ and schemas/.
 .git
-web/
-loadtest/
-tests/e2e/
+.gitignore
+.gitattributes
+.impeccable
+Dockerfile
+.dockerignore
+.golangci.yml
+Makefile
+**/*.md
+docs
+tasks
+deploy
+web
+loadtest
+tests
 **/node_modules
 *.osm.pbf
 *.osrm*
