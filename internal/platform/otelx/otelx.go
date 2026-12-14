@@ -97,6 +97,15 @@ func Setup(ctx context.Context, opts Options) (shutdown func(context.Context) er
 	}, nil
 }
 
+// SetAttributes adds attrs to the active span in ctx. It is a no-op when ctx
+// carries no recording span.
+func SetAttributes(ctx context.Context, attrs ...attribute.KeyValue) {
+	if len(attrs) == 0 {
+		return
+	}
+	trace.SpanFromContext(ctx).SetAttributes(attrs...)
+}
+
 // Tracer is a shortcut for otel.Tracer.
 func Tracer(name string) trace.Tracer {
 	return otel.Tracer(name)

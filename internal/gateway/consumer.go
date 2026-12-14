@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"ridematching/internal/contracts/events"
 	"ridematching/internal/platform/kafkax"
@@ -24,11 +28,32 @@ type Consumer struct {
 	metrics *Metrics
 	schema  *kafkax.Registry
 	log     *slog.Logger
+	group   string
 }
 
 // NewConsumer creates the Kafka consumer loop. schema may be nil.
 func NewConsumer(cl *kgo.Client, store *Store, dedup *Dedup, hub *Hub, metrics *Metrics, schema *kafkax.Registry, log *slog.Logger) *Consumer {
-	return &Consumer{cl: cl, store: store, dedup: dedup, hub: hub, metrics: metrics, schema: schema, log: log}
+	return &Consumer{
+		cl:      cl,
+		store:   store,
+		dedup:   dedup,
+		hub:     hub,
+		metrics: metrics,
+		schema:  schema,
+		log:     log,
+		group:   consumerGroup(),
+	}
+}
+
+// consumerGroup returns the per-pod consumer group from kafka.md:
+// "gateway-" + POD_NAME. It mirrors config.Load's POD_NAME default (hostname)
+// because cmd/gateway builds the Kafka client with events.GatewayGroup(cfg.PodName).
+func consumerGroup() string {
+	pod := os.Getenv("POD_NAME")
+	if pod == "" {
+		pod, _ = os.Hostname()
+	}
+	return events.GatewayGroup(pod)
 }
 
 // Run polls until ctx is canceled or the client is closed.
@@ -44,16 +69,16 @@ func (c *Consumer) Run(ctx context.Context) {
 			}
 			c.log.Warn("kafka fetch error", "topic", topic, "partition", partition, "error", err)
 		})
-		fetches.EachRecord(c.handle)
+		fetches.EachRecord(func(rec *kgo.Record) { c.handle(ctx, rec) })
 	}
 }
 
-func (c *Consumer) handle(rec *kgo.Record) {
+func (c *Consumer) handle(ctx context.Context, rec *kgo.Record) {
 	switch rec.Topic {
 	case events.TopicLocations:
 		c.handleLocation(rec)
 	case events.TopicRideEvents:
-		c.handleRideEvent(rec)
+		c.handleRideEvent(ctx, rec)
 	}
 }
 
@@ -74,14 +99,34 @@ func (c *Consumer) handleLocation(rec *kgo.Record) {
 	c.metrics.LocationRecords.Inc()
 }
 
-func (c *Consumer) handleRideEvent(rec *kgo.Record) {
+func (c *Consumer) handleRideEvent(ctx context.Context, rec *kgo.Record) {
+	_, span := kafkax.StartConsume(ctx, rec, c.group)
+	defer span.End()
+	if len(rec.Key) > 0 {
+		span.SetAttributes(attribute.String("ride_id", string(rec.Key)))
+	}
+	if id, ok := kafkax.Header(rec, events.HeaderEventID); ok {
+		span.SetAttributes(attribute.String("event_id", id))
+	}
+
 	var env events.Envelope
 	if err := json.Unmarshal(rec.Value, &env); err != nil {
+		recordEventError(span, err)
 		c.metrics.RideEvents.WithLabelValues("dlq").Inc()
 		c.sendDLQ(rec, err)
 		return
 	}
+	if env.RideID != "" {
+		span.SetAttributes(attribute.String("ride_id", env.RideID))
+	}
+	if env.EventID != "" {
+		span.SetAttributes(attribute.String("event_id", env.EventID))
+	}
+	if env.Type != "" {
+		span.SetAttributes(attribute.String("event_type", string(env.Type)))
+	}
 	if err := c.schema.ValidateRideEvent(rec.Value); err != nil {
+		recordEventError(span, err)
 		c.metrics.RideEvents.WithLabelValues("dlq").Inc()
 		c.sendDLQ(rec, err)
 		return
@@ -93,6 +138,7 @@ func (c *Consumer) handleRideEvent(rec *kgo.Record) {
 	}
 	if env.EventID == "" {
 		err := errors.New("gateway: ride event without event_id")
+		recordEventError(span, err)
 		c.metrics.RideEvents.WithLabelValues("dlq").Inc()
 		c.sendDLQ(rec, err)
 		return
@@ -104,6 +150,14 @@ func (c *Consumer) handleRideEvent(rec *kgo.Record) {
 	}
 	c.hub.BroadcastRideEvent(rec.Value)
 	c.metrics.RideEvents.WithLabelValues("forwarded").Inc()
+}
+
+func recordEventError(span trace.Span, err error) {
+	if err == nil {
+		return
+	}
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
 }
 
 // sendDLQ produces the bad record asynchronously with the original key,

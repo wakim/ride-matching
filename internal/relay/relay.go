@@ -109,11 +109,18 @@ func (r *Relay) Lead(leadCtx context.Context) {
 
 		publishStart := time.Now()
 		ctx, cancel := context.WithTimeout(leadCtx, produceTimeout)
+		recIndex := make(map[*kgo.Record]int, len(recs))
+		for i, rec := range recs {
+			recIndex[rec] = i
+		}
+		spans := startPublishSpans(leadCtx, rows, recs, publishStart)
 		results := r.producer.ProduceSync(ctx, recs...)
-		if err := results.FirstErr(); err != nil {
+		produceErr := results.FirstErr()
+		finishPublishSpans(spans, recIndex, results, produceErr)
+		if produceErr != nil {
 			cancel()
 			r.m.addError("produce")
-			r.log.Warn("relay: produce failed", "rows", len(recs), "error", err)
+			r.log.Warn("relay: produce failed", "rows", len(recs), "error", produceErr)
 			// Do not mark anything: partial marking could publish version 3
 			// before 2. Republishing is safe, consumers dedupe by event_id.
 			if !wait(leadCtx, b.next()) {

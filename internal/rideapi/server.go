@@ -11,11 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
 
 	"ridematching/internal/contracts/api"
 	"ridematching/internal/contracts/ride"
 	"ridematching/internal/platform/devauth"
 	"ridematching/internal/platform/faults"
+	"ridematching/internal/platform/otelx"
 )
 
 // Config holds the values assembled once at process start.
@@ -145,10 +147,22 @@ func stateFrom(r *http.Request) *requestState {
 	return st
 }
 
-// addLogField attaches ride_id/driver_id/offer_id to the request's JSON log.
+// addLogField attaches ride_id/driver_id/offer_id to the request's JSON log
+// and to the active HTTP span.
 func addLogField(r *http.Request, key string, value any) {
 	if st := stateFrom(r); st != nil {
 		st.fields[key] = value
+	}
+	setSpanAttribute(r, key, value)
+}
+
+// setSpanAttribute adds one domain attribute to the request's active span.
+func setSpanAttribute(r *http.Request, key string, value any) {
+	switch v := value.(type) {
+	case string:
+		otelx.SetAttributes(r.Context(), attribute.String(key, v))
+	case int:
+		otelx.SetAttributes(r.Context(), attribute.Int(key, v))
 	}
 }
 

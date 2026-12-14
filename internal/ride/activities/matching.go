@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"go.opentelemetry.io/otel/attribute"
 
 	"ridematching/internal/contracts/events"
 	"ridematching/internal/contracts/ride"
@@ -19,6 +20,7 @@ import (
 var errB05DriverTaken = errors.New("driver taken by another ride")
 
 func (a *Activities) CreateRide(ctx context.Context, in ride.RideInput) error {
+	spanAttrs(ctx, "CreateRide", in.RideID)
 	var version int
 	err := a.inTx(ctx, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
@@ -50,6 +52,7 @@ func (a *Activities) CreateRide(ctx context.Context, in ride.RideInput) error {
 }
 
 func (a *Activities) FindCandidates(ctx context.Context, in ride.FindCandidatesInput) ([]ride.Candidate, error) {
+	spanAttrs(ctx, "FindCandidates", in.RideID)
 	hits, err := a.geoSearchDrivers(ctx, in.Pickup, in.RadiusM)
 	if err != nil {
 		return nil, err
@@ -139,6 +142,10 @@ func (a *Activities) pauseCtx(ctx context.Context) (context.Context, context.Can
 }
 
 func (a *Activities) ReserveDriver(ctx context.Context, in ride.ReserveDriverInput) (ride.Hold, error) {
+	spanAttrs(ctx, "ReserveDriver", in.RideID,
+		attribute.Int("driver_id", in.DriverID),
+		attribute.String("offer_id", events.OfferID(in.RideID, in.Seq)),
+	)
 	var hold ride.Hold
 	if !a.lockDriver(ctx, in.DriverID, in.RideID) {
 		a.M.LockDenied.Inc()
@@ -260,6 +267,7 @@ func (a *Activities) ReserveDriver(ctx context.Context, in ride.ReserveDriverInp
 }
 
 func (a *Activities) MarkNoDriver(ctx context.Context, in ride.MarkNoDriverInput) error {
+	spanAttrs(ctx, "MarkNoDriver", in.RideID)
 	var createdAt time.Time
 	applied := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {

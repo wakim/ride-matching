@@ -148,6 +148,7 @@ func (s *Server) setMode(w http.ResponseWriter, r *http.Request) {
 	// The API only sends the Update; the worker's SetMode activity writes
 	// rides.mode, ride:{id}:mode and emits RideModeChanged (C11). The version
 	// read above is the caller counter, so repeated clicks deduplicate.
+	setSpanAttribute(r, "update", ride.UpdateSetMode)
 	var res ride.SetModeResult
 	err := s.temporal.Update(r.Context(), idStr, ride.UpdateSetMode,
 		ride.UpdateIDSetMode(idStr, row.Version), ride.SetModeInput{Mode: req.Mode}, &res)

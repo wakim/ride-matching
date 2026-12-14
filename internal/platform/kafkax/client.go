@@ -31,6 +31,8 @@ func SyncProduce(ctx context.Context, cl *kgo.Client, recs ...*kgo.Record) error
 	if len(recs) == 0 {
 		return nil
 	}
+	ctx, span := startProduceBatch(ctx, recs)
+	defer span.End()
 	results := make(chan error, len(recs))
 	for _, rec := range recs {
 		cl.Produce(ctx, rec, func(_ *kgo.Record, err error) { results <- err })
@@ -43,8 +45,15 @@ func SyncProduce(ctx context.Context, cl *kgo.Client, recs ...*kgo.Record) error
 				firstErr = fmt.Errorf("kafkax: produce: %w", err)
 			}
 		case <-ctx.Done():
-			return fmt.Errorf("kafkax: produce: %w", ctx.Err())
+			err := fmt.Errorf("kafkax: produce: %w", ctx.Err())
+			recordSpanError(span, err)
+			return err
 		}
+	}
+	if firstErr != nil {
+		recordSpanError(span, firstErr)
+	} else if len(recs) == 1 {
+		span.SetAttributes(RecordAttrs(recs[0], "")...)
 	}
 	return firstErr
 }

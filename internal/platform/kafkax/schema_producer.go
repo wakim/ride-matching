@@ -34,6 +34,16 @@ func NewValidatingBatchProducer(next BatchProducer, registry *Registry, log *slo
 
 // ProduceBatch validates the batch and produces the valid records.
 func (p *ValidatingBatchProducer) ProduceBatch(ctx context.Context, recs []*kgo.Record) error {
+	ctx, span := startProduceBatch(ctx, recs)
+	defer span.End()
+	err := p.produceBatch(ctx, recs)
+	if err != nil {
+		recordSpanError(span, err)
+	}
+	return err
+}
+
+func (p *ValidatingBatchProducer) produceBatch(ctx context.Context, recs []*kgo.Record) error {
 	if !p.registry.Enabled() {
 		return p.next.ProduceBatch(ctx, recs)
 	}
@@ -73,7 +83,8 @@ func NewValidatingSyncProducer(next SyncProducer, registry *Registry, log *slog.
 }
 
 // ProduceSync validates the records, dead-letters the invalid ones and
-// produces the valid ones.
+// produces the valid ones. Tracing of the individual publishes belongs to
+// the caller (Relay owns the per-row relay.publish spans).
 func (p *ValidatingSyncProducer) ProduceSync(ctx context.Context, recs ...*kgo.Record) kgo.ProduceResults {
 	if !p.registry.Enabled() {
 		return p.next.ProduceSync(ctx, recs...)

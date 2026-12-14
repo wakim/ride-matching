@@ -10,6 +10,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	// Importing net/http/pprof registers /debug/pprof/* handlers on
+	// http.DefaultServeMux at init time, regardless of DEV_MODE. Profiling is
+	// exposed only through Admin.EnableProfiling on the admin mux; never serve
+	// http.DefaultServeMux (e.g. http.ListenAndServe(addr, nil)) or pprof would
+	// be publicly reachable.
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"strconv"
@@ -21,6 +27,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Check is a readiness check for a dependency (Postgres, Kafka, Valkey, ...).
@@ -35,10 +42,11 @@ type Admin struct {
 	Registerer prometheus.Registerer
 	Mux        *http.ServeMux
 
-	addr         string
-	checks       []Check
-	server       *http.Server
-	readyHandler http.HandlerFunc
+	addr          string
+	checks        []Check
+	server        *http.Server
+	readyHandler  http.HandlerFunc
+	profilingOnce sync.Once
 }
 
 // NewAdmin creates an admin server with /healthz, /readyz and /metrics.
@@ -62,9 +70,27 @@ func NewAdmin(service, addr string, checks ...Check) *Admin {
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		a.readyHandler(w, r)
 	})
-	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
+	mux.Handle("GET /metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{EnableOpenMetrics: true}))
 	a.server = &http.Server{Addr: addr, Handler: mux}
 	return a
+}
+
+// EnableProfiling registers the net/http/pprof handlers on the admin mux under
+// /debug/pprof/. It is opt-in and must only be called for DEV_MODE services,
+// never on the public HTTP server. Calling it more than once is a no-op.
+func (a *Admin) EnableProfiling() {
+	a.profilingOnce.Do(func() {
+		a.Mux.HandleFunc("/debug/pprof/", pprof.Index)
+		a.Mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		a.Mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		a.Mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		a.Mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		for _, name := range []string{
+			"goroutine", "heap", "allocs", "block", "mutex", "threadcreate",
+		} {
+			a.Mux.Handle("/debug/pprof/"+name, pprof.Handler(name))
+		}
+	})
 }
 
 // AddCheck registers an extra readiness check.
@@ -162,7 +188,8 @@ func SignalContext(parent context.Context) (context.Context, context.CancelFunc)
 type patternKey struct{}
 
 type patternHolder struct {
-	value string
+	value   string
+	traceID string
 }
 
 type httpMetrics struct {
@@ -204,6 +231,11 @@ func Middleware(service string, reg prometheus.Registerer, next http.Handler) ht
 	// otelhttp clones the request before calling next; the holder survives the
 	// clone through the context so the pattern set by ServeMux can be read back.
 	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h, ok := r.Context().Value(patternKey{}).(*patternHolder); ok {
+			if sc := trace.SpanContextFromContext(r.Context()); sc.IsValid() {
+				h.traceID = sc.TraceID().String()
+			}
+		}
 		next.ServeHTTP(w, r)
 		if h, ok := r.Context().Value(patternKey{}).(*patternHolder); ok {
 			h.value = r.Pattern
@@ -232,7 +264,15 @@ func Middleware(service string, reg prometheus.Registerer, next http.Handler) ht
 
 		route := routeOf(r, holder)
 		m.requests.WithLabelValues(route, r.Method, strconv.Itoa(rec.status)).Inc()
-		m.duration.WithLabelValues(route, r.Method).Observe(time.Since(start).Seconds())
+		observer := m.duration.WithLabelValues(route, r.Method)
+		elapsed := time.Since(start).Seconds()
+		if holder != nil && holder.traceID != "" {
+			if exemplarObserver, ok := observer.(prometheus.ExemplarObserver); ok {
+				exemplarObserver.ObserveWithExemplar(elapsed, prometheus.Labels{"trace_id": holder.traceID})
+				return
+			}
+		}
+		observer.Observe(elapsed)
 	})
 }
 

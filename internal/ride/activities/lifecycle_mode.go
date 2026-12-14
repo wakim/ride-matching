@@ -21,6 +21,7 @@ const activitySetMode = "SetMode"
 // failure is retryable. On a retry the database is already applied and only
 // the SET is repeated.
 func (a *Activities) SetMode(ctx context.Context, in ride.SetModeActInput) error {
+	spanAttrs(ctx, activitySetMode, in.RideID)
 	if in.Mode != "auto" && in.Mode != "manual" {
 		noteInvalidState(ctx, a, activitySetMode, "invalid mode "+in.Mode)
 		return nonRetryable(ride.ErrTypeInvalidState, "SetMode: invalid mode "+in.Mode)
@@ -41,6 +42,7 @@ func (a *Activities) SetMode(ctx context.Context, in ride.SetModeActInput) error
 			noteInvalidState(ctx, a, activitySetMode, "status "+r.Status)
 			return nonRetryable(ride.ErrTypeInvalidState, "SetMode: status "+r.Status)
 		}
+		spanDriver(ctx, r.driverIDValue())
 		if r.Mode == in.Mode {
 			noteIdempotent(ctx, a, activitySetMode)
 			return nil

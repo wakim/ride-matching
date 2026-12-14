@@ -12,6 +12,7 @@ import (
 )
 
 func (a *Activities) CompleteRide(ctx context.Context, in ride.CompleteRideInput) (ride.CompleteRideOutput, error) {
+	spanAttrs(ctx, "CompleteRide", in.RideID)
 	var out ride.CompleteRideOutput
 	applied := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {
@@ -23,6 +24,7 @@ func (a *Activities) CompleteRide(ctx context.Context, in ride.CompleteRideInput
 			out.FareCents = r.fareValue()
 			return err
 		}
+		spanDriver(ctx, r.driverIDValue())
 		fare := Fare(in.DistM, in.DurS)
 		tag, err := tx.Exec(ctx, `
 			UPDATE rides SET dist_m = $2, dur_s = $3, fare_cents = $4 WHERE id = $1`,
@@ -59,6 +61,7 @@ func (a *Activities) CompleteRide(ctx context.Context, in ride.CompleteRideInput
 // dependency on Valkey. The workflow calls it after the complete Update
 // responds (C08) with unlimited retries for up to 10 min.
 func (a *Activities) ChargePayment(ctx context.Context, in ride.ChargePaymentInput) error {
+	spanAttrs(ctx, "ChargePayment", in.RideID)
 	inserted := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {
 		var status string

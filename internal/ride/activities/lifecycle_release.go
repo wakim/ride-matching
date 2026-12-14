@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
 
 	"ridematching/internal/contracts/ride"
 )
@@ -15,6 +16,11 @@ const activityReleaseDriver = "ReleaseDriver"
 // that the car is free from TripCompleted/RideCancelled/PassengerNoShow.
 // A delayed release with an old fence affects 0 rows and is a success.
 func (a *Activities) ReleaseDriver(ctx context.Context, in ride.ReleaseDriverInput) error {
+	spanAttrs(ctx, activityReleaseDriver, in.RideID)
+	spanDriver(ctx, in.Hold.DriverID)
+	if in.Hold.OfferID != "" {
+		spanAttrs(ctx, activityReleaseDriver, in.RideID, attribute.String("offer_id", in.Hold.OfferID))
+	}
 	if in.RideID != in.Hold.RideID {
 		noteInvalidState(ctx, a, activityReleaseDriver, "ride_id does not match hold")
 		return nonRetryable(ride.ErrTypeInvalidState, "ReleaseDriver: ride_id does not match hold")

@@ -113,6 +113,7 @@ func logApplied(ctx context.Context, a *Activities, rideID string, r rideRow, to
 }
 
 func (a *Activities) MarkArrived(ctx context.Context, in ride.MarkArrivedInput) error {
+	spanAttrs(ctx, "MarkArrived", in.RideID)
 	return a.inTx(ctx, func(tx pgx.Tx) error {
 		r, applied, err := a.transition(ctx, tx, in.RideID,
 			[]string{string(ride.StatusAssigned)}, string(ride.StatusArrived),
@@ -120,6 +121,7 @@ func (a *Activities) MarkArrived(ctx context.Context, in ride.MarkArrivedInput) 
 		if err != nil || !applied {
 			return err
 		}
+		spanDriver(ctx, r.driverIDValue())
 		v, err := a.emit(ctx, tx, in.RideID, string(events.TypeDriverArrived),
 			events.DriverArrived{DriverID: r.driverIDValue(), At: in.At})
 		if err != nil {
@@ -131,6 +133,7 @@ func (a *Activities) MarkArrived(ctx context.Context, in ride.MarkArrivedInput) 
 }
 
 func (a *Activities) MarkStarted(ctx context.Context, in ride.MarkStartedInput) error {
+	spanAttrs(ctx, "MarkStarted", in.RideID)
 	return a.inTx(ctx, func(tx pgx.Tx) error {
 		r, applied, err := a.transition(ctx, tx, in.RideID,
 			[]string{string(ride.StatusArrived)}, string(ride.StatusInProgress),
@@ -138,6 +141,7 @@ func (a *Activities) MarkStarted(ctx context.Context, in ride.MarkStartedInput) 
 		if err != nil || !applied {
 			return err
 		}
+		spanDriver(ctx, r.driverIDValue())
 		v, err := a.emit(ctx, tx, in.RideID, string(events.TypeTripStarted),
 			events.TripStarted{DriverID: r.driverIDValue(), PassengerID: r.PassengerID, Dest: r.dest()})
 		if err != nil {
@@ -149,6 +153,10 @@ func (a *Activities) MarkStarted(ctx context.Context, in ride.MarkStartedInput) 
 }
 
 func (a *Activities) CancelRide(ctx context.Context, in ride.CancelRideInput) error {
+	spanAttrs(ctx, "CancelRide", in.RideID)
+	if in.DriverID != nil {
+		spanDriver(ctx, *in.DriverID)
+	}
 	reason := in.Reason
 	if reason == "" {
 		reason = "unspecified"
@@ -162,6 +170,7 @@ func (a *Activities) CancelRide(ctx context.Context, in ride.CancelRideInput) er
 		if err != nil || !ok {
 			return err
 		}
+		spanDriver(ctx, r.driverIDValue())
 		if _, err := tx.Exec(ctx,
 			`UPDATE offers SET status = 'EXPIRED' WHERE ride_id = $1 AND status = 'PENDING'`, in.RideID); err != nil {
 			return fmt.Errorf("expire pending offers of %s: %w", in.RideID, err)
@@ -185,6 +194,8 @@ func (a *Activities) CancelRide(ctx context.Context, in ride.CancelRideInput) er
 }
 
 func (a *Activities) MarkNoShow(ctx context.Context, in ride.MarkNoShowInput) error {
+	spanAttrs(ctx, "MarkNoShow", in.RideID)
+	spanDriver(ctx, in.DriverID)
 	applied := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {
 		r, ok, err := a.transition(ctx, tx, in.RideID,

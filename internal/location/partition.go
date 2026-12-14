@@ -9,9 +9,14 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/trace"
 
 	"ridematching/internal/contracts/events"
+	"ridematching/internal/platform/kafkax"
 )
+
+// maxTraceLinks bounds the record trace links attached to one batch span.
+const maxTraceLinks = 8
 
 // partitionBatch is every record of one partition in a polled batch, in
 // offset order.
@@ -87,6 +92,16 @@ func (p *Processor) processPartitionWithRetry(ctx context.Context, part partitio
 func (p *Processor) processPartition(ctx context.Context, part partitionBatch) error {
 	start := time.Now()
 	defer func() { p.metrics.PartitionDuration.Observe(time.Since(start).Seconds()) }()
+	baseCtx := ctx
+	ctx, span := kafkax.StartConsumeBatch(ctx, part.topic, part.partition, p.opts.Group, len(part.records))
+	defer span.End()
+	// StartConsumeBatch starts a fresh root; link the ingest traces carried by
+	// the records instead of creating one span per record. Links are added
+	// right after creation because the helper does not take span options; the
+	// study sampler is AlwaysSample, so no sampling decision is lost.
+	for _, link := range batchTraceLinks(baseCtx, part.records, maxTraceLinks) {
+		span.AddLink(link)
+	}
 
 	items := make([]decodedItem, 0, len(part.records))
 	for _, rec := range part.records {
@@ -103,6 +118,9 @@ func (p *Processor) processPartition(ctx context.Context, part partitionBatch) e
 			p.logBadMessage(part.partition, rec.Offset, err)
 			continue
 		}
+		// With a traceparent header this is the producer's remote context;
+		// without one it falls back to the batch span context.
+		it.traceCtx = kafkax.ExtractTrace(ctx, rec)
 		items = append(items, it)
 	}
 	p.metrics.Records.WithLabelValues("ok").Add(float64(len(items)))
@@ -114,10 +132,10 @@ func (p *Processor) processPartition(ctx context.Context, part partitionBatch) e
 		return err
 	}
 
-	var trip []events.LocationItem
+	var trip []TripItem
 	for _, it := range items {
 		if it.Kind == events.KindDriver && it.RideID != "" {
-			trip = append(trip, it.LocationItem)
+			trip = append(trip, TripItem{Location: it.LocationItem, TraceCtx: it.traceCtx})
 		}
 	}
 	if len(trip) > 0 {
@@ -126,6 +144,33 @@ func (p *Processor) processPartition(ctx context.Context, part partitionBatch) e
 		}
 	}
 	return nil
+}
+
+// batchTraceLinks extracts up to limit distinct valid trace contexts from the
+// records' traceparent headers, in offset order.
+func batchTraceLinks(ctx context.Context, records []*kgo.Record, limit int) []trace.Link {
+	links := make([]trace.Link, 0, min(limit, len(records)))
+	type linkKey struct {
+		traceID trace.TraceID
+		spanID  trace.SpanID
+	}
+	seen := make(map[linkKey]struct{}, cap(links))
+	for _, rec := range records {
+		if len(links) >= limit {
+			break
+		}
+		sc := trace.SpanContextFromContext(kafkax.ExtractTrace(ctx, rec))
+		if !sc.IsValid() || !sc.IsRemote() {
+			continue
+		}
+		key := linkKey{traceID: sc.TraceID(), spanID: sc.SpanID()}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		links = append(links, trace.Link{SpanContext: sc})
+	}
+	return links
 }
 
 // writeGeo sends the GEOADD/ZADD pipeline of the batch in one round-trip.

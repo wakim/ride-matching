@@ -17,14 +17,30 @@ import (
 
 const dialBackoff = 500 * time.Millisecond
 
-// Dial connects to Temporal, retrying until ctx expires because Temporal may
-// start after the service that uses it.
-func Dial(ctx context.Context, cfg config.Common, logger *slog.Logger) (client.Client, error) {
+func newTracingInterceptor() (interceptor.Interceptor, error) {
 	tracing, err := otelmetricshandler.NewTracingInterceptor(otelmetricshandler.TracerOptions{
 		TextMapPropagator: otel.GetTextMapPropagator(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("temporalx: tracing interceptor: %w", err)
+	}
+	return tracing, nil
+}
+
+// TracingWorkerInterceptor returns the worker-side OpenTelemetry interceptor.
+// It decodes the trace context propagated on workflow and activity task
+// headers so worker-side spans (including activity spans) are children of the
+// workflow trace.
+func TracingWorkerInterceptor() (interceptor.WorkerInterceptor, error) {
+	return newTracingInterceptor()
+}
+
+// Dial connects to Temporal, retrying until ctx expires because Temporal may
+// start after the service that uses it.
+func Dial(ctx context.Context, cfg config.Common, logger *slog.Logger) (client.Client, error) {
+	tracing, err := newTracingInterceptor()
+	if err != nil {
+		return nil, err
 	}
 
 	opts := client.Options{

@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"ridematching/internal/platform/kafkax"
 )
 
 // Producer produces a batch of records. ProduceBatch only returns after every
@@ -30,7 +32,8 @@ func (p *KafkaProducer) ProduceBatch(ctx context.Context, recs []*kgo.Record) er
 	if len(recs) == 0 {
 		return nil
 	}
-	if err := p.cl.ProduceSync(ctx, recs...).FirstErr(); err != nil {
+	results := p.cl.ProduceSync(ctx, recs...)
+	if err := kafkax.RecordProduceResults(ctx, results); err != nil {
 		return fmt.Errorf("ingest: produce batch: %w", err)
 	}
 	return nil

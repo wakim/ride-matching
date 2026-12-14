@@ -45,6 +45,7 @@ func (s *Server) arrived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setSpanAttribute(r, "update", ride.UpdateArrived)
 	var res ride.StatusResult
 	err = s.temporal.Update(r.Context(), idStr, ride.UpdateArrived, ride.UpdateIDArrived(idStr),
 		ride.ArrivedInput{At: pos}, &res)
@@ -60,6 +61,7 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setSpanAttribute(r, "update", ride.UpdateStart)
 	var res ride.StatusResult
 	err := s.temporal.Update(r.Context(), idStr, ride.UpdateStart, ride.UpdateIDStart(idStr),
 		ride.StartInput{}, &res)
@@ -111,6 +113,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request) {
 			"ride_id", idStr, "dist_m", distM, "dur_s", durS)
 	}
 
+	setSpanAttribute(r, "update", ride.UpdateComplete)
 	var res ride.CompleteResult
 	err = s.temporal.Update(r.Context(), idStr, ride.UpdateComplete, ride.UpdateIDComplete(idStr),
 		ride.CompleteInput{At: pos, DistM: distM, DurS: durS}, &res)
@@ -149,6 +152,7 @@ func (s *Server) cancel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	setSpanAttribute(r, "update", ride.UpdateCancel)
 	var res ride.StatusResult
 	err = s.temporal.Update(r.Context(), idStr, ride.UpdateCancel, ride.UpdateIDCancel(idStr),
 		ride.CancelInput{Reason: reason}, &res)

@@ -30,6 +30,7 @@ func (s *Server) answerOffer(w http.ResponseWriter, r *http.Request, accepted bo
 		writeError(w, http.StatusNotFound, api.ErrNotFound, "offer not found")
 		return
 	}
+	setSpanAttribute(r, "offer_id", offerID)
 	offer, err := s.store.GetOffer(r.Context(), offerID)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, api.ErrNotFound, "offer not found")
@@ -46,6 +47,7 @@ func (s *Server) answerOffer(w http.ResponseWriter, r *http.Request, accepted bo
 	addLogField(r, "offer_id", offerID)
 	addLogField(r, "ride_id", offer.RideID)
 
+	setSpanAttribute(r, "update", ride.UpdateAnswerOffer)
 	var res ride.AnswerOfferResult
 	err = s.temporal.Update(r.Context(), offer.RideID, ride.UpdateAnswerOffer, offerID,
 		ride.AnswerOfferInput{OfferID: offerID, DriverID: claims.DriverID, Accepted: accepted}, &res)

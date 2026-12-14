@@ -100,6 +100,9 @@ func run() error {
 			},
 		},
 	)
+	if cfg.DevMode {
+		admin.EnableProfiling()
+	}
 
 	schemaMetrics := kafkax.NewSchemaMetrics(admin.Registerer)
 	registry, err := kafkax.NewRegistry(ctx, registryURL, schemaMetrics, logger)

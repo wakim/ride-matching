@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/valkey-io/valkey-go"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
 	temporalworker "go.temporal.io/sdk/worker"
 
 	"ridematching/internal/contracts/ride"
@@ -72,7 +73,11 @@ func (h *gateHolder) Pause(ctx context.Context, d time.Duration) (time.Time, err
 	return g.Pause(ctx, d)
 }
 
-func workerOptions() temporalworker.Options {
+func workerOptions() (temporalworker.Options, error) {
+	tracing, err := temporalx.TracingWorkerInterceptor()
+	if err != nil {
+		return temporalworker.Options{}, fmt.Errorf("worker: temporal tracing: %w", err)
+	}
 	// A paused ReserveDriver holds a slot for up to 60 s, so the activity
 	// pool has headroom. WorkerStopTimeout fits inside the 20 s shutdown.
 	return temporalworker.Options{
@@ -81,7 +86,8 @@ func workerOptions() temporalworker.Options {
 		MaxConcurrentActivityTaskPollers:       4,
 		MaxConcurrentWorkflowTaskPollers:       4,
 		WorkerStopTimeout:                      15 * time.Second,
-	}
+		Interceptors:                           []interceptor.WorkerInterceptor{tracing},
+	}, nil
 }
 
 // connectDeps waits for Postgres, Valkey and Temporal. pgx and temporalx
@@ -134,7 +140,9 @@ func retryValkey(ctx context.Context, vk valkey.Client, log *slog.Logger) error 
 }
 
 // startWorker retries registration/Start while the process is alive. The
-// OTel interceptors come from the temporalx client, not from the worker.
+// client interceptor set in temporalx.Dial propagates trace headers; the
+// worker interceptor installed in workerOptions decodes them and starts the
+// workflow and activity spans.
 func startWorker(ctx context.Context, tc client.Client, acts *activities.Activities,
 	opts temporalworker.Options, log *slog.Logger) (temporalworker.Worker, error) {
 	b := &backoff{}
@@ -172,6 +180,9 @@ func run(ctx context.Context, cfg Config) error {
 
 	ready := &readiness{}
 	admin := httpx.NewAdmin(cfg.Common.ServiceName, cfg.Common.AdminAddr)
+	if cfg.Common.DevMode {
+		admin.EnableProfiling()
+	}
 	admin.SetReadyHandler(readyHandler(ready.checks, readinessTimeout))
 	admin.Server().ReadHeaderTimeout = 5 * time.Second
 	metrics := newWorkerMetrics(admin.Registerer)
@@ -212,14 +223,19 @@ func run(ctx context.Context, cfg Config) error {
 			WriteTimeout: writeTimeout,
 		}, log, activityMetrics)
 
-		opts := workerOptions()
-		w, err = startWorker(ctx, tc, acts, opts, log)
+		var opts temporalworker.Options
+		opts, err = workerOptions()
 		if err != nil {
 			log.Warn("worker startup interrupted", "error", err)
 		} else {
-			ready.setStarted(true)
-			metrics.ready.Set(1)
-			log.Info("worker started", "task_queue", ride.TaskQueue, "options", opts)
+			w, err = startWorker(ctx, tc, acts, opts, log)
+			if err != nil {
+				log.Warn("worker startup interrupted", "error", err)
+			} else {
+				ready.setStarted(true)
+				metrics.ready.Set(1)
+				log.Info("worker started", "task_queue", ride.TaskQueue, "options", opts)
+			}
 		}
 	}
 

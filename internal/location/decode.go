@@ -1,6 +1,7 @@
 package location
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,11 +9,13 @@ import (
 	"ridematching/internal/contracts/events"
 )
 
-// decodedItem is a validated locations record plus its GEO member: the part
-// of entity_id after "driver:"/"passenger:".
+// decodedItem is a validated locations record plus its GEO member (the part
+// of entity_id after "driver:"/"passenger:") and the trace context extracted
+// from its Kafka record.
 type decodedItem struct {
 	events.LocationItem
-	member string
+	member   string
+	traceCtx context.Context
 }
 
 // decode parses a locations value and applies the minimal validation the

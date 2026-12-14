@@ -123,6 +123,9 @@ func run() error {
 			return temporalx.Ping(ctx, tc)
 		}},
 	)
+	if cfg.DevMode {
+		admin.EnableProfiling()
+	}
 
 	faultRegistry := faults.New(admin.Registerer)
 	apiServer := rideapi.New(rideapi.Deps{

@@ -64,6 +64,9 @@ func run() error {
 		Name: "valkey",
 		Fn:   func(ctx context.Context) error { return valkeyx.Ping(ctx, vk) },
 	})
+	if cfg.DevMode {
+		admin.EnableProfiling()
+	}
 
 	tripDeps := location.TripDeps{
 		Common:     cfg,

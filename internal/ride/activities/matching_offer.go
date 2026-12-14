@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
 
 	"ridematching/internal/contracts/events"
 	"ridematching/internal/contracts/ride"
@@ -22,6 +23,10 @@ const (
 // fence-conditioned: 0 rows is an expected no-op, not an error (C04).
 func (a *Activities) closeOffer(ctx context.Context, hold ride.Hold, newStatus string,
 	typ events.EventType, result string, activity string) error {
+	spanAttrs(ctx, activity, hold.RideID,
+		attribute.Int("driver_id", hold.DriverID),
+		attribute.String("offer_id", hold.OfferID),
+	)
 	applied := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {
 		var status string
@@ -87,6 +92,10 @@ func (a *Activities) RejectOffer(ctx context.Context, hold ride.Hold) error {
 }
 
 func (a *Activities) ConfirmRide(ctx context.Context, hold ride.Hold) error {
+	spanAttrs(ctx, activityConfirmRide, hold.RideID,
+		attribute.Int("driver_id", hold.DriverID),
+		attribute.String("offer_id", hold.OfferID),
+	)
 	var createdAt time.Time
 	applied := false
 	err := a.inTx(ctx, func(tx pgx.Tx) error {

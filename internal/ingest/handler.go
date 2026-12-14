@@ -15,9 +15,12 @@ import (
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 
 	"ridematching/internal/contracts/api"
+	"ridematching/internal/contracts/events"
 	"ridematching/internal/platform/httpx"
+	"ridematching/internal/platform/otelx"
 )
 
 // produceTimeout bounds the synchronous produce of one batch. It is shorter
@@ -72,6 +75,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, code, api.ErrInvalidBody, "invalid JSON body")
 		return
 	}
+	otelx.SetAttributes(r.Context(),
+		semconv.MessagingSystemKey.String("kafka"),
+		semconv.MessagingDestinationNameKey.String(events.TopicLocations),
+		semconv.MessagingBatchMessageCountKey.Int(len(batch.Items)),
+	)
 	if batch.Items == nil {
 		code = http.StatusBadRequest
 		httpx.WriteError(w, code, api.ErrInvalidBody, "items is required")

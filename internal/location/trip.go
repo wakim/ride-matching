@@ -15,6 +15,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"ridematching/internal/contracts/events"
@@ -152,40 +153,86 @@ func (h *TripProcessor) Close() error {
 // offset order. B02 has already filtered kind=driver (C14); the kind check is
 // only defensive. Returning an error means a transient infrastructure failure
 // and makes B02 reprocess the whole partition batch.
-func (h *TripProcessor) HandleTrip(ctx context.Context, _ int32, items []events.LocationItem) error {
-	for _, it := range items {
+func (h *TripProcessor) HandleTrip(ctx context.Context, _ int32, items []TripItem) error {
+	for _, item := range items {
+		it := item.Location
 		if it.Kind != events.KindDriver {
 			h.m.Items.WithLabelValues("passenger_ignored").Inc()
 			continue
 		}
 		h.m.Items.WithLabelValues("applied").Inc()
-		if err := h.applyOne(ctx, it); err != nil {
+		parent := item.TraceCtx
+		if parent == nil {
+			parent = ctx
+		}
+		if err := h.applyOne(parent, it); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (h *TripProcessor) applyOne(ctx context.Context, it events.LocationItem) error {
+// applyOne applies one driver position to trip:{ride_id}. Its
+// processor.trip.apply span is created lazily, only when the item does
+// meaningful work: a script, init or confirm error, a trip initialization or
+// phase transition, or a geofence confirmation (code 1/2, which may send an
+// Update). Plain per-tick positions (code 0/-1; the volume is bounded to
+// driver items with ride_id, i.e. active rides) produce no span, leaving the
+// batch span as their trace; this is acceptable at study scale. When emitted,
+// the span is parented to the record's extracted trace context and backdated
+// to the start of the item with explicit timestamps.
+func (h *TripProcessor) applyOne(ctx context.Context, it events.LocationItem) (retErr error) {
+	start := time.Now()
+	attrs := applySpanAttrs(it)
+	var span trace.Span
+	var spanCtx context.Context
+	startSpan := func() context.Context {
+		if span == nil {
+			_, span = otel.Tracer("ridematching/internal/location").Start(
+				ctx, "processor.trip.apply",
+				trace.WithTimestamp(start),
+				trace.WithAttributes(attrs...),
+			)
+			spanCtx = trace.ContextWithSpan(ctx, span)
+		}
+		return spanCtx
+	}
+	defer func() {
+		if span == nil {
+			return
+		}
+		if retErr != nil {
+			span.RecordError(retErr)
+			span.SetStatus(codes.Error, retErr.Error())
+		}
+		span.End(trace.WithTimestamp(time.Now()))
+	}()
+
 	key := valkeyx.KeyTrip(it.RideID)
 	res, err := h.runScript(ctx, key, it)
 	if err != nil {
+		startSpan()
 		return err
 	}
 
+	initialized := false
 	if res.code == -2 {
 		done, err := h.initTrip(ctx, key, it)
 		if err != nil {
+			startSpan()
 			return err
 		}
 		if !done {
 			return nil // invalid ride or stale redelivery: ignore the item
 		}
+		initialized = true
 		res, err = h.runScript(ctx, key, it)
 		if err != nil {
+			startSpan()
 			return err
 		}
 		if res.code == -2 {
+			startSpan()
 			h.log.ErrorContext(ctx, "trip: init did not take", "ride_id", it.RideID)
 			h.m.Init.WithLabelValues("failed", string(it.Phase)).Inc()
 			return nil
@@ -194,15 +241,38 @@ func (h *TripProcessor) applyOne(ctx context.Context, it events.LocationItem) er
 
 	switch res.code {
 	case -1, 0:
+		if initialized {
+			startSpan()
+		}
 		return nil
 	case 1:
-		return h.confirm(ctx, it, ride.UpdateArrived, res)
+		if err := h.confirm(startSpan(), it, ride.UpdateArrived, res); err != nil {
+			return err
+		}
+		return nil
 	case 2:
-		return h.confirm(ctx, it, ride.UpdateComplete, res)
+		if err := h.confirm(startSpan(), it, ride.UpdateComplete, res); err != nil {
+			return err
+		}
+		return nil
 	default:
+		startSpan()
 		h.log.WarnContext(ctx, "trip: unexpected script code", "ride_id", it.RideID, "code", res.code)
 		return nil
 	}
+}
+
+func applySpanAttrs(it events.LocationItem) []attribute.KeyValue {
+	_, driverID, _ := events.ParseEntityID(it.EntityID)
+	attrs := []attribute.KeyValue{
+		attribute.String("ride_id", it.RideID),
+		attribute.String("phase", string(it.Phase)),
+		attribute.Int64("seq", it.Seq),
+	}
+	if driverID > 0 {
+		attrs = append(attrs, attribute.Int("driver_id", driverID))
+	}
+	return attrs
 }
 
 // initTrip handles code -2: fetch the ride's target from Postgres and create
@@ -288,13 +358,22 @@ func (h *TripProcessor) confirm(ctx context.Context, it events.LocationItem, upd
 		return nil
 	}
 
+	_, driverID, _ := events.ParseEntityID(it.EntityID)
+	attrs := []attribute.KeyValue{
+		attribute.String("update", update),
+		attribute.String("ride_id", it.RideID),
+		attribute.String("phase", string(it.Phase)),
+		attribute.Int64("seq", it.Seq),
+	}
+	if driverID > 0 {
+		attrs = append(attrs, attribute.Int("driver_id", driverID))
+	}
 	traceCtx, span := otel.Tracer("ridematching/internal/location").Start(
-		ctx, "processor.trip.update", trace.WithAttributes(attribute.String("update", update)),
+		ctx, "processor.trip.update", trace.WithAttributes(attrs...),
 	)
 	defer span.End()
 
 	at := events.LatLng{Lat: it.Lat, Lng: it.Lng}
-	_, driverID, _ := events.ParseEntityID(it.EntityID)
 	log := h.log.With("ride_id", it.RideID, "driver_id", driverID)
 	key := valkeyx.KeyTrip(it.RideID)
 
