@@ -10,7 +10,9 @@ kubeScheduler: { enabled: false }
 kubeProxy: { enabled: false }
 prometheus:
   prometheusSpec:
-    retention: 2d
+    # 7d retention; no PVC in this kind setup, so data is lost on pod restart
+    # and retention only matters while the pod lives (a PVC is the next step).
+    retention: 7d
     scrapeInterval: 15s
     evaluationInterval: 15s
     # Discover PodMonitor/ServiceMonitor/PrometheusRule from every namespace,

@@ -1,6 +1,8 @@
 # OpenTelemetry Collector (contrib), release otel-collector, namespace rm-obs.
 # Service otel-collector exposes 4317 (OTLP gRPC), 4318 (OTLP HTTP),
 # 8888 (own metrics) and 8889 (OTLP metrics as Prometheus).
+# Logs do not go through the collector: apps write JSON to stdout, Alloy
+# tails /var/log/pods and pushes them to Loki (alloy-values.yaml, loki-values.yaml).
 fullnameOverride: otel-collector
 mode: deployment
 replicaCount: 1
@@ -40,12 +42,10 @@ config:
       # resource_to_telemetry_conversion is rejected by collector >= 0.16x
       # (exporter.prometheus.DisableResourceToTelemetryConversion feature
       # gate); omitted so the collector starts.
-    debug: { verbosity: basic }
   service:
     pipelines:
       traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
       metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [prometheus] }
-      logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [debug] }
 resources:
   requests: { cpu: 50m, memory: 128Mi }
   limits:   { memory: 512Mi }

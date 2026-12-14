@@ -1,8 +1,9 @@
 # Grafana Loki (monolithic/single binary), release loki, namespace rm-obs.
 # Logs are collected from the pods' stdout by Alloy (alloy-values.yaml) and
 # queried in Grafana through the "loki" datasource (kps-values.yaml).
-# Study setup (ADR-11): filesystem storage on an emptyDir, no PVC, 24h
-# retention; logs are lost if the Loki pod restarts.
+# Study setup: filesystem storage on an emptyDir, no PVC (ADR-11), 7d
+# retention; logs are lost if the Loki pod restarts. Retention only matters
+# while the pod lives; a PVC is the next step.
 fullnameOverride: loki
 deploymentMode: Monolithic
 
@@ -22,7 +23,7 @@ loki:
   # store). No custom schema_config is written here.
   useTestSchema: true
   limits_config:
-    retention_period: 24h
+    retention_period: 7d
     # Keep the indexed label set to the ones the pipeline sets
     # (namespace, pod, container, service, level): Loki 3.x would otherwise add
     # service_name and detected_level automatically.
@@ -30,7 +31,7 @@ loki:
     discover_log_levels: false
   compactor:
     working_directory: /var/loki/compactor
-    retention_enabled: true
+    retention_enabled: true       # must be on for retention_period above to delete chunks
     delete_request_store: filesystem
 
 singleBinary:
