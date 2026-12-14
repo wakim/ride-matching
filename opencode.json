@@ -28,6 +28,33 @@
           "{env:USERPROFILE}/.config/opencode/mcp/kubernetes-mcp-server.toml"
         ],
         "protocol": "legacy"
+      },
+      "postgres": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@bytebase/dbhub@2.2.0",
+          "--transport",
+          "stdio",
+          "--config",
+          "{env:USERPROFILE}/.config/opencode/mcp/dbhub.toml"
+        ],
+        "environment": {
+          "MCP_POSTGRES_DSN": "{env:MCP_POSTGRES_DSN}"
+        },
+        "protocol": "legacy"
+      },
+      "temporal": {
+        "type": "local",
+        "command": [
+          "temporal-mcp",
+          "--stdio",
+          "--watch-config",
+          "--config",
+          "{env:USERPROFILE}/.config/opencode/mcp/temporal-mcp.yaml"
+        ],
+        "protocol": "legacy"
       }
     }
   }
