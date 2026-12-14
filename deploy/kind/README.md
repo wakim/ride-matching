@@ -9,7 +9,8 @@ installs the whole stack, waits for readiness and exits.
   podman cannot bind it) and 15432 -> 30432 (Postgres NodePort) through
   `extraPortMappings`; images are loaded with `kind load`.
 - Namespaces: `rm` (services, panel, OSRM), `rm-infra` (Redpanda, Valkey, Postgres,
-  Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy).
+  Temporal, KEDA), `rm-obs` (Prometheus, Grafana, Alertmanager, Tempo, OTel
+  Collector, Loki, Pyroscope, Alloy), `local-path-storage` (Local Path Provisioner).
 - Recommended: at least 6 CPUs and 12 GB of RAM for the container runtime. The OSRM
   graph build alone peaks at several GB.
 
@@ -53,6 +54,7 @@ service in `make deploy`/`make images`).
 
 ```
 namespaces + rm-dev secret
+  local-path-provisioner (OCI 0.0.39) -> default StorageClass local-path
   traefik (Helm 43.2.0: ingress hostPort 80/443)
   redpanda (Helm 5.9.15) -> redpanda-topics Job
   cloudnative-pg (0.30.0) -> postgres (CNPG Cluster, PostgreSQL 19) -> migrate Job (Helm hook)
@@ -60,12 +62,17 @@ namespaces + rm-dev secret
   temporal (Helm 1.9.0)
   metrics-server (3.13.1), keda (2.18.3) -> ScaledObjects
   kube-prometheus-stack (96.2.1) -> tempo (3.2.2) -> otel-collector (0.184.3)
-    -> loki (22.0.1) -> alloy (1.16.1)
+    -> loki (22.0.1) -> pyroscope (2.5.1) -> alloy (1.16.1)
   obs extras: monitors/*.yaml, dashboards/*.json as ConfigMaps, rules/*.yaml
   osrm image -> osrm Deployment             (skipped with OSRM=0)
   services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
   ingress objects (*.rm.local, deploy/kind/ingress.yaml)
 ```
+
+The `local-path` StorageClass is the cluster default and backs the Prometheus
+(2Gi), Tempo (1Gi), Loki (2Gi) and Pyroscope (2Gi) PVCs; data survives pod restarts
+but lives on the kind node, so it is lost with the cluster. Prometheus, Tempo and
+Loki keep 7d retention; Pyroscope keeps 72h.
 
 Only the services whose `cmd/<service>/main.go` exists are installed, plus the panel
 when `web/panel/Dockerfile` exists. A service is installed with `helm --wait` only when
@@ -81,6 +88,7 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | postgres | CloudNativePG Cluster | 19.0 | deploy/infra/postgres/postgres.yaml |
 | migrate | deploy/infra/postgres/migrate | local | image ridematching/migrate:dev |
 | temporal | temporal/temporal | 1.9.0 | deploy/infra/temporal/values.yaml |
+| local-path-provisioner | oci://ghcr.io/rancher/local-path-provisioner/charts/local-path-provisioner | 0.0.39 | chart defaults + `storageClass.defaultClass=true` |
 | traefik | traefik/traefik | 43.2.0 | deploy/infra/traefik/values.yaml |
 | metrics-server | metrics-server/metrics-server | 3.13.1 | deploy/infra/keda/metrics-server-values.yaml |
 | keda | kedacore/keda | 2.18.3 | deploy/infra/keda/values.yaml |
@@ -88,6 +96,7 @@ Chart versions and values are the ones that were pinned in the Tiltfiles:
 | tempo | grafana-community/tempo | 3.2.2 | deploy/observability/tempo-values.yaml |
 | otel-collector | open-telemetry/opentelemetry-collector | 0.184.3 | deploy/observability/otel-collector-values.yaml |
 | loki | grafana-community/loki | 22.0.1 | deploy/observability/loki-values.yaml |
+| pyroscope | grafana/pyroscope | 2.5.1 | deploy/observability/pyroscope-values.yaml |
 | alloy | grafana/alloy | 1.16.1 | deploy/observability/alloy-values.yaml |
 | <service>, panel | deploy/helm/service | local | deploy/helm/values/<service>.yaml |
 
@@ -132,6 +141,8 @@ ports). A Service that does not exist or has no ready endpoints is skipped:
 | redpanda-console | 8080 | 8080 | rm-infra |
 | temporal-web | 8233 | 8080 | rm-infra |
 | kps-grafana (admin/admin) | 3001 | 80 | rm-obs |
+| kps-alertmanager | 9093 | 9093 | rm-obs |
+| pyroscope (UI) | 4040 | 4040 | rm-obs |
 | osrm | 5000 | 5000 | rm |
 | ingest | 18081 | 8080 | rm |
 | rideapi | 18082 | 8080 | rm |
@@ -139,6 +150,21 @@ ports). A Service that does not exist or has no ready endpoints is skipped:
 | simulator | 18084 | 8080 | rm |
 | worker | 18085 | 9090 | rm |
 | panel | 3000 | 3000 | rm |
+
+Alertmanager has no Ingress and no external notification path (all alerts route
+to a null receiver). With `make forwards` its UI is at `http://localhost:9093`;
+without it, run `kubectl -n rm-obs port-forward svc/kps-alertmanager 9093:9093`.
+
+Grafana is at `http://grafana.rm.local:8000` (or `http://localhost:3001` with
+`make forwards`; admin/admin) and has Prometheus, Tempo, Loki and Pyroscope
+datasources. Pyroscope's own UI is at `http://localhost:4040` with `make forwards`
+(`kubectl -n rm-obs port-forward svc/pyroscope 4040:4040` otherwise). Alloy
+scrapes Go pprof profiles from the service pods' admin port 9090: profiles only
+exist for services running with `DEV_MODE=true` (currently only `rideapi`);
+enabling it for another service also enables its dev token/fault routes and
+requires `DEV_JWT_SECRET` from the `rm-dev` secret. Alloy also derives the
+Prometheus counters `rm_log_lines_total` and `rm_log_errors_total` from the
+tailed logs and remote-writes them to Prometheus.
 
 Postgres has no port-forward anymore: the NodePort already listens on 15432.
 

@@ -31,6 +31,77 @@ config:
           endpoint: ${env:MY_POD_IP}:4318
   processors:
     memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
+    # Tail sampling keeps full traces that are interesting and drops a fraction
+    # of the boring ones before they are written to Tempo.
+    #
+    # Why this lives in the collector and not in the services:
+    # - The Go SDK uses ParentBased(AlwaysSample) (internal/platform/otelx), so
+    #   every service exports every span. Tail sampling only changes what is
+    #   STORED in Tempo; SDK sampling/export behaviour is untouched.
+    # - The decision needs the whole trace, which only the collector sees.
+    #   This works because the collector is a single Deployment replica
+    #   (replicaCount: 1) receiving spans from every service. If it is ever
+    #   scaled horizontally, spans of one trace would hit different pods and
+    #   sampling would break unless a trace-ID-aware load-balancing exporter
+    #   (or tail_storage extension) is added in front.
+    #
+    # Tradeoffs:
+    # - decision_wait delays storage by that much after the first span: a
+    #   trace only appears in Tempo ~10s after it ends (plus batch timeout).
+    # - Spans arriving after the decision has been made are dropped/not
+    #   buffered; 10s is ample for this single-cluster setup (the longest
+    #   paths are Temporal activities and Kafka/relay hops, all well under 1s)
+    #   but a trace spanning >10s may be split in Tempo.
+    # - Buffering consumes memory, bounded by num_traces and the 512Mi limit.
+    # - Tempo's metrics-generator (span metrics, service graphs) is computed
+    #   from stored traces, so it only sees SAMPLED traces: kept policies are
+    #   biased (all errors/slow/ride traces, only ~20% of the rest), so metric
+    #   counts undercount real traffic and latency/error distributions are
+    #   skewed. Do not use them as exact SLO numbers without accounting for
+    #   this.
+    tail_sampling:
+      # Time to wait after the first span of a trace before deciding.
+      decision_wait: 10s
+      # Sizing for a laptop study/kind cluster: 7 services, a few HTTP/WS
+      # requests and Kafka/Temporal flows per second; assume up to ~50 new
+      # traces/s under load test. In flight ~= rate * decision_wait = 500.
+      # num_traces must exceed that; 10000 gives ~20x headroom for bursts and
+      # holds at most 10000 traces in memory (well inside the 512Mi limit).
+      # If you raise decision_wait or expected load, raise num_traces too.
+      num_traces: 10000
+      # Hint for pre-sizing internal maps only; not a hard cap.
+      expected_new_traces_per_sec: 50
+      # Policies are OR'ed: a trace is kept if ANY policy matches.
+      policies:
+        # 1. Keep every trace that contains an error span (status_code ERROR).
+        - name: keep-errors
+          type: status_code
+          status_code: { status_codes: [ERROR] }
+        # 2. Keep slow traces: trace duration (first span start to last span
+        #    end) >= 2000ms.
+        - name: keep-slow
+          type: latency
+          latency: { threshold_ms: 2000 }
+        # 3. Keep traces carrying business context: any span with a non-empty
+        #    ride_id attribute (set by services via otelx.SetAttributes).
+        #    Regex matching enabled so any non-empty value matches; add more
+        #    string_attribute policies for driver_id, offer_id, etc. if useful.
+        - name: keep-rides
+          type: string_attribute
+          string_attribute:
+            key: ride_id
+            values: [".+"]
+            enabled_regex_matching: true
+            cache_max_size: 1000
+        # 4. Baseline: keep 20% of everything else (health checks, internal
+        #    Kafka-only work, traces without the attributes above). Change the
+        #    percentage to tune cost vs visibility; 100 = keep all traces,
+        #    remove this policy (or set 0) to keep only interesting traces.
+        - name: baseline-20-percent
+          type: probabilistic
+          probabilistic:
+            hash_salt: "ride-matching"
+            sampling_percentage: 20
     batch: {}
   exporters:
     otlp_grpc/tempo:
@@ -44,7 +115,9 @@ config:
       # gate); omitted so the collector starts.
   service:
     pipelines:
-      traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlp_grpc/tempo] }
+      # Traces: memory_limiter -> tail_sampling -> batch -> Tempo.
+      # Metrics pipeline intentionally untouched (no sampling for Prometheus).
+      traces:  { receivers: [otlp], processors: [memory_limiter, tail_sampling, batch], exporters: [otlp_grpc/tempo] }
       metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [prometheus] }
 resources:
   requests: { cpu: 50m, memory: 128Mi }

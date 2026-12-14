@@ -21,12 +21,13 @@
 # Dependency order (the old deps() semantics from deploy/kind/lib/Tiltfile):
 #   namespaces
 #     -> rm-secrets
+#     -> local-path-provisioner (default StorageClass)
 #     -> redpanda -> redpanda-topics
 #     -> postgres -> migrate
 #     -> valkey
 #     -> temporal (I05, not implemented yet: skipped with a warning)
 #     -> metrics-server, keda -> scaling
-#     -> kps -> tempo -> otel-collector -> loki -> alloy, obs-extras
+#     -> kps -> tempo -> otel-collector -> loki -> pyroscope -> alloy, obs-extras
 #     -> osrm (graph image -> Deployment)
 #     -> services: ingest, gateway, relay, rideapi, worker, processor, simulator, panel
 #        (each one waits only for the dependencies that are actually deployed)
@@ -227,6 +228,15 @@ temporal() {
 }
 
 infra() {
+  # kind has no default StorageClass. local-path-provisioner provides the
+  # hostPath-backed local-path class that Prometheus, Tempo and Loki PVCs use.
+  # It is published as an OCI chart (no Helm repo entry needed).
+  log "local-path-provisioner (default StorageClass)"
+  helm_up local-path-provisioner \
+    oci://ghcr.io/rancher/local-path-provisioner/charts/local-path-provisioner \
+    local-path-storage --version 0.0.39 --create-namespace \
+    --set storageClass.defaultClass=true --wait --timeout "$HELM_TIMEOUT"
+
   log "traefik (ingress)"
   helm_up traefik traefik/traefik rm-infra --version 43.2.0 \
     -f deploy/infra/traefik/values.yaml --wait --timeout "$HELM_TIMEOUT"
@@ -302,6 +312,10 @@ observability() {
   log "loki"
   helm_up loki grafana-community/loki rm-obs --version 22.0.1 \
     -f deploy/observability/loki-values.yaml --wait --timeout "$HELM_TIMEOUT"
+
+  log "pyroscope"
+  helm_up pyroscope grafana/pyroscope rm-obs --version 2.5.1 \
+    -f deploy/observability/pyroscope-values.yaml --wait --timeout "$HELM_TIMEOUT"
 
   log "alloy"
   helm_up alloy grafana/alloy rm-obs --version 1.16.1 \
@@ -473,7 +487,8 @@ Local environment is up (Helm only, no Tilt).
   make forwards                  optional port-forwards (table in deploy/kind/README.md)
   kubectl -n rm get pods         services, panel, OSRM
   kubectl -n rm-infra get pods   Redpanda, Postgres, Valkey, KEDA, Traefik
-  kubectl -n rm-obs get pods     Prometheus, Grafana, Tempo, OTel Collector, Loki, Alloy
+  kubectl -n local-path-storage get pods   Local Path Provisioner (default StorageClass)
+  kubectl -n rm-obs get pods     Prometheus, Grafana, Alertmanager, Tempo, OTel Collector, Loki, Pyroscope, Alloy
 EOF
 }
 
@@ -514,7 +529,8 @@ down() {
     for rel in traefik keda redpanda cnpg temporal-search-attributes; do
       helm -n rm-infra uninstall "$rel" 2>/dev/null || true
     done
-    for rel in alloy loki otel-collector tempo kps; do
+    helm -n local-path-storage uninstall local-path-provisioner 2>/dev/null || true
+    for rel in alloy pyroscope loki otel-collector tempo kps; do
       helm -n rm-obs uninstall "$rel" 2>/dev/null || true
     done
     helm -n kube-system uninstall metrics-server 2>/dev/null || true
@@ -538,6 +554,8 @@ FORWARD_ENTRIES=(
   "rm-infra redpanda-console 8080 8080"
   "rm-infra temporal-web 8233 8080"
   "rm-obs   kps-grafana 3001 80"
+  "rm-obs   kps-alertmanager 9093 9093"
+  "rm-obs   pyroscope   4040 4040"
   "rm       osrm        5000 5000"
   "rm       ingest      18081 8080"
   "rm       rideapi     18082 8080"

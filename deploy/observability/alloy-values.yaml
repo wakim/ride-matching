@@ -79,15 +79,19 @@ alloy:
         stage.json {
           expressions = {
             level     = "level",
+            service   = "service",
             trace_id  = "trace_id",
             ride_id   = "ride_id",
             driver_id = "driver_id",
           }
         }
-        // Only low-cardinality values become stream labels.
+        // Only low-cardinality values become stream labels. service comes
+        // from the JSON field too (it is also a discovery stream label); the
+        // JSON value is authoritative when present.
         stage.labels {
           values = {
-            level = "level",
+            level   = "level",
+            service = "service",
           }
         }
         // High-cardinality values travel as structured metadata.
@@ -103,11 +107,150 @@ alloy:
         stage.label_drop {
           values = ["filename", "stream"]
         }
+
+        // Log-derived metrics, exposed on Alloy's own /metrics and
+        // remote-written to Prometheus (see prometheus.scrape.alloy below):
+        //   rm_log_lines_total  - every tailed log line
+        //   rm_log_errors_total - lines whose level label is ERROR/FATAL
+        // Cardinality: stage.metrics inherits the entry's label set at this
+        // point. Because it runs after label_drop that is namespace, pod,
+        // container, service and level (bounded by the running pods; stale
+        // series are removed after 15m of silence). trace_id, ride_id and
+        // driver_id are never metric labels. Alloy exposes prefix + name and
+        // uses the default loki_process_custom_ prefix when prefix is empty,
+        // so prefix = "rm_" + name = "log_lines_total" yields the exact
+        // metric name rm_log_lines_total.
+        stage.metrics {
+          metric.counter {
+            name              = "log_lines_total"
+            description       = "Total log lines tailed from the rm, rm-infra and rm-obs pods."
+            prefix            = "rm_"
+            match_all         = true
+            action            = "inc"
+            max_idle_duration = "15m"
+          }
+        }
+
+        // A nested stage.match counts only error-level lines; the regex
+        // accepts the uppercase slog levels (ERROR/FATAL) and lowercase.
+        stage.match {
+          selector = "{level=~\"ERROR|FATAL|error|fatal\"}"
+
+          stage.metrics {
+            metric.counter {
+              name              = "log_errors_total"
+              description       = "Total ERROR/FATAL log lines tailed from the rm, rm-infra and rm-obs pods."
+              prefix            = "rm_"
+              match_all         = true
+              action            = "inc"
+              max_idle_duration = "15m"
+            }
+          }
+        }
       }
 
       loki.write "loki" {
         endpoint {
           url = "http://loki.rm-obs.svc:3100/loki/api/v1/push"
+        }
+      }
+
+      // --- Pyroscope: scrape Go pprof profiles from the service pods ---
+      // Profiles are served on the admin port 9090 only when DEV_MODE=true
+      // (internal/platform/httpx.EnableProfiling). Currently only rideapi sets
+      // DEV_MODE: "true" (deploy/helm/values/rideapi.yaml); other service pods
+      // are still discovered and their /debug/pprof/* requests return 404
+      // until the operator adds DEV_MODE: "true" plus DEV_JWT_SECRET (via
+      // secretEnv, e.g. the rm-dev secret) to that service's values file.
+      // DEV_MODE also enables dev token and fault routes, so enable it only
+      // for services you actually want to profile.
+      discovery.relabel "profiles" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          regex         = "rm"
+          action        = "keep"
+        }
+        // Only the admin container port (9090). Pods without that port, such
+        // as the panel, are dropped.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_port_number"]
+          regex         = "9090"
+          action        = "keep"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_phase"]
+          regex         = "Running"
+          action        = "keep"
+        }
+        // service_name = app.kubernetes.io/name, falling back to the pod name.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "service_name"
+        }
+        rule {
+          source_labels = ["service_name", "__meta_kubernetes_pod_name"]
+          regex         = ";(.+)"
+          replacement   = "$1"
+          target_label  = "service_name"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        // Pod IP + admin port.
+        rule {
+          source_labels = ["__meta_kubernetes_pod_ip"]
+          regex         = "(.+)"
+          replacement   = "$1:9090"
+          target_label  = "__address__"
+        }
+      }
+
+      pyroscope.scrape "pods" {
+        targets    = discovery.relabel.profiles.output
+        forward_to = [pyroscope.write.pyroscope.receiver]
+
+        // 30s keeps overhead small on the laptop; delta profiles (CPU) use
+        // scrape_interval - 1s automatically.
+        scrape_interval = "30s"
+        scrape_timeout  = "10s"
+
+        profiling_config {
+          profile.process_cpu { enabled = true }
+          // memory is /debug/pprof/allocs by default (heap/alloc profile).
+          profile.memory { enabled = true }
+          profile.goroutine { enabled = true }
+          // Go only fills block/mutex profiles when the app sets runtime
+          // profile rates; otherwise they are valid but usually empty.
+          profile.mutex { enabled = true }
+          profile.block { enabled = true }
+          profile.fgprof { enabled = false }
+        }
+      }
+
+      pyroscope.write "pyroscope" {
+        endpoint {
+          url = "http://pyroscope.rm-obs.svc:4040"
+        }
+      }
+
+      // --- Forward Alloy's own metrics (including the log-derived counters
+      // above) to Prometheus. kps-values.yaml enables the remote-write
+      // receiver. No alert rules are owned here.
+      prometheus.exporter.self "alloy" {}
+
+      prometheus.scrape "alloy" {
+        targets         = prometheus.exporter.self.alloy.targets
+        scrape_interval = "15s"
+        scrape_timeout  = "10s"
+        forward_to      = [prometheus.remote_write.prometheus.receiver]
+      }
+
+      prometheus.remote_write "prometheus" {
+        endpoint {
+          url = "http://kps-prometheus.rm-obs.svc:9090/api/v1/write"
         }
       }
   mounts:

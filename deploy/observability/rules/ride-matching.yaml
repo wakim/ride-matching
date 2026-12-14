@@ -140,3 +140,275 @@ spec:
             summary: "Simulador não consegue enviar ao Ingest"
             description: "O simulador está acumulando erros de envio de posições ao Ingest há 2 minutos."
             dashboard: "/d/rm-simulator"
+    - name: ride-matching.slo
+      rules:
+        # SLO 1 - HTTP availability
+        # SLI: proporção de requisições HTTP (rm_http_requests_total, rótulo
+        # service) que não retornam 5xx, por serviço.
+        # Target: 99,5% em janela móvel de 28 dias; orçamento de erro 0,5%.
+        - record: rm:slo_http_availability:error_ratio5m
+          expr: |
+            (
+              sum by (service) (rate(rm_http_requests_total{code=~"5.."}[5m]))
+              or
+              sum by (service) (rate(rm_http_requests_total[5m])) * 0
+            )
+            /
+            sum by (service) (rate(rm_http_requests_total[5m]))
+        - record: rm:slo_http_availability:error_ratio30m
+          expr: |
+            (
+              sum by (service) (rate(rm_http_requests_total{code=~"5.."}[30m]))
+              or
+              sum by (service) (rate(rm_http_requests_total[30m])) * 0
+            )
+            /
+            sum by (service) (rate(rm_http_requests_total[30m]))
+        - record: rm:slo_http_availability:error_ratio1h
+          expr: |
+            (
+              sum by (service) (rate(rm_http_requests_total{code=~"5.."}[1h]))
+              or
+              sum by (service) (rate(rm_http_requests_total[1h])) * 0
+            )
+            /
+            sum by (service) (rate(rm_http_requests_total[1h]))
+        - record: rm:slo_http_availability:error_ratio6h
+          expr: |
+            (
+              sum by (service) (rate(rm_http_requests_total{code=~"5.."}[6h]))
+              or
+              sum by (service) (rate(rm_http_requests_total[6h])) * 0
+            )
+            /
+            sum by (service) (rate(rm_http_requests_total[6h]))
+        - record: rm:slo_http_availability:error_ratio3d
+          expr: |
+            (
+              sum by (service) (rate(rm_http_requests_total{code=~"5.."}[3d]))
+              or
+              sum by (service) (rate(rm_http_requests_total[3d])) * 0
+            )
+            /
+            sum by (service) (rate(rm_http_requests_total[3d]))
+        - record: rm:slo_http_availability:burn_rate5m
+          expr: rm:slo_http_availability:error_ratio5m / 0.005
+        - record: rm:slo_http_availability:burn_rate30m
+          expr: rm:slo_http_availability:error_ratio30m / 0.005
+        - record: rm:slo_http_availability:burn_rate1h
+          expr: rm:slo_http_availability:error_ratio1h / 0.005
+        - record: rm:slo_http_availability:burn_rate6h
+          expr: rm:slo_http_availability:error_ratio6h / 0.005
+        - record: rm:slo_http_availability:burn_rate3d
+          expr: rm:slo_http_availability:error_ratio3d / 0.005
+        - alert: RmSloHttpAvailabilityFastBurn
+          expr: rm:slo_http_availability:burn_rate5m > 14.4 and rm:slo_http_availability:burn_rate1h > 14.4
+          for: 0m
+          labels:
+            severity: critical
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: burn rate crítico do orçamento de erro de disponibilidade"
+            description: "A taxa de requisições HTTP 5xx está acima de 14,4x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) nas janelas de 5m e 1h."
+            dashboard: "/d/rm-service-metrics"
+        - alert: RmSloHttpAvailabilitySlowBurn
+          expr: rm:slo_http_availability:burn_rate30m > 6 and rm:slo_http_availability:burn_rate6h > 6
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: burn rate elevado do orçamento de erro de disponibilidade"
+            description: "A taxa de requisições HTTP 5xx está acima de 6x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) nas janelas de 30m e 6h."
+            dashboard: "/d/rm-service-metrics"
+        - alert: RmSloHttpAvailabilityBudgetExhausted
+          expr: rm:slo_http_availability:burn_rate3d > 1
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: orçamento de erro de disponibilidade esgotado"
+            description: "A taxa de requisições HTTP 5xx consumiu mais de 1x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) em 3 dias; abra um chamado para revisar a confiabilidade."
+            dashboard: "/d/rm-service-metrics"
+
+        # SLO 2 - HTTP latency
+        # SLI: proporção de requisições HTTP respondidas em menos de 500ms
+        # (rm_http_request_duration_seconds_bucket, le="0.5"), por serviço.
+        # Target: 99% em janela móvel de 28 dias; orçamento de erro 1%.
+        - record: rm:slo_http_latency:error_ratio5m
+          expr: |
+            (
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[5m]))
+              -
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="0.5"}[5m]))
+            )
+            /
+            sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[5m]))
+        - record: rm:slo_http_latency:error_ratio30m
+          expr: |
+            (
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[30m]))
+              -
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="0.5"}[30m]))
+            )
+            /
+            sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[30m]))
+        - record: rm:slo_http_latency:error_ratio1h
+          expr: |
+            (
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[1h]))
+              -
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="0.5"}[1h]))
+            )
+            /
+            sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[1h]))
+        - record: rm:slo_http_latency:error_ratio6h
+          expr: |
+            (
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[6h]))
+              -
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="0.5"}[6h]))
+            )
+            /
+            sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[6h]))
+        - record: rm:slo_http_latency:error_ratio3d
+          expr: |
+            (
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[3d]))
+              -
+              sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="0.5"}[3d]))
+            )
+            /
+            sum by (service) (rate(rm_http_request_duration_seconds_bucket{le="+Inf"}[3d]))
+        - record: rm:slo_http_latency:burn_rate5m
+          expr: rm:slo_http_latency:error_ratio5m / 0.01
+        - record: rm:slo_http_latency:burn_rate30m
+          expr: rm:slo_http_latency:error_ratio30m / 0.01
+        - record: rm:slo_http_latency:burn_rate1h
+          expr: rm:slo_http_latency:error_ratio1h / 0.01
+        - record: rm:slo_http_latency:burn_rate6h
+          expr: rm:slo_http_latency:error_ratio6h / 0.01
+        - record: rm:slo_http_latency:burn_rate3d
+          expr: rm:slo_http_latency:error_ratio3d / 0.01
+        - alert: RmSloHttpLatencyFastBurn
+          expr: rm:slo_http_latency:burn_rate5m > 14.4 and rm:slo_http_latency:burn_rate1h > 14.4
+          for: 0m
+          labels:
+            severity: critical
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: burn rate crítico do orçamento de erro de latência"
+            description: "Mais de 14,4x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) nas janelas de 5m e 1h."
+            dashboard: "/d/rm-service-metrics"
+        - alert: RmSloHttpLatencySlowBurn
+          expr: rm:slo_http_latency:burn_rate30m > 6 and rm:slo_http_latency:burn_rate6h > 6
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: burn rate elevado do orçamento de erro de latência"
+            description: "Mais de 6x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) nas janelas de 30m e 6h."
+            dashboard: "/d/rm-service-metrics"
+        - alert: RmSloHttpLatencyBudgetExhausted
+          expr: rm:slo_http_latency:burn_rate3d > 1
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "HTTP: orçamento de erro de latência esgotado"
+            description: "Mais de 1x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) consumido em 3 dias; abra um chamado para revisar a latência."
+            dashboard: "/d/rm-service-metrics"
+
+        # SLO 3 - Ride completion
+        # SLI: proporção de corridas finalizadas com status COMPLETED entre
+        # todas as corridas finalizadas (rm_rides_finished_total, status
+        # COMPLETED, CANCELLED, NO_SHOW, NO_DRIVER), por serviço.
+        # Target: 95% em janela móvel de 28 dias; orçamento de erro 5%.
+        - record: rm:slo_ride_completion:error_ratio5m
+          expr: |
+            (
+              sum by (service) (rate(rm_rides_finished_total{status!="COMPLETED"}[5m]))
+              or
+              sum by (service) (rate(rm_rides_finished_total[5m])) * 0
+            )
+            /
+            sum by (service) (rate(rm_rides_finished_total[5m]))
+        - record: rm:slo_ride_completion:error_ratio30m
+          expr: |
+            (
+              sum by (service) (rate(rm_rides_finished_total{status!="COMPLETED"}[30m]))
+              or
+              sum by (service) (rate(rm_rides_finished_total[30m])) * 0
+            )
+            /
+            sum by (service) (rate(rm_rides_finished_total[30m]))
+        - record: rm:slo_ride_completion:error_ratio1h
+          expr: |
+            (
+              sum by (service) (rate(rm_rides_finished_total{status!="COMPLETED"}[1h]))
+              or
+              sum by (service) (rate(rm_rides_finished_total[1h])) * 0
+            )
+            /
+            sum by (service) (rate(rm_rides_finished_total[1h]))
+        - record: rm:slo_ride_completion:error_ratio6h
+          expr: |
+            (
+              sum by (service) (rate(rm_rides_finished_total{status!="COMPLETED"}[6h]))
+              or
+              sum by (service) (rate(rm_rides_finished_total[6h])) * 0
+            )
+            /
+            sum by (service) (rate(rm_rides_finished_total[6h]))
+        - record: rm:slo_ride_completion:error_ratio3d
+          expr: |
+            (
+              sum by (service) (rate(rm_rides_finished_total{status!="COMPLETED"}[3d]))
+              or
+              sum by (service) (rate(rm_rides_finished_total[3d])) * 0
+            )
+            /
+            sum by (service) (rate(rm_rides_finished_total[3d]))
+        - record: rm:slo_ride_completion:burn_rate5m
+          expr: rm:slo_ride_completion:error_ratio5m / 0.05
+        - record: rm:slo_ride_completion:burn_rate30m
+          expr: rm:slo_ride_completion:error_ratio30m / 0.05
+        - record: rm:slo_ride_completion:burn_rate1h
+          expr: rm:slo_ride_completion:error_ratio1h / 0.05
+        - record: rm:slo_ride_completion:burn_rate6h
+          expr: rm:slo_ride_completion:error_ratio6h / 0.05
+        - record: rm:slo_ride_completion:burn_rate3d
+          expr: rm:slo_ride_completion:error_ratio3d / 0.05
+        - alert: RmSloRideCompletionFastBurn
+          expr: rm:slo_ride_completion:burn_rate5m > 14.4 and rm:slo_ride_completion:burn_rate1h > 14.4
+          for: 0m
+          labels:
+            severity: critical
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "Corridas: burn rate crítico do orçamento de erro de conclusão"
+            description: "Mais de 14,4x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) nas janelas de 5m e 1h."
+            dashboard: "/d/rm-matching"
+        - alert: RmSloRideCompletionSlowBurn
+          expr: rm:slo_ride_completion:burn_rate30m > 6 and rm:slo_ride_completion:burn_rate6h > 6
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "Corridas: burn rate elevado do orçamento de erro de conclusão"
+            description: "Mais de 6x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) nas janelas de 30m e 6h."
+            dashboard: "/d/rm-matching"
+        - alert: RmSloRideCompletionBudgetExhausted
+          expr: rm:slo_ride_completion:burn_rate3d > 1
+          for: 0m
+          labels:
+            severity: warning
+            service: '{{ $labels.service }}'
+          annotations:
+            summary: "Corridas: orçamento de erro de conclusão esgotado"
+            description: "Mais de 1x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) consumido em 3 dias; abra um chamado para revisar a taxa de conclusão."
+            dashboard: "/d/rm-matching"

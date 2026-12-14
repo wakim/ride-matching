@@ -1,9 +1,9 @@
 # Grafana Loki (monolithic/single binary), release loki, namespace rm-obs.
 # Logs are collected from the pods' stdout by Alloy (alloy-values.yaml) and
 # queried in Grafana through the "loki" datasource (kps-values.yaml).
-# Study setup: filesystem storage on an emptyDir, no PVC (ADR-11), 7d
-# retention; logs are lost if the Loki pod restarts. Retention only matters
-# while the pod lives; a PVC is the next step.
+# Study setup: filesystem storage on a small persistent volume backed by
+# kind's default local-path StorageClass (installed by dev.sh), 7d retention;
+# logs survive Loki pod restarts.
 fullnameOverride: loki
 deploymentMode: Monolithic
 
@@ -12,8 +12,8 @@ loki:
   # One instance: replicate everything once.
   commonConfig:
     replication_factor: 1
-  # kind has no default StorageClass, so keep Loki on the pod filesystem
-  # (persistence is disabled below).
+  # kind's default local-path StorageClass backs the singleBinary PVC
+  # (persistence enabled below).
   storage:
     type: filesystem
     filesystem:
@@ -37,7 +37,9 @@ loki:
 singleBinary:
   replicas: 1
   persistence:
-    enabled: false
+    enabled: true
+    size: 2Gi
+    storageClass: local-path
   resources:
     requests: { cpu: 50m, memory: 128Mi }
     limits:   { memory: 512Mi }

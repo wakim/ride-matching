@@ -1,18 +1,43 @@
 # kube-prometheus-stack (release kps, namespace rm-obs).
-# Prometheus + Grafana + operator. Alertmanager is disabled: alerts are only
-# visible in Prometheus/Grafana (no notification path in the study setup).
+# Prometheus + Grafana + Alertmanager + operator. Alertmanager routes
+# everything to a null receiver: alerts are visible in Prometheus, Grafana and
+# the Alertmanager UI, but no notification leaves the cluster (study setup).
 fullnameOverride: kps
 alertmanager:
-  enabled: false
+  enabled: true
+  # Minimal working config: no external notification path. Reach the UI with
+  # `make forwards` (http://localhost:9093) or a kubectl port-forward.
+  # stringConfig (+ tplConfig) replaces the chart's default config verbatim
+  # instead of deep-merging with it; there are no Helm templates in it.
+  tplConfig: true
+  stringConfig: |
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: "null"
+      group_by: ["alertname", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+    receivers:
+      - name: "null"
 kubeEtcd: { enabled: false }            # inaccessible in kind
 kubeControllerManager: { enabled: false }
 kubeScheduler: { enabled: false }
 kubeProxy: { enabled: false }
 prometheus:
   prometheusSpec:
-    # 7d retention; no PVC in this kind setup, so data is lost on pod restart
-    # and retention only matters while the pod lives (a PVC is the next step).
+    # 7d retention on a small persistent volume backed by kind's default
+    # local-path StorageClass (installed by dev.sh).
     retention: 7d
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: local-path
+          resources:
+            requests:
+              storage: 2Gi
     scrapeInterval: 15s
     evaluationInterval: 15s
     # Discover PodMonitor/ServiceMonitor/PrometheusRule from every namespace,
@@ -84,6 +109,11 @@ grafana:
             matcherRegex: '"trace_id":"([0-9a-f]+)"'
             url: '$${__value.raw}'
             datasourceUid: tempo
+    - name: Pyroscope
+      type: pyroscope
+      uid: pyroscope
+      url: http://pyroscope.rm-obs.svc:4040
+      access: proxy
   grafana.ini:
     auth.anonymous: { enabled: true, org_role: Viewer }
 prometheus-node-exporter:

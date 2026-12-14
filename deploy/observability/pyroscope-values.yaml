@@ -1,0 +1,52 @@
+# Grafana Pyroscope (single-binary StatefulSet, v2 storage), release pyroscope,
+# namespace rm-obs. Alloy (alloy-values.yaml) scrapes Go pprof profiles from the
+# service pods on their admin port and writes them here; Grafana reads them
+# through the "pyroscope" datasource (kps-values.yaml).
+fullnameOverride: pyroscope
+
+pyroscope:
+  image:
+    repository: grafana/pyroscope
+    tag: "2.5.1"                 # matches the chart appVersion
+  extraArgs:
+    log.level: info
+  # Single-binary mode: every v2 component in one process, backed by the local
+  # filesystem on the PVC below (v2 storage is the chart default).
+  # structuredConfig is merged over the chart's config.yaml by the configmap
+  # template (see charts/pyroscope 2.5.1 templates/configmap.yaml).
+  structuredConfig:
+    storage:
+      backend: filesystem
+      filesystem:
+        dir: /data
+    # Laptop-sized retention: keep ~3 days instead of the 31d v2 default.
+    limits:
+      retention_period: 72h
+      max_query_lookback: 72h
+    pyroscopedb:
+      # Smaller head blocks than the 3h default keep memory lower; the
+      # disk-free thresholds fit a small 2Gi volume on the kind node.
+      max_block_duration: 30m
+      min_free_disk_gb: 1
+      min_disk_available_percentage: 0.02
+  persistence:
+    enabled: true
+    size: 2Gi
+    storageClassName: local-path
+  service:
+    type: ClusterIP
+    port: 4040
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { memory: 1Gi }
+  podDisruptionBudget:
+    enabled: false
+
+# The chart bundles a second Alloy to self-profile Pyroscope; the project
+# already runs Alloy, so disable it to save resources on the laptop.
+alloy:
+  enabled: false
+agent:
+  enabled: false
+minio:
+  enabled: false

@@ -174,3 +174,279 @@ tests:
       - eval_time: 1m
         alertname: RmSimulatorRideEventsDLQ
         exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # SLO rules: multi-window burn-rate alerts (availability, latency, completion)
+  # ---------------------------------------------------------------------------
+
+  # SLO HTTP availability (non-5xx, target 99.5%): 0.2% error over 3d is
+  # within the 0.5% budget; fast, slow and ticket alerts stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="200"}'
+        values: '0+998x4320'
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="500"}'
+        values: '0+2x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilitySlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilityBudgetExhausted
+        exp_alerts: []
+
+  # SLO HTTP availability fast burn: 8% 5xx (burn 16x > 14.4x) for 2h fires
+  # critical on both 5m and 1h windows.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="200"}'
+        values: '0+920x120'
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="500"}'
+        values: '0+80x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloHttpAvailabilityFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: ingest
+            exp_annotations:
+              summary: "HTTP: burn rate crítico do orçamento de erro de disponibilidade"
+              description: "A taxa de requisições HTTP 5xx está acima de 14,4x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) nas janelas de 5m e 1h."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO HTTP availability slow burn: 4% 5xx (burn 8x > 6x, < 14.4x) fires
+  # warning on 30m and 6h; fast burn does not fire.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="200"}'
+        values: '0+960x120'
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="500"}'
+        values: '0+40x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloHttpAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: RmSloHttpAvailabilitySlowBurn
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: ingest
+            exp_annotations:
+              summary: "HTTP: burn rate elevado do orçamento de erro de disponibilidade"
+              description: "A taxa de requisições HTTP 5xx está acima de 6x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) nas janelas de 30m e 6h."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO HTTP availability ticket: 0.8% 5xx over 3d (burn 1.6x > 1x, < 6x)
+  # exhausts the budget alert without firing fast or slow burn.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="200"}'
+        values: '0+992x4320'
+      - series: 'rm_http_requests_total{service="ingest", route="POST /v1/locations", method="POST", code="500"}'
+        values: '0+8x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilityFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilitySlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpAvailabilityBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: ingest
+            exp_annotations:
+              summary: "HTTP: orçamento de erro de disponibilidade esgotado"
+              description: "A taxa de requisições HTTP 5xx consumiu mais de 1x o orçamento de erro de 0,5% da SLO de disponibilidade (99,5% em 28 dias) em 3 dias; abra um chamado para revisar a confiabilidade."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO HTTP latency (under 500ms, target 99%): 0.2% over 3d is within the 1%
+  # budget; no latency alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="0.5"}'
+        values: '0+998x4320'
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="+Inf"}'
+        values: '0+1000x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloHttpLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpLatencySlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpLatencyBudgetExhausted
+        exp_alerts: []
+
+  # SLO HTTP latency fast burn: 20% over 500ms (burn 20x > 14.4x) for 2h
+  # fires critical.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="0.5"}'
+        values: '0+800x120'
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="+Inf"}'
+        values: '0+1000x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloHttpLatencyFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: gateway
+            exp_annotations:
+              summary: "HTTP: burn rate crítico do orçamento de erro de latência"
+              description: "Mais de 14,4x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) nas janelas de 5m e 1h."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO HTTP latency slow burn: 10% over 500ms (burn 10x > 6x, < 14.4x)
+  # fires warning; fast burn does not fire.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="0.5"}'
+        values: '0+900x120'
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="+Inf"}'
+        values: '0+1000x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloHttpLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: RmSloHttpLatencySlowBurn
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: gateway
+            exp_annotations:
+              summary: "HTTP: burn rate elevado do orçamento de erro de latência"
+              description: "Mais de 6x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) nas janelas de 30m e 6h."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO HTTP latency ticket: 1.5% over 500ms over 3d (burn 1.5x > 1x, < 6x)
+  # exhausts the budget alert; fast and slow burn stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="0.5"}'
+        values: '0+985x4320'
+      - series: 'rm_http_request_duration_seconds_bucket{service="gateway", route="GET /ws", method="GET", le="+Inf"}'
+        values: '0+1000x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloHttpLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpLatencySlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloHttpLatencyBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: gateway
+            exp_annotations:
+              summary: "HTTP: orçamento de erro de latência esgotado"
+              description: "Mais de 1x o orçamento de erro de 1% da SLO de latência HTTP (99% das requisições abaixo de 500ms em 28 dias) consumido em 3 dias; abra um chamado para revisar a latência."
+              dashboard: "/d/rm-service-metrics"
+
+  # SLO ride completion (COMPLETED share, target 95%): 2% non-COMPLETED over
+  # 3d is within the 5% budget; no ride completion alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="COMPLETED"}'
+        values: '0+980x4320'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="CANCELLED"}'
+        values: '0+15x4320'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="NO_DRIVER"}'
+        values: '0+5x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloRideCompletionFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloRideCompletionSlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloRideCompletionBudgetExhausted
+        exp_alerts: []
+
+  # SLO ride completion fast burn: 80% non-COMPLETED (burn 16x > 14.4x) for
+  # 2h fires critical.
+  - interval: 1m
+    input_series:
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="COMPLETED"}'
+        values: '0+200x120'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="CANCELLED"}'
+        values: '0+700x120'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="NO_DRIVER"}'
+        values: '0+100x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloRideCompletionFastBurn
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: worker
+            exp_annotations:
+              summary: "Corridas: burn rate crítico do orçamento de erro de conclusão"
+              description: "Mais de 14,4x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) nas janelas de 5m e 1h."
+              dashboard: "/d/rm-matching"
+
+  # SLO ride completion slow burn: 40% non-COMPLETED (burn 8x > 6x, < 14.4x)
+  # fires warning; fast burn does not fire.
+  - interval: 1m
+    input_series:
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="COMPLETED"}'
+        values: '0+600x120'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="CANCELLED"}'
+        values: '0+300x120'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="NO_DRIVER"}'
+        values: '0+100x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: RmSloRideCompletionFastBurn
+        exp_alerts: []
+      - eval_time: 2h
+        alertname: RmSloRideCompletionSlowBurn
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: worker
+            exp_annotations:
+              summary: "Corridas: burn rate elevado do orçamento de erro de conclusão"
+              description: "Mais de 6x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) nas janelas de 30m e 6h."
+              dashboard: "/d/rm-matching"
+
+  # SLO ride completion ticket: 10% non-COMPLETED over 3d (burn 2x > 1x,
+  # < 6x) exhausts the budget alert; fast and slow burn stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="COMPLETED"}'
+        values: '0+900x4320'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="CANCELLED"}'
+        values: '0+80x4320'
+      - series: 'rm_rides_finished_total{service="worker", pod="worker-0", status="NO_DRIVER"}'
+        values: '0+20x4320'
+    alert_rule_test:
+      - eval_time: 72h
+        alertname: RmSloRideCompletionFastBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloRideCompletionSlowBurn
+        exp_alerts: []
+      - eval_time: 72h
+        alertname: RmSloRideCompletionBudgetExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              service: worker
+            exp_annotations:
+              summary: "Corridas: orçamento de erro de conclusão esgotado"
+              description: "Mais de 1x o orçamento de erro de 5% da SLO de conclusão de corridas (95% das corridas finalizadas concluídas em 28 dias) consumido em 3 dias; abra um chamado para revisar a taxa de conclusão."
+              dashboard: "/d/rm-matching"

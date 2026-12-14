@@ -2,8 +2,8 @@
 # Service tempo: 3200 HTTP (Grafana datasource) and 4317 OTLP gRPC (collector).
 fullnameOverride: tempo
 tempo:
-  # 7d retention; no PVC (persistence disabled below), so traces are lost on
-  # pod restart and retention only matters while the pod lives (a PVC is next).
+  # 7d retention on a 1Gi persistent volume (persistence enabled below,
+  # backed by kind's default local-path StorageClass).
   retention: 7d
   receivers:
     otlp:
@@ -30,4 +30,6 @@ tempo:
           - service-graphs
           - span-metrics
 persistence:
-  enabled: false
+  enabled: true
+  size: 1Gi
+  storageClassName: local-path
