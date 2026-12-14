@@ -15,11 +15,19 @@ import { formatDistance, formatDuration } from '~/lib/route'
 import { getRide } from '~/server/functions'
 import {
   addEntityLayers,
+  applyEntityScale,
   buildEntities,
   ENTITY_LAYER_IDS,
   ENTITY_SOURCE_ID,
   type EntityProperties,
 } from './layers'
+import {
+  ENTITY_SCALE_MAX,
+  ENTITY_SCALE_MIN,
+  ENTITY_SCALE_STEP,
+  hydrateEntityScale,
+  useEntityScale,
+} from './entity-scale'
 import { useMapContext } from './map-context'
 import { OSM_STYLE } from './style'
 
@@ -73,6 +81,14 @@ export function MapView() {
   const stopFollowingFromButton = useRidesFeatureStore((state) => state.stopFollowing)
   const toggleFollowDriver = useRidesFeatureStore((state) => state.toggleFollowDriver)
   const clearCarFocus = useRidesFeatureStore((state) => state.clearCarFocus)
+  const entityScale = useEntityScale((state) => state.scale)
+  const setEntityScale = useEntityScale((state) => state.setScale)
+
+  // The persisted value is restored after hydration, so the SSR markup and
+  // the first client render always agree (scale 1).
+  useEffect(() => {
+    hydrateEntityScale()
+  }, [])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -136,6 +152,7 @@ export function MapView() {
       map.on('load', () => {
         if (disposed || !map) return
         addEntityLayers(map)
+        applyEntityScale(map, useEntityScale.getState().scale)
         const source = map.getSource(ENTITY_SOURCE_ID) as GeoJSONSource | undefined
         source?.setData(buildEntities(usePanelStore.getState()))
         syncDriverHighlight(true)
@@ -371,6 +388,10 @@ export function MapView() {
       syncFollowCamera()
     })
 
+    const unsubscribeScale = useEntityScale.subscribe((state) => {
+      if (map) applyEntityScale(map, state.scale)
+    })
+
     const unsubscribe = usePanelStore.subscribe((state, previous) => {
       if (
         state.positions === previous.positions &&
@@ -398,6 +419,7 @@ export function MapView() {
       window.removeEventListener('keydown', onKeyDown)
       unsubscribe()
       unsubscribeHighlight()
+      unsubscribeScale()
       clearTimeout(viewportTimer)
       if (frame) cancelAnimationFrame(frame)
       popup?.remove()
@@ -456,6 +478,20 @@ export function MapView() {
         <div>🟢 livre · 🟠 oferta · 🔵 ao pickup · 🟣 em corrida · ⚪ offline</div>
         <div className="mt-1 font-medium">Passageiro</div>
         <div>🔵 disponível · 🔴 solicitando · 🟣 a bordo</div>
+        <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
+          <span className="font-medium">Tamanho</span>
+          <input
+            type="range"
+            min={ENTITY_SCALE_MIN}
+            max={ENTITY_SCALE_MAX}
+            step={ENTITY_SCALE_STEP}
+            value={entityScale}
+            onChange={(event) => setEntityScale(Number(event.target.value))}
+            aria-label="Tamanho dos carros e passageiros"
+            className="h-1.5 w-28 cursor-pointer appearance-none rounded-full bg-muted accent-primary"
+          />
+          <span className="w-8 text-right tabular-nums">{entityScale.toFixed(1)}×</span>
+        </div>
       </div>
     </div>
   )

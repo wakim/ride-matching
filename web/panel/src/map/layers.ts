@@ -104,6 +104,42 @@ export function buildEntities(state: PanelState): EntityCollection {
 /** True when MapView marked this feature as the highlighted driver. */
 const isHighlighted = ['boolean', ['feature-state', 'highlighted'], false] as never
 
+/** Zoom-interpolated size stops of one marker at scale 1. */
+type SizeStops = ReadonlyArray<readonly [number, number]>
+
+const DRIVER_RADIUS: SizeStops = [
+  [10, 6],
+  [14, 8],
+  [16, 10],
+]
+const DRIVER_HALO_RADIUS: SizeStops = [
+  [10, 15],
+  [14, 21],
+  [16, 27],
+]
+const PASSENGER_RADIUS: SizeStops = [
+  [10, 4],
+  [16, 7],
+]
+const CAR_ICON_SIZE: SizeStops = [
+  [10, 0.42],
+  [16, 0.72],
+]
+const PASSENGER_ICON_SIZE: SizeStops = [
+  [10, 0.26],
+  [16, 0.48],
+]
+
+/** MapLibre interpolate expression with every stop multiplied by scale. */
+function scaledSize(stops: SizeStops, scale: number): unknown {
+  return [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    ...stops.flatMap(([zoom, size]) => [zoom, size * scale]),
+  ]
+}
+
 const driversLayer: LayerSpecification = {
   id: DRIVERS_LAYER_ID,
   type: 'circle',
@@ -111,7 +147,7 @@ const driversLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'driver'] as never,
   paint: {
     'circle-color': ['get', 'color'] as never,
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 6, 14, 8, 16, 10] as never,
+    'circle-radius': scaledSize(DRIVER_RADIUS, 1) as never,
     'circle-stroke-width': ['case', isHighlighted, 3, 1.5] as never,
     'circle-stroke-color': ['case', isHighlighted, '#0f172a', '#ffffff'] as never,
     'circle-stroke-opacity': 0.9,
@@ -128,7 +164,7 @@ const driverHighlightLayer: LayerSpecification = {
     'circle-color': 'rgba(255, 255, 255, 0.5)',
     // "zoom" must be the input of a top-level interpolate/step: keep it at the
     // top and hide the halo with the opacities when the driver is not highlighted.
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 15, 14, 21, 16, 27] as never,
+    'circle-radius': scaledSize(DRIVER_HALO_RADIUS, 1) as never,
     'circle-opacity': ['case', isHighlighted, 1, 0] as never,
     'circle-stroke-color': '#0f172a',
     'circle-stroke-width': 2.5,
@@ -143,7 +179,7 @@ const passengersLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'passenger'] as never,
   paint: {
     'circle-color': ['get', 'color'] as never,
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 4, 16, 7] as never,
+    'circle-radius': scaledSize(PASSENGER_RADIUS, 1) as never,
     'circle-stroke-width': 1,
     'circle-stroke-color': '#ffffff',
   },
@@ -156,7 +192,7 @@ const carIconLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'driver'] as never,
   layout: {
     'icon-image': CAR_ICON_ID,
-    'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.42, 16, 0.72] as never,
+    'icon-size': scaledSize(CAR_ICON_SIZE, 1) as never,
     'icon-rotate': ['get', 'heading'] as never,
     'icon-rotation-alignment': 'map',
     'icon-allow-overlap': true,
@@ -171,7 +207,7 @@ const passengerIconLayer: LayerSpecification = {
   filter: ['==', ['get', 'kind'], 'passenger'] as never,
   layout: {
     'icon-image': PASSENGER_ICON_ID,
-    'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.26, 16, 0.48] as never,
+    'icon-size': scaledSize(PASSENGER_ICON_SIZE, 1) as never,
     'icon-allow-overlap': true,
     'icon-ignore-placement': true,
   },
@@ -244,6 +280,25 @@ function addEntityGlyphs(map: MapLibreMap): void {
     ctx.fill()
     ctx.stroke(new Path2D('M12 7.6v5.2M7.2 9.6l4.8 1.2 4.8-1.2M12 12.8 9 20M12 12.8 15 20'))
   })
+}
+
+/**
+ * Applies the marker scale to the car and passenger layers (circles, icons and
+ * the driver halo) without rebuilding the source. Layers not added yet are
+ * skipped, so it is safe to call before the map finishes loading.
+ */
+export function applyEntityScale(map: MapLibreMap, scale: number): void {
+  const paint = (layerId: string, property: 'circle-radius', value: unknown) => {
+    if (map.getLayer(layerId)) map.setPaintProperty(layerId, property, value as never)
+  }
+  const layout = (layerId: string, property: 'icon-size', value: unknown) => {
+    if (map.getLayer(layerId)) map.setLayoutProperty(layerId, property, value as never)
+  }
+  paint(DRIVERS_LAYER_ID, 'circle-radius', scaledSize(DRIVER_RADIUS, scale))
+  paint(DRIVER_HIGHLIGHT_LAYER_ID, 'circle-radius', scaledSize(DRIVER_HALO_RADIUS, scale))
+  paint(PASSENGERS_LAYER_ID, 'circle-radius', scaledSize(PASSENGER_RADIUS, scale))
+  layout(CAR_ICON_LAYER_ID, 'icon-size', scaledSize(CAR_ICON_SIZE, scale))
+  layout(PASSENGER_ICON_LAYER_ID, 'icon-size', scaledSize(PASSENGER_ICON_SIZE, scale))
 }
 
 /** Adds the GeoJSON source, glyphs and the drivers/passengers/icons/labels layers. */
