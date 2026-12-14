@@ -31,9 +31,9 @@ Where we stand:
 - **Change:** add `ride_id`, `driver_id`, `offer_id`, `event_id`, `workflow_id`, `update_id` and Kafka `topic`/`partition`/`offset` to the relevant spans and link errors to the domain IDs. Keep them off Prometheus labels and off high-volume location-tick spans unless sampled.
 - **Files/areas:** `internal/platform/otelx` (attribute helpers), `internal/platform/kafkax` (consume/produce spans with topic/partition/offset), `internal/platform/temporalx`, span creation in `internal/ride`, `internal/location`, `internal/gateway`, `internal/relay`.
 - **Payoff:** Tempo search by `ride_id` returns the whole ride across services; failures carry the entities needed to reproduce.
-- **Risk:** attribute cardinality grows Tempo index size; avoid adding attributes to per-position spans for every driver. The location processor currently emits one `processor.trip.apply` span per location item, so tick traffic increases span volume; see P2.3.
+- **Risk:** attribute cardinality grows Tempo index size; avoid adding attributes to per-position spans for every driver. The location processor creates its `processor.trip.apply` span lazily with explicit timestamps and only for meaningful outcomes (script/init errors, trip initialization or phase transition, geofence confirmations code 1/2, unexpected script code); plain per-tick positions (code 0/-1) emit no apply span, and the span is parented to the record's extracted trace context. Per-position consume traffic still scales with tick volume; see P2.3.
 - **Status:** domain attributes are implemented across ride activities, location processor, Kafka produce/consume, relay, gateway and rideapi; pgx spans carry `db.operation` and `db.namespace`.
-- **Acceptance:** a TraceQL query `{ span.ride_id = "<id>" }` returns spans from Ride API, worker, processor, gateway and relay for one ride, with Kafka offsets on produce/consume spans; processor per-item span volume is checked against the P2.3 sampling target.
+- **Acceptance:** a TraceQL query `{ span.ride_id = "<id>" }` returns spans from Ride API, worker, processor, gateway and relay for one ride, with Kafka offsets on produce/consume spans; processor span volume (consume spans plus meaningful `processor.trip.apply` spans) is checked against the P2.3 sampling target.
 
 ### P0.2 Metric exemplars to traces (S) — partially done (working tree)
 
@@ -49,10 +49,10 @@ Where we stand:
 
 - **Problem:** services are distroless and expose only `/healthz`, `/readyz`, `/metrics`, so CPU or goroutine blowups during lag cannot be inspected.
 - **Change:** mount `/debug/pprof/*` on the admin mux only when `DEV_MODE=true`; document the port-forward command. Keep it off the public service port.
-- **Files/areas:** `internal/platform/httpx` (`Admin`), `internal/platform/config`, `docs/contracts/config.md` (note the endpoint), `deploy/kind/README.md` or runbook.
+- **Files/areas:** `internal/platform/httpx` (`Admin`), `internal/platform/config`, `docs/debugging.md` (runbook: endpoint and port-forward), `deploy/kind/README.md`.
 - **Payoff:** immediate goroutine, heap and CPU profiles for a stuck pod.
 - **Risk:** profile endpoints leak memory contents if `DEV_MODE` is enabled in a shared environment; gate strictly and log at startup.
-- **Status:** `Admin.EnableProfiling` mounts `/debug/pprof/*` on the admin mux only when `DEV_MODE=true` (not on the public port); noted in `docs/contracts/config.md`.
+- **Status:** `Admin.EnableProfiling` mounts `/debug/pprof/*` on the admin mux only when `DEV_MODE=true` (not on the public port); documented in `docs/debugging.md` (section 3.11). `docs/contracts/config.md` only mentions `DEV_MODE` enabling `/debug` endpoints generically and does not list the pprof route or its gating.
 - **Acceptance:** `curl` to `/debug/pprof/goroutine?debug=1` through a port-forward returns data with `DEV_MODE=true`, and 404 with `DEV_MODE=false`.
 
 ### P0.4 Collector logs pipeline cleanup (S) — done (working tree)
